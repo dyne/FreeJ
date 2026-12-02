@@ -41,14 +41,6 @@
 #include <frei0r/bundle.h>
 #endif
 
-#ifdef HAVE_DARWIN
-#include <Carbon/Carbon.h>
-#endif
-
-#ifdef WITH_COCOA
-#include <CVFilter.h>
-#endif
-
 struct Plugger::State {
   std::vector<std::string> directories;
   struct Registration {
@@ -73,24 +65,6 @@ Plugger::Plugger() : state(new State) {
   addsearchdir("/opt/local/lib/frei0r-1");
 #endif
 
-//   addsearchdir("/usr/lib/freej");
-//   addsearchdir("/usr/local/lib/freej");
-//   addsearchdir("/opt/video/lib/freej");
-#ifdef HAVE_DARWIN
-    char temp[256];
-    ProcessSerialNumber psn;
-    GetProcessForPID(getpid(), &psn);
-    FSRef location;
-    GetProcessBundleLocation(&psn, &location);
-    // 238 == 256 - strlen("/Contents/Plugins") - 1
-    FSRefMakePath(&location, (UInt8 *)temp, 238);
-    strcat(temp, "/Contents/Plugins");
-    addsearchdir(temp);
-    if (home && *home) {
-      addsearchdir((std::string(home) + "/Library/Application Support/FreeJ").c_str());
-    }
-    addsearchdir("/Library/Application Support/FreeJ");
-#endif
 #endif
 }
 
@@ -153,9 +127,6 @@ int Plugger::refresh(Context *env) {
   return 0;
 #else
 
-#ifdef WITH_COCOA
-  CVFilter::listFilters(env->filters);
-#endif
   // Keep prior registrations alive while scanning. Surviving instances also
   // retain their prototype if a path disappears or the context is destroyed.
   auto previous = std::move(state->effects);

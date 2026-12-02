@@ -12,10 +12,16 @@
   |          |          v\  /v __o   v\  /v __o    o       o
  / \        / \          <\/> __/>    <\/> __/>    <\__ __/>
 
-              [[[  FreeJ 0.11 "alive in babylon"  ]]]
+              [[[  FreeJ 2.0  ]]]
 
-                      http://freej.dyne.org
+                      https://github.com/dyne/FreeJ
 
+:: BUILD ON LINUX
+
+FreeJ builds with CMake 3.24 or newer and Ninja on Debian 13 amd64.
+See INSTALL for the build commands and doc/native-profiles.md for the
+pinned SDKs. Choose the compatibility profile to load third-party frei0r
+plugins or the static profile for a standalone CLI with built-in effects.
 
 :: OVERVIEW
 
@@ -34,10 +40,6 @@ at the same time, using its ascii console interface; operations can be
 scripted in  javascript and triggered  live via keyboard,  mouse, MIDI
 controllers,  Joysticks,  OSC  clients,  Wiimotes and more devices.
 
- FreeJ's sourcecode is  written in portable C and C++  and it works on
-most platforms  supported by the  GNU C compiler, including  32bit and
-64bit processors, PowerPC and various ARM flavours.
-
 FreeJ is released free under the GNU General Public License (v3).
 
 
@@ -54,7 +56,6 @@ FreeJ is released free under the GNU General Public License (v3).
 ++ very efficient video engine with multithreaded layers
 ++ Emacs/Vi style console with hotkeys and completion
 ++ multiple controllers at the same time (Midi,Joystick etc.)
-++ 100% Free and open source, GCC 4 compliant portable code 
 
 
 
@@ -139,62 +140,6 @@ impressions and ideas.
 
 
 
-:: REQUIREMENTS
-
-To compile and run FreeJ it is necessary to have:
-
-- a working GNU/Linux system
-  or Darwin/OSX -> see the documentation in README.OSX 
-
-- SDL libraries http://www.libsdl.org
-- PNG libraries http://www.libpng.org
-- S-LANG libraries http://www.s-lang.org
-
-Several  other  libraries are  optional  and  strongly recommended  to
-benefit  from  all  features   implemented  in  FreeJ,  in  particular
-Ogg/Vorbis/Theora libraries available on http://www.xiph.org
-
-
-
-
-:: HOW TO INSTALL IT
-
-  ++ GNU/Linux users:
-
-     On  Debian  and  Ubuntu  'freej'  stable packages  are  ready  to
-     install. Release  candidates up  to date with  latest development
-     are also published on: http://launchpad.org/~jaromil/+archive
-
-     On Gentoo it is also possible to 'emerge freej'
-
-  ++ Apple/OSX users:
-
-     Binary packages  of FreeJ  for OSX should  be available  from the
-     website  http://freej.dyne.org,  although  they  might be  a  bit
-     outdated and limited in features.  It is also possible to compile
-     FreeJ  from  source following  the  README.OSX  and using  XCode,
-     MacPorts and Fink.
-
-     In case you are a programmer talented with OSX please consider to
-     get in touch with us  and contribute to make this software better
-     on the Apple platform, there isn't much work to do anyway.
-
-  ++ Windlows users:
-
-     No-one of us feels to compile FreeJ on the M$ platform, but there
-     is a quick and easy way to try this software using the dyne:bolic
-     liveCD  even  without installing  anything,  just  boot it,  see:
-     http://dynebolic.org
-
-  ++ Game console users:
-
-     Experimental builds  of FreeJ have succeeded to  work on consoles
-     as GP2X and NintendoDS. It  should be also possible to make FreeJ
-     run on other embedded devices and we are very interested in doing
-     so, please contact us if you are as well :)
-
-
-
 :: TEAM
 
  Denis "Jaromil" Roio        - FreeJ author and mantainer
@@ -240,18 +185,7 @@ own privacy.
 
 :: DEVELOPMENT
 
-To follow development activity,  visit our new distributed versioning
-system on http://git.dyne.org
-
-To test new branches and latest code, use git:
-
- # git clone git://dyne.org/freej.git
-
-See INSTALL for the CMake build and installation steps and the Linux profiles.
-
-Please download  and run  the latest  code from there  if you  want to
-submit a bugreport, submit a patch or propose and test new features on
-our mailinglist.
+Source, issues and pull requests are at https://github.com/dyne/FreeJ.
 
 
 :: DISCLAIMER

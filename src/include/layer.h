@@ -93,10 +93,7 @@ class Layer: public Entry, public JSyncThread {
     TEXT,
     GENERATOR,
     VIDEOLAYER,
-    V4L2LAYER,
-#if defined HAVE_DARWIN && defined WITH_COCOA
-    GL_COCOA
-#endif
+    V4L2LAYER
   };
 
   Layer(); ///< Layer constructor

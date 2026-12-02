@@ -38,7 +38,6 @@
 
 //#include <linklist.h>
 #include <layer.h>
-// #include <osd.h>
 //#include <controller.h>
 #include <plugger.h>
 #include <screen.h>

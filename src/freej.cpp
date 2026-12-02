@@ -33,10 +33,7 @@
 
 #include <context.h>
 
-// #include <osd.h>
-#ifndef WITH_COCOA
 #include <slang_console_ctrl.h>
-#endif
 #include <video_encoder.h>
 #include <plugger.h>
 #include <jutils.h>
@@ -309,7 +306,6 @@ int scripts(char *path) {
 }
 //[js]
 
-#ifndef HAVE_DARWIN
 int main (int argc, char **argv) {
   ConsoleController *con = NULL;
   
@@ -457,4 +453,3 @@ int main (int argc, char **argv) {
 
   return 1;
 }
-#endif

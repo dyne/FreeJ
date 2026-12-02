@@ -29,9 +29,6 @@ class Layer;
 #ifdef WITH_FREI0R
 class Freior;
 #endif
-#ifdef WITH_COCOA
-class CVFilter;
-#endif
 
 template <class T> class Linklist;
 
@@ -44,9 +41,6 @@ class Filter : public Entry {
   enum Type {
 #ifdef WITH_FREI0R
     FREIOR=0,
-#endif
-#ifdef WITH_COCOA
-    COREIMAGE=1,
 #endif
   };
   Filter();

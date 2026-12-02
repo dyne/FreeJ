@@ -46,16 +46,6 @@ template <class T> class Linklist;
 ///////////////////////
 // GLOBAL COLOR MASKING
 
-#ifdef WITH_COCOA
-#define red_bitmask   (uint32_t)0x0000ff00
-#define rchan         2
-#define green_bitmask (uint32_t)0x00ff0000
-#define gchan         1
-#define blue_bitmask  (uint32_t)0xff000000
-#define bchan         0
-#define alpha_bitmask (uint32_t)0x000000ff
-#define achan         3
-#else
 #if SDL_BYTEORDER == SDL_LIL_ENDIAN
 #define red_bitmask   (uint32_t)0x00ff0000
 #define rchan         2
@@ -76,7 +66,6 @@ template <class T> class Linklist;
 #define bchan         3
 #define alpha_bitmask (uint32_t)0xff000000
 #define achan         0
-#endif
 #endif
 
 class PipeWireClient;
