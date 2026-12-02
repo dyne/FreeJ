@@ -1,12 +1,18 @@
-name: Calculate FreeJ release version
+name: FreeJ release
 
 on:
   push:
-    branches: [freej-revamp]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# Serialize version selection through publication. A queued push includes
+# any earlier unreleased commits in its comparison range.
+concurrency:
+  group: freej-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   version:
@@ -47,3 +53,36 @@ jobs:
           printf "Comparison: \`%s...%s\`\n\nCurrent: \`%s\` · Next: \`%s\` · Bump: \`%s\`\n" \
             "$CURRENT_VERSION" "$COMPARE_HEAD" "$CURRENT_VERSION" "$NEXT_VERSION" "$VERSION_BUMP" \
             >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.nextStrict }}
+      package_release: ${{ contains(fromJSON('["patch","minor","major"]'), needs.version.outputs.bump) }}
+
+  publish:
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && contains(fromJSON('["patch","minor","major"]'), needs.version.outputs.bump)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Publish verified packages and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.nextStrict }}
+          PREVIOUS: ${{ needs.version.outputs.current }}
+        run: bash .github/scripts/publish-release.sh "$PREVIOUS" "$VERSION" "$RUNNER_TEMP/packages"
