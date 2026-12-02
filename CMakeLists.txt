@@ -1,5 +1,17 @@
 cmake_minimum_required(VERSION 3.24)
-project(freej VERSION 2.0.0 LANGUAGES C CXX
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" freej_version LIMIT_COUNT 1)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(COMMAND git describe --tags --abbrev=0 --match "v[0-9]*"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE freej_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(freej_version MATCHES "^v?([0-9]+\\.[0-9]+\\.[0-9]+)$")
+    set(freej_version "${CMAKE_MATCH_1}")
+else()
+    # Untagged or shallow development checkout.
+    set(freej_version 2.0.0)
+endif()
+project(freej VERSION "${freej_version}" LANGUAGES C CXX
     HOMEPAGE_URL "https://freej.dyne.org")
 
 include(GNUInstallDirs)

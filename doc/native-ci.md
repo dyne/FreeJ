@@ -7,28 +7,25 @@ before building. Pull request runs normally check the synthetic merge revision.
 Use a topic-branch push run when the check must identify the topic commit itself.
 Manual dispatch becomes available after the workflow reaches the default branch.
 
-## Calculate the release version
+## Automatic releases from master
 
-The [version workflow](../.github/workflows/version.yml) runs on pushes to
-`freej-revamp` and supports manual dispatch on branches once the workflow is
-available on the default branch. Its read-only job checks out the event SHA,
-reads full history and tags, and reports `current`, `nextStrict`, and `bump`.
-Pull requests run the native build workflow independently.
+A push to `master` starts the [release workflow](../.github/workflows/version.yml).
+It compares the event SHA with the highest stable FreeJ tag on its history.
+The pinned SemVer action applies conventional commits across the entire range.
+Breaking changes bump major, features bump minor, and fixes, performance changes,
+refactors and tests bump patch. A range containing only chores or documentation
+builds normally and skips publication. Manual dispatch previews the version.
 
-Before the first authorized release-branch push, a maintainer with explicit
-tag authority must provision `v1.0.0` in the release repository, pointing at
-`2afb631cb3a429fdf312627ef904ec32b51e812d`. That commit declares package
-version `1.0` in `configure.ac` and must be an ancestor of the checkout. Treat
-published release tags as immutable. A missing or misplaced baseline fails
-the version job. Later runs select the highest stable `vMAJOR.MINOR.PATCH` tag
-reachable from the checkout and descended from the approved baseline.
-Historical Debian packaging tags and prerelease tags do not enter this range.
+Both Linux profiles build and test the calculated package version. When the
+native jobs, frei0r frame comparison and WebAssembly probe pass, the publish
+job downloads the packages from that run, generates SHA-256 checksums, and
+publishes a release tagged at the tested SHA. The source tarball records its
+version for builds outside Git. The libfreej SOVERSION is tracked separately.
 
-The pinned action compares the selected tag to the event SHA. An empty range
-or a range without a version-changing commit reports the current version as
-`nextStrict` and `none` as the job's bump. The job calculates package SemVer.
-The libfreej `SOVERSION` in `src/CMakeLists.txt` tracks the library interface
-separately.
+GitHub generates the PR and contributor notes from the previous tag. The
+release also lists commits made directly on master and links the CI results.
+Only the publish job has write permission. A failed asset upload leaves a
+draft. Rerun the failed job to resume that draft for the same commit.
 
 The local regression fixture runs the pinned Node 24 bundle against a private
 Git history and local GitHub API responses. With Node 24 and Python 3 with

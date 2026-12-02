@@ -3,12 +3,46 @@ name: Linux native builds
 on:
   pull_request:
   push:
+    branches-ignore: [master]
+    tags: ['**']
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      package_release:
+        type: boolean
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  release-tests:
+    name: Release policy and publication tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: ietf-tools/semver-action
+          ref: 46feaa27e7375da0e3d602721e9fb9573598b880
+          path: .semver-action
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Exercise SemVer and draft publication
+        run: |
+          /usr/bin/python3 tests/version-workflow.py .semver-action
+          bash tests/release-publication.sh
+
   native:
     name: Linux amd64 (${{ matrix.profile }})
     runs-on: ubuntu-24.04
@@ -28,6 +62,7 @@ jobs:
       matrix:
         profile: [compatibility, static]
     env:
+      FREEJ_BUILD_VERSION: ${{ inputs.version }}
       PROFILE: ${{ matrix.profile }}
       CCACHE_DIR: /tmp/freej-sdk-ccache
       CCACHE_MAXSIZE: 500M
@@ -100,6 +135,25 @@ jobs:
       - name: Stage and verify cold and warm builds
         id: gates
         run: tests/native-ci-run.sh "$PROFILE" "$FREEJ_CI_WORK" "$FREEJ_CI_EVIDENCE"
+      - name: Collect tested release packages
+        if: inputs.package_release
+        run: |
+          packages="$RUNNER_TEMP/packages"
+          mkdir "$packages"
+          name="freej-$FREEJ_BUILD_VERSION"
+          cp "$FREEJ_CI_EVIDENCE/stage.tar.gz" "$packages/$name-linux-amd64-$PROFILE.tar.gz"
+          if [[ $PROFILE == compatibility ]]; then
+            cp "$FREEJ_CI_WORK/trial/$name.tar.gz" "$packages/"
+          fi
+      - name: Save release packages for this run
+        if: inputs.package_release
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-${{ matrix.profile }}
+          path: ${{ runner.temp }}/packages/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
       - name: Record frei0r frame digest
         id: effects
         run: |

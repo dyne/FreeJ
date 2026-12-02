@@ -31,6 +31,11 @@ if test -s "$work/source-untracked"; then
 fi
 
 cmp "$repo/INSTALL" "$source/INSTALL"
+if test -n "${FREEJ_BUILD_VERSION:-}"; then
+    printf '%s\n' "$FREEJ_BUILD_VERSION" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+'
+    printf '%s\n' "$FREEJ_BUILD_VERSION" > "$source/VERSION"
+    sed -i "s/^Version:.*/Version: $FREEJ_BUILD_VERSION/" "$source/freej.spec"
+fi
 cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
     -DFREEJ_WITH_CPU_ACCEL=OFF "$@"
@@ -40,6 +45,7 @@ cmake --install "$build"
 DESTDIR="$stage" cmake --install "$build"
 
 version=$(sed -n 's/^Version: //p' "$build/freej.pc")
+test "$version" = "${FREEJ_BUILD_VERSION:-$version}"
 archive="$work/freej-$version.tar.gz"
 tar -C "$work" --transform "s,^source,freej-$version," -czf "$archive" source
 tar -xzf "$archive" -C "$dist"

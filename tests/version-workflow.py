@@ -264,7 +264,7 @@ class VersionWorkflow(unittest.TestCase):
     def test_workflow_wiring_and_independent_pr_builds(self):
         workflow = load_yaml(SOURCE / ".github/workflows/version.yml")
         self.assertEqual(set(workflow["on"]), {"push", "workflow_dispatch"})
-        self.assertEqual(workflow["on"]["push"]["branches"], ["freej-revamp"])
+        self.assertEqual(workflow["on"]["push"]["branches"], ["master"])
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(self.job["if"], "github.ref_type == 'branch'")
         checkout = self.job["steps"][0]["with"]
@@ -279,6 +279,17 @@ class VersionWorkflow(unittest.TestCase):
             "bump": "${{ steps.semver.outputs.bump || 'none' }}",
         })
         native = load_yaml(SOURCE / ".github/workflows/build.yml")
+        build = workflow["jobs"]["build"]
+        self.assertEqual(build["needs"], "version")
+        self.assertEqual(build["uses"], "./.github/workflows/build.yml")
+        self.assertEqual(build["with"]["version"], "${{ needs.version.outputs.nextStrict }}")
+        eligible = build["with"]["package_release"].removeprefix("${{ ").removesuffix(" }}")
+        publish = workflow["jobs"]["publish"]
+        self.assertEqual(set(publish["needs"]), {"version", "build"})
+        self.assertEqual(publish["if"], build["if"] + " && " + eligible)
+        self.assertEqual(build["if"], "github.event_name == 'push' && github.ref == 'refs/heads/master'")
+        self.assertEqual(publish["permissions"], {"contents": "write"})
+        self.assertEqual(native["on"]["push"]["branches-ignore"], ["master"])
         self.assertIn("pull_request", native["on"])
         self.assertNotIn("needs", native["jobs"]["native"])
 
