@@ -1,11 +1,3 @@
-%{!?python_sitelib: %global python_sitelib %(%{__python} -c "from distutils.sysconfig import get_python_lib; print get_python_lib()")}
-%{!?python_sitearch: %global python_sitearch %(%{__python} -c "from distutils.sysconfig import get_python_lib; print get_python_lib(1)")}
-
-%{!?ruby_sitearch: %global ruby_sitearch %(ruby -rrbconfig -e 'puts Config::CONFIG["sitearchdir"] ')}
-# we put stuff in arch, but it should go in sitearch instead, plz fix the Makefile, alstublieft
-%{!?ruby_arch: %global ruby_arch %(ruby -rrbconfig -e 'puts Config::CONFIG["archdir"] ')}
-%{!?ruby_lib: %global ruby_lib %(ruby -rrbconfig -e 'puts Config::CONFIG["rubylibdir"] ')}
-
 Name:		freej
 Summary:	Linux video DJ and mixing
 Version:	2.0.0
@@ -14,36 +6,41 @@ Source:		freej-%{version}.tar.gz
 URL:		http://freej.dyne.org
 License:	GPLv3
 Group:		Applications/Multimedia
-BuildRoot:	%(mktemp -ud %{_tmppath}/%{name}-%{version}-%{release}-XXXXXX)
-Requires:	SDL SDL_ttf freetype slang
-Requires:	fftw pipewire
-Requires:	unicap
-Requires:       ruby(abi) = 1.8
-BuildRequires:	libtheora-devel SDL-devel libpng-devel libjpeg-devel
-BuildRequires:	SDL_ttf-devel freetype-devel  libvorbis-devel slang-devel
-BuildRequires:	fftw-devel pipewire-devel unicap-devel
-BuildRequires:	bluez-libs-devel nasm gcc-c++ byacc flex bison
-BuildRequires:	ffmpeg-devel python-devel swig python
-BuildRequires:  ruby ruby-devel
-BuildRequires:  SDL_image-devel SDL_gfx-devel
-BuildRequires:  gjs
-BuildRequires:  js-devel
-BuildRequires:  cwiid-devel
-BuildRequires:  mesa-libGLU-devel
-BuildRequires:  freeglut-devel
-BuildRequires:  libsamplerate-devel
-BuildRequires:  doxygen
-BuildRequires:  liblo-devel
-BuildRequires:  libshout-devel
+BuildRequires:  cmake >= 3.24
+BuildRequires:  gcc-c++
+BuildRequires:  perl-interpreter
+BuildRequires:  python3
+BuildRequires:  pkgconfig(sdl3) >= 3.4.20
+BuildRequires:  pkgconfig(sdl3-image) >= 3.4.8
+BuildRequires:  pkgconfig(sdl3-ttf) >= 3.2.2
+BuildRequires:  pkgconfig(slang)
+BuildRequires:  pkgconfig(ogg)
+BuildRequires:  pkgconfig(vorbis)
+BuildRequires:  pkgconfig(vorbisenc)
+BuildRequires:  pkgconfig(theora)
+BuildRequires:  pkgconfig(libavcodec)
+BuildRequires:  pkgconfig(libavformat)
+BuildRequires:  pkgconfig(libavutil)
+BuildRequires:  pkgconfig(libswscale)
+BuildRequires:  pkgconfig(libswresample)
+BuildRequires:  pkgconfig(libpipewire-0.3)
+BuildRequires:  pkgconfig(fftw3)
+BuildRequires:  pkgconfig(samplerate)
+BuildRequires:  pkgconfig(liblo)
+BuildRequires:  pkgconfig(shout)
+BuildRequires:  pkgconfig(freetype2)
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(x11)
+BuildRequires:  pkgconfig(cairo)
+BuildRequires:  pkgconfig(alsa)
 
 
 
 %description
 FreeJ is a digital instrument for video livesets, featuring realtime
 rendering of multilayered video and chained effect filtering directly
-on the screen. It plays with video4linux devices, DIVX/AVI files, and
-PNG images, letting you dynamically apply on each layer a chain of
-effect plugins.
+on the screen. It supports Video4Linux devices and images and can apply
+a chain of effect plugins to each layer.
 
 %package devel
 Summary: Headers for developing programs that will use freej
@@ -59,52 +56,27 @@ applications which will use libraries from freej.
 
 
 %build
-%configure --enable-opengl --enable-python --enable-ruby --enable-debug
-# freej does not handle multithreaded building
-# it simply won't build at all
-%{__make} -j1
-										
+%cmake
+%cmake_build
+
 %install
-rm -rf $RPM_BUILD_ROOT
-make DESTDIR=$RPM_BUILD_ROOT install
-rm -fr $RPM_BUILD_ROOT/usr/doc
+%cmake_install
 
-%clean
-rm -rf $RPM_BUILD_ROOT
-
-%post -p /sbin/ldconfig
-
-%postun -p /sbin/ldconfig
-
-%post devel -p /sbin/ldconfig
-
-%postun devel -p /sbin/ldconfig
-
+%check
+%ctest
 
 %files
-%defattr(-,root,root)
-%doc README AUTHORS ChangeLog KNOWN-BUGS NEWS TODO USAGE doc/*.txt doc/*.png doc/x11*
-%{_bindir}/%name
-%{_libdir}/lib%name.so.0.0.0
-# %{_libdir}/%name/*
+%license COPYING
+%{_bindir}/freej
+%{_libdir}/libfreej.so.0*
 %{_datadir}/doc/%{name}
-%{_mandir}/man1/freej.1.gz
-
-%dir %{python_sitelib}/%{name}/
-%{python_sitelib}/%{name}/*py*
-%dir %{python_sitearch}/%{name}/
-%{python_sitearch}/%name/_freej.*
-
-%{ruby_lib}/freej_extensions.rb
-%{ruby_arch}/Freej.la
-%{ruby_arch}/Freej.so
-
+%{_mandir}/man1/freej.1*
 
 %files devel
-%defattr(-,root,root)
-%doc README
-%{_libdir}/libfreej.*
-%{_includedir}/*.h
+%{_libdir}/libfreej.so
+%{_includedir}/freej.h
+%{_includedir}/freej_plugin.h
+%{_includedir}/freej/
 %{_libdir}/pkgconfig/freej.pc
 
 %changelog

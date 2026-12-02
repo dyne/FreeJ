@@ -32,6 +32,7 @@ jobs:
       CCACHE_DIR: /tmp/freej-sdk-ccache
       CCACHE_MAXSIZE: 500M
       CCACHE_COMPILERCHECK: content
+      FREEJ_CI_PROJECT_CACHE: /tmp/freej-project-ccache
       FREEJ_CI_WORK: /tmp/freej-ci/sdk
       FREEJ_CI_EVIDENCE: /tmp/freej-ci/evidence
       FREEJ_CI_JOBS: '4'
@@ -42,7 +43,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             autoconf automake build-essential ca-certificates ccache cmake curl git \
-            libtool meson ninja-build pkgconf python3 zip zstd \
+            libtool meson ninja-build perl pkgconf python3 zip zstd \
             libslang2-dev libogg-dev libvorbis-dev liblo-dev \
             libfftw3-dev libsamplerate0-dev libasound2-dev libfontconfig-dev \
             libfreetype-dev libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxi-dev \
@@ -90,6 +91,12 @@ jobs:
           ccache --zero-stats
           tests/native-ci-prepare.sh "$PROFILE" "$FREEJ_CI_WORK"
           ccache --show-stats | tee /tmp/freej-ci/sdk-cache.txt
+      - name: Restore FreeJ compiler cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ env.FREEJ_CI_PROJECT_CACHE }}
+          key: freej-cmake-v1-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-${{ github.sha }}
+          restore-keys: freej-cmake-v1-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-
       - name: Stage and verify cold and warm builds
         id: gates
         run: tests/native-ci-run.sh "$PROFILE" "$FREEJ_CI_WORK" "$FREEJ_CI_EVIDENCE"

@@ -70,7 +70,7 @@ run-to-run range, with a minimum 2 ms margin on time metrics. Limits round up
 to whole milliseconds or counts. Five replicates characterize observed
 variance on this reference and do not establish a population confidence bound.
 Apply the limits only to repeated runs with the same configuration.
-`make check` exercises event order and clock calculations without SDL, PipeWire
+CTest exercises event order and clock calculations without SDL, PipeWire
 or wall-clock thresholds.
 
 ## Recorded software reference

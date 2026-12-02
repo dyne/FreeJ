@@ -34,7 +34,7 @@ prefix separate while investigating the difference.
 ### Check a staged package
 
 Build and stage each profile using the [Linux CI recipes](native-ci.md).
-The Autotools source archive is `freej-2.0.0.tar.gz`. Label the two native
+The CMake source archive is `freej-2.0.0.tar.gz`. Label the two native
 stage archives `freej-2.0.0-linux-amd64-compatibility.tar.gz` and
 `freej-2.0.0-linux-amd64-static.tar.gz`.
 
@@ -55,11 +55,11 @@ the built-in effects.
 
 ## Build selections
 
-Configure defaults to `--with-native-profile=compatibility`. This profile
+CMake defaults to `-DFREEJ_NATIVE_PROFILE=compatibility`. This profile
 uses the established system and workspace SDK libraries and searches the
 existing effect directories for frei0r and FreeFrame.
 
-`--with-native-profile=static` selects the Linux archive build. It links
+`-DFREEJ_NATIVE_PROFILE=static` selects the Linux archive build. It links
 the engine and CLI with their selected static libraries.
 The frei0r bundle registers the built-in effects Brightness, Invert0r, and
 onecol0r at startup. Both profiles use the same frei0r instance host and keep
@@ -139,14 +139,11 @@ debian=$legacy/debian/usr
 debian_lib=$debian/lib/x86_64-linux-gnu
 export CC="$legacy/gcc12/usr/bin/gcc-12"
 export CXX="$legacy/gcc12/usr/bin/g++-12"
-if command -v ccache >/dev/null 2>&1; then
-    export CC="ccache $CC" CXX="ccache $CXX"
-fi
 export CFLAGS="-O2 -DNDEBUG" CXXFLAGS="-O2 -DNDEBUG"
 export CPPFLAGS="-I$debian/include" LDFLAGS="-L$debian_lib"
 export PKG_CONFIG_PATH="$work/sdl-compat/sdk/lib/pkgconfig:$work/movie-compat/sdk/lib/pkgconfig:$work/pipewire/sdk/lib/pkgconfig:$debian_lib/pkgconfig"
 export LD_LIBRARY_PATH="$work/sdl-compat/sdk/lib:$work/movie-compat/sdk/lib:$work/pipewire/sdk/lib:$debian_lib"
-tests/freej-build-test.sh --enable-static-mozjs --with-native-profile=compatibility
+tests/freej-build-test.sh -DFREEJ_NATIVE_PROFILE=compatibility
 
 archive_usr=$archives/debian/usr
 export CPPFLAGS="$CPPFLAGS -I$archive_usr/include"
@@ -156,8 +153,8 @@ for modules in "$archives"/prefixes/*/lib/pkgconfig; do
 done
 mkdir "$work/no-host-pkgconfig"
 PKG_CONFIG_LIBDIR="$work/no-host-pkgconfig" \
-    tests/freej-build-test.sh --enable-static-mozjs --with-native-profile=static \
-        --with-native-sdk="$native" --with-frei0r-bundle="$work/effects"
+    tests/freej-build-test.sh -DFREEJ_NATIVE_PROFILE=static \
+        -DFREEJ_NATIVE_SDK="$native" -DFREEJ_FREI0R_BUNDLE="$work/effects"
 ```
 
 Set `compat_prefix` and `static_prefix` to the respective installed prefixes.

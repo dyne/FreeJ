@@ -99,7 +99,7 @@ python3 tests/native-linux-archives.py "$work/archives" --reference-sdk "$work/r
 ```
 
 On the historical reference checkout, use `tests/freej-build-test.sh --enable-static-mozjs`
-to build, run `make check`, and stage the compatibility binary. Take
+to build, run CTest, and stage the compatibility binary. Take
 `compat_build` from the printed artifact directory's `build` subdirectory.
 Use the running X11 or Xvfb display for the archive checks.
 

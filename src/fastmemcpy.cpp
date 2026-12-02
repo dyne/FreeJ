@@ -129,7 +129,6 @@
 
 #include <sys/time.h>
 #include <time.h>
-#include <mutex>
 
 #include <stdlib.h>
 #include <string.h>
@@ -161,11 +160,11 @@ __asm__ __volatile__(\
 #endif
 
 #ifdef HAVE_MMX2
-#define PREFETCH "prefetchnta"
+#define PREFETCH_320 "prefetchnta 320(%0)\n"
 #elif defined ( HAVE_3DNOW )
-#define PREFETCH  "prefetch"
+#define PREFETCH_320 "prefetch 320(%0)\n"
 #else
-#define PREFETCH "/nop"
+#define PREFETCH_320 ""
 #endif
 
 
@@ -213,7 +212,7 @@ static void * agp_memcpy(void *to, const void *from , size_t len) {
 	for(; i>0; i--)
 	{
 		__asm__ __volatile__ (
-        	PREFETCH" 320(%0)\n"
+			PREFETCH_320
 		"movq (%0), %%mm0\n"
 		"movq 8(%0), %%mm1\n"
 		"movq 16(%0), %%mm2\n"
@@ -652,9 +651,9 @@ static struct {
 #ifdef ARCH_X86
 static inline unsigned long long int rdtsc()
 {
-     unsigned low, high;
-     __asm__ volatile ("rdtsc" : "=a" (low), "=d" (high));
-     return (static_cast<unsigned long long>(high) << 32) | low;
+     unsigned long long int x;
+     __asm__ volatile (".byte 0x0f, 0x31" : "=A" (x));
+     return x;
 }
 #else
 static inline unsigned long long int rdtsc()
@@ -671,7 +670,7 @@ static inline unsigned long long int rdtsc()
 
 #define BUFSIZE 1024
 
-static void select_memcpy()
+void find_best_memcpy()
 {
      /* save library size on platforms without special memcpy impl. */
 
@@ -723,10 +722,5 @@ static void select_memcpy()
 
      free( buf1 );
      free( buf2 );
-}
-
-void find_best_memcpy() {
-     static std::once_flag selected;
-     std::call_once(selected, select_memcpy);
 }
 

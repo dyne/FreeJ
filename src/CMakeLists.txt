@@ -1,0 +1,128 @@
+add_library(freej_movie_decoder OBJECT media/movie_decoder.cpp)
+set_target_properties(freej_movie_decoder PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(freej_movie_decoder PRIVATE include "${PROJECT_BINARY_DIR}")
+target_link_libraries(freej_movie_decoder PRIVATE freej_dependencies)
+
+if(FREEJ_STRICT_STATIC)
+    set(engine_library_type STATIC)
+else()
+    set(engine_library_type SHARED)
+endif()
+
+add_library(libfreej ${engine_library_type}
+    context.cpp layer.cpp screen.cpp geometry.cpp
+    engine/frame_step.cpp engine/frame_tick.cpp engine/frame_storage.cpp
+    fps.cpp blitter.cpp linear_blits.cpp iterator.cpp linklist.cpp
+    jsync.cpp closure.cpp callback.cpp
+    filter.cpp filter_instance.cpp parameter.cpp
+    plugin.cpp plugger.cpp frei0r.cpp freeframe.cpp
+    jutils.cpp fastmemcpy.cpp cpu_accel.cpp logging.cpp color.cpp ringbuffer.cpp
+    image_layer.cpp generator_layer.cpp geo_layer.cpp text_layer.cpp cairo_layer.cpp
+    flash_layer.cpp audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
+    xscreensaver_layer.cpp xgrab_layer.cpp opencv_cam_layer.cpp
+    audio_pipewire.cpp audio_collector.cpp convertvid.cpp
+    video_encoder.cpp ffmpeg_encoder.cpp theorautils.cpp oggtheora_encoder.cpp video_layer.cpp
+    impl_video_encoders.cpp
+    controller.cpp console_ctrl.cpp console_calls_ctrl.cpp console_readline_ctrl.cpp
+    console_widgets_ctrl.cpp kbd_ctrl.cpp mouse_ctrl.cpp vimo_ctrl.cpp
+    joy_ctrl.cpp midi_ctrl.cpp trigger_ctrl.cpp osc_ctrl.cpp wiimote_ctrl.cpp sdl_controller.cpp
+    sdl_blits.cpp sdl_screen.cpp sdlgl_screen.cpp gl_screen.cpp soft_screen.cpp aa_screen.cpp
+    context_js.cpp parameter_js.cpp layer_js.cpp filter_js.cpp screen_js.cpp
+    jsparser.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
+    text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp flash_layer_js.cpp video_layer_js.cpp
+    cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
+set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej VERSION 0.0.0 SOVERSION 0)
+target_include_directories(libfreej PUBLIC "${PROJECT_BINARY_DIR}" include)
+target_include_directories(libfreej SYSTEM PUBLIC
+    "$<TARGET_PROPERTY:freej_mozjs,INTERFACE_INCLUDE_DIRECTORIES>")
+target_compile_definitions(libfreej PUBLIC
+    "$<TARGET_PROPERTY:freej_mozjs,INTERFACE_COMPILE_DEFINITIONS>"
+    PRIVATE HAVE_CONFIG_H _REENTRANT)
+add_dependencies(libfreej freej_mozjs)
+target_link_libraries(libfreej
+    PUBLIC freej_dependencies
+    PRIVATE freej_ccvt freej_slw freej_sdl_gfx freej_movie_decoder)
+
+# FreeFrame expects the register struct return convention.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-freg-struct-return FREEJ_HAVE_REG_STRUCT_RETURN)
+if(FREEJ_HAVE_REG_STRUCT_RETURN)
+    set_source_files_properties(freeframe.cpp PROPERTIES COMPILE_OPTIONS -freg-struct-return)
+endif()
+
+if(FREEJ_STRICT_STATIC)
+    target_sources(libfreej PRIVATE static_loader.cpp)
+else()
+    target_link_libraries(libfreej PRIVATE freej_mozjs Threads::Threads "${CMAKE_DL_LIBS}" m)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(libfreej PRIVATE "LINKER:-z,defs")
+    endif()
+endif()
+if(FREEJ_WITH_GD)
+    target_include_directories(libfreej PUBLIC "${GD_INCLUDE_DIR}")
+    if(NOT FREEJ_STRICT_STATIC)
+        target_link_libraries(libfreej PRIVATE "${GD_LIBRARY}")
+    endif()
+endif()
+if(FREEJ_WITH_AALIB)
+    target_include_directories(libfreej PUBLIC "${AALIB_INCLUDE_DIR}")
+    if(NOT FREEJ_STRICT_STATIC)
+        target_link_libraries(libfreej PRIVATE "${AALIB_LIBRARY}")
+    endif()
+endif()
+if(FREEJ_WITH_OPENGL)
+    find_package(OpenGL REQUIRED)
+    if(NOT TARGET OpenGL::GLU)
+        message(FATAL_ERROR "FREEJ_WITH_OPENGL requires GLU")
+    endif()
+    target_link_libraries(libfreej PRIVATE OpenGL::GL OpenGL::GLU)
+endif()
+if(FREEJ_WITH_FLASH)
+    target_link_libraries(libfreej PRIVATE freej_flash)
+endif()
+
+add_executable(freej freej.cpp)
+target_include_directories(freej PRIVATE
+    "${PROJECT_SOURCE_DIR}/lib/slw" "${PROJECT_SOURCE_DIR}/lib/sdl_gfx")
+if(FREEJ_WITH_FLASH)
+    target_include_directories(freej PRIVATE "${PROJECT_SOURCE_DIR}/lib/flash")
+endif()
+if(FREEJ_STRICT_STATIC)
+    freej_link_static_profile(freej)
+    target_link_options(freej PRIVATE "LINKER:-Map,${CMAKE_CURRENT_BINARY_DIR}/freej.map")
+    install(TARGETS freej_mozjs ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
+    install(FILES ${FREEJ_STATIC_ARCHIVES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
+else()
+    target_link_libraries(freej PRIVATE libfreej)
+    if(APPLE)
+        set(loader_dir "@loader_path")
+    else()
+        set(loader_dir "$ORIGIN")
+    endif()
+    file(RELATIVE_PATH relative_libdir "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+    set_target_properties(freej PROPERTIES INSTALL_RPATH "${loader_dir}/${relative_libdir}")
+endif()
+
+if(FREEJ_WITH_PROFILING)
+    target_compile_options(libfreej PRIVATE -pg)
+    target_compile_options(freej PRIVATE -pg)
+    target_link_options(libfreej PRIVATE -pg)
+    target_link_options(freej PRIVATE -pg)
+endif()
+
+install(TARGETS freej libfreej
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+
+file(GLOB engine_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h")
+list(REMOVE_ITEM engine_headers "${CMAKE_CURRENT_SOURCE_DIR}/include/freej.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/freej_plugin.h")
+set(js_public_headers jsapi.h jspubtd.h jstypes.h jsotypes.h jscompat.h jsproto.tbl
+    jsutil.h jscpucfg.h jsstdint.h jsversion.h jslong.h)
+list(TRANSFORM js_public_headers PREPEND "${PROJECT_SOURCE_DIR}/lib/javascript/")
+install(FILES ${engine_headers} ${js_public_headers}
+    "${PROJECT_BINARY_DIR}/config.h"
+    "${PROJECT_BINARY_DIR}/lib/javascript/jsautocfg.h"
+    "${PROJECT_BINARY_DIR}/lib/javascript/js-config.h"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej")

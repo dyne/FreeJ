@@ -26,12 +26,14 @@ gcc=$legacy/gcc12/usr/bin/gcc-12
 gxx=$legacy/gcc12/usr/bin/g++-12
 jobs=${FREEJ_CI_JOBS:-4}
 export LC_ALL=C
-export CC="$ccache_bin $gcc" CXX="$ccache_bin $gxx" CFLAGS='-O2 -DNDEBUG' CXXFLAGS='-O2 -DNDEBUG'
+export CC="$gcc" CXX="$gxx" CFLAGS='-O2 -DNDEBUG' CXXFLAGS='-O2 -DNDEBUG'
 export CPPFLAGS="-I$debian/include" LDFLAGS="-L$debian_lib"
 export PKG_CONFIG_PATH="$work/sdl/sdk/lib/pkgconfig:$work/movie/sdk/lib/pkgconfig:$work/pipewire/sdk/lib/pkgconfig:$debian_lib/pkgconfig"
 export LD_LIBRARY_PATH="$work/sdl/sdk/lib:$work/movie/sdk/lib:$work/pipewire/sdk/lib:$debian_lib"
-export MAKEFLAGS="-j$jobs" FREEJ_BUILD_WORK="$build_work"
-configure=(--enable-static-mozjs "--with-native-profile=$profile")
+export FREEJ_CI_JOBS="$jobs" FREEJ_BUILD_WORK="$build_work"
+configure=("-DFREEJ_NATIVE_PROFILE=$profile"
+           "-DCMAKE_C_COMPILER_LAUNCHER=$ccache_bin"
+           "-DCMAKE_CXX_COMPILER_LAUNCHER=$ccache_bin")
 if [[ $profile == static ]]; then
     archive_usr=$archives/debian/usr
     CPPFLAGS="$CPPFLAGS -I$archive_usr/include"
@@ -41,7 +43,7 @@ if [[ $profile == static ]]; then
     done
     export PKG_CONFIG_LIBDIR="$work/no-host-pkgconfig"
     mkdir -p -- "$PKG_CONFIG_LIBDIR"
-    configure+=("--with-native-sdk=$native" "--with-frei0r-bundle=$effects")
+    configure+=("-DFREEJ_NATIVE_SDK=$native" "-DFREEJ_FREI0R_BUNDLE=$effects")
 elif [[ -n $extra_pkg_config_path ]]; then
     PKG_CONFIG_PATH="$PKG_CONFIG_PATH:$extra_pkg_config_path"
 fi
@@ -64,7 +66,7 @@ compatibility_show() (
     "$ccache_bin" "$gxx" -std=c++11 -Wall -Wextra -Werror -fPIC -isystem src/include \
         -isystem "$build_work/build" -isystem lib/javascript \
         -isystem "$build_work/build/lib/javascript" -isystem "$debian/include" \
-        -DJS_GCMETER "${sdl_flags[@]}" "${pipewire_flags[@]}" -c tests/show-replay/observe.cpp -o "$build_work/observe.o"
+        "${sdl_flags[@]}" "${pipewire_flags[@]}" -c tests/show-replay/observe.cpp -o "$build_work/observe.o"
     "$gxx" -shared "$build_work/observe.o" -o "$build_work/observe.so" -ldl
     LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" python3 tests/native-ci-coverage.py compatibility \
         --freej "$stage/bin/freej" --observer "$build_work/observe.so" --plugin "$effects/modules/brightness.so" \
@@ -131,9 +133,8 @@ pipewire=$work/pipewire/sdk/bin/pipewire
 test -x "$pipewire"
 cold_cache=$work/cold-ccache
 mkdir -- "$cold_cache"
-# SDK compilation can use the remote cache. The cold FreeJ build always uses
-# a fresh object cache, and the warm build uses the objects it just populated.
-export CCACHE_DIR="$cold_cache" CCACHE_COMPILERCHECK=content
+warm_cache=${FREEJ_CI_PROJECT_CACHE:-$cold_cache}
+export CCACHE_DIR="$cold_cache" CCACHE_COMPILERCHECK=content CCACHE_BASEDIR="$build_work"
 for pass in cold warm; do
     out=$evidence/$pass
     mkdir -- "$out"
@@ -144,18 +145,27 @@ for pass in cold warm; do
     prefix=$build_work/install
     stage=$build_work/stage$prefix
     build=$build_work/build
-    for log in config.log tests/test-suite.log; do
+    for log in CMakeFiles/CMakeConfigureLog.yaml tests/test-suite.xml Testing/Temporary/LastTest.log; do
         if [[ -f "$build/$log" ]]; then
             cp -- "$build/$log" "$out/"
         fi
     done
-    if [[ -f "$build/lib/javascript/config.log" ]]; then
-        cp -- "$build/lib/javascript/config.log" "$out/spidermonkey-config.log"
-    fi
     if [[ $status != 0 ]]; then
         exit "$status"
     fi
-    grep -E '^# (TOTAL|PASS|SKIP|XFAIL|FAIL|XPASS|ERROR):' "$out/test-suite.log" | tee "$out/checks.txt"
+    python3 - "$out/test-suite.xml" <<'PY' | tee "$out/checks.txt"
+import sys
+import xml.etree.ElementTree as ET
+
+tests = ET.parse(sys.argv[1]).getroot().findall("testcase")
+if not tests:
+    raise SystemExit("CTest executed no tests")
+for test in tests:
+    result = test.get("status", "")
+    print(f"{result} {test.get('name')}")
+    if result != "run" or test.find("failure") is not None or test.find("skipped") is not None:
+        raise SystemExit(f"CTest did not pass {test.get('name')}")
+PY
     test -x "$stage/bin/freej"
     test "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --variable=profile freej)" = "$profile"
     PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --variable=capabilities freej | tee "$out/capabilities.txt"
@@ -201,6 +211,11 @@ for pass in cold warm; do
     if [[ $pass == cold ]]; then
         # Preserve the first trial, then rebuild from an empty install prefix at the same path.
         mv -- "$build_work" "$work/cold-build"
+        if [[ $warm_cache != "$cold_cache" ]]; then
+            mkdir -p -- "$warm_cache"
+            cp -a --update=none -- "$cold_cache/." "$warm_cache/"
+            export CCACHE_DIR="$warm_cache"
+        fi
     fi
 done
 

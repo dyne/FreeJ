@@ -41,6 +41,7 @@
 /*
  * Generate CPU-specific bit-size and similar #defines.
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -184,6 +185,22 @@ int main(int argc, char **argv)
     }
 
 #endif /* CROSS_COMPILE */
+
+#ifndef CROSS_COMPILE
+    struct PointerAlignment {
+        char byte;
+        void *pointer;
+    };
+    if (sizeof(void *) != 4 && sizeof(void *) != 8) {
+        fprintf(stderr, "%s: unsupported pointer size\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    printf("#define JS_BYTES_PER_WORD %zu\n", sizeof(void *));
+    printf("#define JS_BITS_PER_WORD_LOG2 %d\n", sizeof(void *) == 8 ? 6 : 5);
+    printf("#define JS_ALIGN_OF_POINTER %zu\n", offsetof(PointerAlignment, pointer));
+    printf("#define JS_BYTES_PER_DOUBLE %zu\n", sizeof(double));
+#endif
 
     printf("#define JS_STACK_GROWTH_DIRECTION (%d)\n", StackGrowthDirection(&dummy1));
 

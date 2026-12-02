@@ -27,8 +27,8 @@ Historical Debian packaging tags and prerelease tags do not enter this range.
 The pinned action compares the selected tag to the event SHA. An empty range
 or a range without a version-changing commit reports the current version as
 `nextStrict` and `none` as the job's bump. The job calculates package SemVer.
-The libtool `FREEJ_VERSION_INFO` triplet in `configure.ac` tracks the library
-interface separately.
+The libfreej `SOVERSION` in `src/CMakeLists.txt` tracks the library interface
+separately.
 
 The local regression fixture runs the pinned Node 24 bundle against a private
 Git history and local GitHub API responses. With Node 24 and Python 3 with
@@ -48,8 +48,9 @@ package versions, and builds the SDKs using the same checksummed source inputs
 listed in [Native profiles](native-profiles.md). The hosted cache stores SDK
 compiler objects under a Debian version, architecture, compiler, profile and
 lock/recipe key. Each job starts a separate empty compiler cache for the FreeJ
-cold build, then repeats the build with that cache populated. Both passes build
-in a clean tree, run `make check`, stage and audit the FreeJ executable,
+cold build. The warm build reuses persisted FreeJ objects and adds any objects
+from the cold build that the cache lacks. Both passes build in a clean tree,
+run CTest, stage and audit the FreeJ executable,
 and run the profile's show. The comparison checks capability selection,
 executed checks, and frei0r frame bytes. Compatibility also compares the
 canonical replay frames.
@@ -100,7 +101,7 @@ tests/native-ci-run.sh "$profile" "$scratch/sdk" "$scratch/evidence"
 Both runs start the pinned PipeWire daemon with a dummy driver and a private
 Unix socket, and use Xvfb. The static runtime file audit needs Linux Landlock
 and ptrace support.
-The build recipes default to four make jobs. Set `FREEJ_CI_JOBS` to adjust this.
+The build recipes default to four parallel jobs. Set `FREEJ_CI_JOBS` to adjust this.
 After both runs, compare their `evidence/warm/frei0r-frames.bin` files with `cmp`.
 
 ## Collect evidence on a trusted Linux rig
