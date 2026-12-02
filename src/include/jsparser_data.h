@@ -55,7 +55,6 @@ JS(filter_constructor);
 JS(parameter_constructor);
 JS(layer_constructor);
 //void js_layer_gc (JSContext *cx, JSObject *obj);
-JS(vscroll_layer_constructor);
 JS(geometry_layer_constructor);
 JS(generator_layer_constructor);
 JS(image_layer_constructor);
@@ -63,7 +62,6 @@ JS(flash_layer_constructor);
 JS(movie_layer_constructor);
 
 #ifdef WITH_AUDIO
-JS(goom_layer_constructor);
 JS(js_audio_jack_constructor);
 #endif
 
@@ -180,10 +178,6 @@ extern JSFunctionSpec geometry_layer_methods[];
 extern JSClass generator_layer_class;
 extern JSFunctionSpec generator_layer_methods[];
 
-// VScrollLayer
-extern JSClass vscroll_layer_class;
-extern JSFunctionSpec vscroll_layer_methods[];
-
 // ImageLayer
 extern JSClass image_layer_class;
 extern JSFunctionSpec image_layer_methods[];
@@ -196,9 +190,6 @@ extern JSFunctionSpec flash_layer_methods[];
 // Audio collector
 extern JSClass js_audio_jack_class;
 extern JSFunctionSpec js_audio_jack_methods[];
-// GoomLayer
-extern JSClass goom_layer_class;
-extern JSFunctionSpec goom_layer_methods[];
 #endif
 
 // CamLayer
@@ -448,13 +439,6 @@ JSP(vector_layer_linewidth_g);
 JSP(vector_layer_linewidth_s);
 #endif
 
-////////////////////////////////
-// VScroll Layer methods
-JS(vscroll_layer_append);
-JS(vscroll_layer_speed);
-JS(vscroll_layer_linespace);
-JS(vscroll_layer_kerning);
-
 #ifdef WITH_AUDIO
 //////////////////////////////////
 // Audio collector methods
@@ -462,17 +446,6 @@ JS(js_audio_jack_add_output);
 JS(js_audio_jack_get_harmonics);
 JS(js_audio_jack_fft);
 JS(js_audio_jack_add_layer);
-
-////////////////////////////////
-// Goom Layer methods
-JS(goom_layer_mode);
-JS(goom_layer_middle);
-JS(goom_layer_reverse);
-JS(goom_layer_speed);
-JS(goom_layer_plane);
-JS(goom_layer_wave);
-JS(goom_layer_hypercos);
-JS(goom_layer_noise);
 #endif
 
 ////////////////////////////////
@@ -528,24 +501,5 @@ JS(stream_password);
 JS(stream_homepage);
 JS(stream_description);
 #endif
-
-/*
-
-#ifdef WITH_AVIFILE
-////////////////////////////////
-// Avi Layer methods
-JS(avi_layer_forward);
-JS(avi_layer_rewind);
-JS(avi_layer_mark_in);
-JS(avi_layer_mark_in_now);
-JS(avi_layer_mark_out);
-JS(avi_layer_mark_out_now);
-JS(avi_layer_getpos);
-JS(avi_layer_setpos);
-JS(avi_layer_pause);
-#endif
-
-*/
-
 
 #endif

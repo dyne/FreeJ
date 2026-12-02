@@ -20,17 +20,8 @@
  
     @section sec_intro Introduction
 
-    FreeJ is  a commandline application  on GNU/Linux and  a graphical
-    application on  Apple/OSX -  and besides that,  it provides  a C++
-    library with  API for multimedia frameworks. FreeJ  code relies on
-    portable  POSIX code  and  different native  functions present  on
-    various operating systems, triggered at compile time (for instance
-    uses FFMpeg on  GNU/Linux and Quicktime components on Apple/OSX).
-
-    Using the libfreej library  all these internal implementations are
-    operable  using the same  calls on  all different  functions: this
-    documentation is intended to  give an introduction and overview on
-    its API.
+    FreeJ is a GNU/Linux command-line vision mixer. Multimedia applications
+    can also embed its engine through the libfreej C++ API.
 
     @section sec_architecture Architecture
 

@@ -119,18 +119,6 @@ Layer *create_layer(Context *env, char *file) {
  	error("create_layer : VIDEO open failed");
  	delete nlayer; nlayer = NULL;
        }
-// #elif WITH_AVIFILE
-//       if( strncasecmp(file_ptr,"/dev/ieee1394/",14)==0)
-// 	  nlayer=NULL;
-//       nlayer = new AviLayer();
-//       if(!nlayer->init( env )) {
-// 	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-// 	delete nlayer; return NULL;
-//       }
-//       if(!nlayer->open(file_ptr)) {
-// 	error("create_layer : AVI open failed");
-// 	delete nlayer; nlayer = NULL;
-//       }
  #else
       error("VIDEO and AVI layer support not compiled");
       act("can't load %s",file_ptr);
@@ -198,19 +186,8 @@ Layer *create_layer(Context *env, char *file) {
 	    return(NULL);
 #endif
 	  }  else if(strncasecmp(file_ptr,"layer_goom",10)==0) {
-
-#ifdef WITH_GOOM
-            nlayer = new GoomLayer();
-
-      if(!nlayer->init( env )) {
-	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	delete nlayer; return NULL;
-      }
-#else
       error("goom layer not supported");
       return(NULL);
-#endif
-
 
   }
 #ifdef WITH_FLASH

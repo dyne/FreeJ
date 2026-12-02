@@ -1,17 +1,4 @@
-find_package(Perl REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-
-set(cxxtest_source "${CMAKE_CURRENT_BINARY_DIR}/cxxtests.cpp")
-set(cxxtest_generator "${CMAKE_CURRENT_SOURCE_DIR}/cxxtest/cxxtestgen.pl")
-set(cxxtest_suite "${CMAKE_CURRENT_SOURCE_DIR}/testClosure.h")
-add_custom_command(OUTPUT "${cxxtest_source}"
-    COMMAND "${PERL_EXECUTABLE}" "${cxxtest_generator}" --have-eh --error-printer
-        -o "${cxxtest_source}" "${cxxtest_suite}"
-    DEPENDS "${cxxtest_generator}" "${cxxtest_suite}"
-    VERBATIM)
-add_executable(cxxtests "${cxxtest_source}")
-target_include_directories(cxxtests PRIVATE cxxtest)
-add_test(NAME cxxtests COMMAND cxxtests)
 
 function(freej_engine_test target source)
     add_executable(${target} "${source}")

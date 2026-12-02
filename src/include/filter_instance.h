@@ -73,7 +73,6 @@ class FilterInstance : public Entry {
 
   friend class Freior;
   friend class GeneratorLayer;
-  friend class CVF0rLayer;
   bool allocate_output(size_t bytes);
   std::shared_ptr<Filter> prototype_owner_;
   uint32_t *frei0r_input_ = nullptr;

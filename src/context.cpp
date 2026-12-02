@@ -552,11 +552,7 @@ bool Context::config_check(const char *filename) {
     return(true);
   }
 
-#ifdef HAVE_DARWIN
-  snprintf(tmp, 512, "%s/%s", "CHANGEME", filename);
-#else
   snprintf(tmp, 512, "%s/%s", DATADIR, filename);
-#endif
   if( filecheck(tmp) ) {
     js->open(tmp);
     return(true);
@@ -748,19 +744,8 @@ Layer *Context::open(char *file, int w, int h) {
 	    return(NULL);
 #endif
 	  }  else if(strncasecmp(file_ptr,"layer_goom",10)==0) {
-
-#ifdef WITH_GOOM
-            nlayer = new GoomLayer();
-
-      if(!nlayer->init( this )) {
-	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	delete nlayer; return NULL;
-      }
-#else
       error("goom layer not supported");
       return(NULL);
-#endif
-
 
   } 
 #ifdef WITH_FLASH

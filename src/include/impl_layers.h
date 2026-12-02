@@ -30,8 +30,6 @@
 #include <geo_layer.h>
 #include <image_layer.h> // statically included sdl_image
 
-#include <goom_layer.h>
-
 #ifdef WITH_FLASH
 #include <flash_layer.h> // statically included flash layer
 // original libflash by Olivier Debon is now extremely old
@@ -40,10 +38,6 @@
 
 #ifdef WITH_V4L
 #include <v4l2_layer.h>
-#endif
-
-#ifdef WITH_AVIFILE
-#include <avi_layer.h>
 #endif
 
 #if defined WITH_TEXTLAYER

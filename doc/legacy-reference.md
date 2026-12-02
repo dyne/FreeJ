@@ -29,10 +29,14 @@ operand in the assembler implementations. The compiler also accepts the old
 bundled SpiderMonkey configure probes, so the FreeJ build needs no global
 diagnostic overrides.
 
-From the FreeJ checkout, use a scratch path without spaces:
+From the FreeJ checkout, create a worktree for the historical Autoconf build.
+Use a scratch path without spaces. For FreeJ 2.0, follow the
+[native CMake profiles](native-profiles.md).
 
 ```sh
 reference=$(mktemp -d)
+git worktree add --detach "$reference/freej" 20409a23c250e29dd393227562a875c346bd2b87
+cd "$reference/freej"
 sdk=$reference/sdk
 python3 tests/legacy-linux-sdk.py "$sdk" --jobs 4
 

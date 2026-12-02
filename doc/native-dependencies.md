@@ -3,8 +3,7 @@
 The Debian 13 amd64 compatibility build uses the [historical reference SDK](legacy-reference.md).
 Its feature and device observations are in the [capability ledger](capabilities.md).
 The archive SDK below supplies the same dependency families to individual
-link consumers. It lets link checks select explicit archive paths while the
-existing Autotools build continues to select its compatibility libraries.
+link consumers. It lets link checks select explicit archive paths for each Linux profile.
 
 ## Active link inputs
 
@@ -52,7 +51,7 @@ The bundled source pins are from commit
 | `lib/slw` | `20b82fc2d5453d9996d9d7940282831ef61fa01c8984b0e7f5f913062c4af93a` | No system slw, uses system S-Lang |
 | `lib/javascript` | `c075ed9fb3f25d2d4be7333da823d17adc6aee35900b7c505c598d01f0fb8a69` | Old JSAPI, with configure's system probes retained |
 | `lib/sdl_gfx` | `dbcb7cad243c59683819cb12d82c94043dd7ffb81dc9d6531a81aa57fbf0d903` | Original system provider was SDL_gfx 2.0.25. |
-| `lib/sdl_ttf` | `088559b857464d82e5538a0913ec278a1aabdf516f0291361d5f4df41a627276` | Historical only. The current build uses SDL3_ttf. |
+| `lib/sdl_ttf` | `088559b857464d82e5538a0913ec278a1aabdf516f0291361d5f4df41a627276` | Removed. The current text layer uses SDL3_ttf. |
 | `lib/flash` | `52c8ec0efcbdd68820ca5ee3ed55faa60e88f6272483d929c329f8fb3e707805` | Optional bundled library only |
 
 ## Other frontend and opt-in dependencies
@@ -70,7 +69,7 @@ selection and an archive check using its existing options and probes.
 | Alternate cameras, legacy OpenCV C API `cvCaptureFromCAM` | `--enable-opencv` probes `opencv`. Debian's 4.10.0+dfsg source `4ca619efbad524c550771ab110332fc81293fb720bd03980fe58bc15f9ca3be8` is an inventory candidate. Compatibility with the legacy package name and capture API is unverified. | No static flags or archive pin established. Requires the selected OpenCV video I/O backend and a device. Linux V4L2 remains selectable. |
 | SWF v3, `FlashNew` | `--enable-flash` selects the bundled 0.4.12 pin. GPL source notices are in `lib/flash`. | Conditional `libflash.la` plus its C++/math inputs. Show supplies the SWF file. |
 | Dmalloc instrumentation | `--with-dmalloc`, candidate 5.5.2 source `d3be5c6eec24950cb3bd67dbfbcdf036f1278fae5fd78655ef8cdf9e911e428a`. | `dmalloc.h` and `dmallocthcxx` when selected. No archive selected in the reference. |
-| Cocoa/QuickTime and historical bindings | Xcode project and sources in the pinned checkout. | No Linux link inputs. The Xcode route needs a matching macOS SDK, frameworks and runtime. The capability ledger records retired build targets and retained examples. |
+| Historical Cocoa/QuickTime frontend | Retired with the Xcode project. | The pinned reference checkout preserves the original sources. |
 
 Use the optional SDK's source notices and Debian package copyright records for
 any selection. The optional entries have no local archive recipe, patches or
@@ -141,9 +140,9 @@ records the context for features and examples that predate these profiles.
 | Candidate and provenance | Consumers and disposition |
 | --- | --- |
 | Top-level Autoconf program probes dating to `95e8599d` | `AM_INIT_AUTOMAKE` requires `AC_PROG_AWK`, `AC_PROG_INSTALL` and `AC_PROG_MAKE_SET`. Its results feed the generated Makefiles, including the test and install rules. `configure.ac` now relies on these existing checks. The deleted awk and make calls only repeated earlier checks, and Autoconf already expanded the install check once. The bundled JS subconfigure keeps its own checks. To roll back this change, restore the three calls in the top-level `configure.ac` and regenerate with `./autogen.sh`. |
-| Historical source under `src/obsolete/`, moved out of the native source list before the baseline | Keep Avifile, GOOM, GTK, old OSD, scrolling/text, V4L1, fonts and scaling sources at their existing paths. Xcode still names the old GOOM implementation and `src/include/goom_layer.h`. The project entries and application guards outlasted the move of the Linux source files. `scripts/javascript/examples/goom.js`, its scripting docs and the old Avifile and OSD instructions in `USAGE` give these sources historical context. `src/osd.cpp` also exists at the old path. The Linux native build cannot establish external or Xcode usage. |
+| Historical source under `src/obsolete/` | The old Avifile, GOOM, GTK, OSD, scrolling/text, V4L1, font and scaling implementations were removed along with the Xcode project. The reference revision preserves them. |
 | Shipped libraries under `lib/` and the source pins above | The native build selects bundled SDL_gfx and the pinned SDL3_ttf SDK. CCVT and slw remain bundled. |
-| Repeated dependency names in `configure.ac`, `m4/freej-static.m4`, `freej.pc.in`, the Xcode project, `freej.spec` and `autopackage/default.apspec` | Keep these lists. They control different consumers and include platform conditions, archive selection, link ordering and packaging. The compatibility package exports a dynamic link interface, while static consumers need the whole archive, the staged archive group and retained factory initializers. |
+| Package and link metadata | CMake configures `freej.pc` for the selected profile. Static consumers need the staged archive group and retained factory initializers. The RPM recipe uses CMake. |
 | Scripting bindings and parameter conversions in `src/parameter*.cpp`, `src/frei0r.cpp` and `scripts/javascript/lib/param.js` | Keep each conversion at its caller's ABI. The native frei0r loader and built-in descriptor registry already share the host conversion path from `ae56e52a`. The JS wrappers pass values to the engine and expose script-facing names and ranges. The SWIG build directory was removed in `3fb0744b`. The Python and Ruby samples provide historical context. |
 
 The retained candidates require no rollback. To investigate one, first

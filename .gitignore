@@ -62,10 +62,6 @@ core.*
 doc/html
 doc/pydocstrings.i
 doc/xml
-xcode/build
-xcode/freej.xcodeproj/*.mode1v3
-xcode/freej.xcodeproj/*.pbxuser
-xcode/freej.xcodeproj/config.h-e
 
 # makefile.in comes from original distribution of spidermonkey
 !lib/javascript/Makefile.in

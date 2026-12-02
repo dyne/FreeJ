@@ -56,8 +56,8 @@ features with this checkout, follow `CMakeLists.txt`, the source lists in
 | Embedded JavaScript | `freej -j script.js`, positional `.js`, `include` / `use`, console script commands; startup `keyboard.js` lookup in user, site and data paths | `WITH_JAVASCRIPT`, bundled `lib/javascript` here; configuration also probes compatible system SpiderMonkey SDKs | Startup, registry, local show, recording and streaming passed with assertions. `-DNDEBUG` suppresses Context initialization and JS startup. Installed examples are under `share/doc/freej/scripts/javascript`. |
 | Experimental Processing | `freej -p sketch.pde`; engine includes `processing.js` and invokes `Processing(script)`; retained `scripts/processing` and `scripts/javascript/lib/processing.js` | Embedded JS and compatibility library | CLI path retained. Processing conversion/rendering was untested. The Linux install copies the JS library as documentation and leaves the separate Processing source tree in the checkout. |
 | Native C++ library | Link `pkg-config --cflags --libs freej` from a configured prefix; use source interfaces for `Context`, `Layer`, `ViewPort`, `Controller` and `Filter` (see `API`) | `libfreej.la`, resulting shared and static archives, pinned native dependencies | Staged metadata exposed version 1.0 and the dynamic library exported `Context::cafudda(double)`. Install ships only `freej.h` (Doxygen introduction) and historical `freej_plugin.h`; engine headers such as `context.h` remain source-tree interfaces. |
-| macOS/Xcode frontend | `xcode/freej.xcodeproj`, target `freej`; Cocoa layers/controllers, QuickTime capture/playback and Core Image paths | macOS SDK, Cocoa, Carbon, QuickTime, QTKit and the Xcode project’s native dependency configuration | Source/project retained. No macOS toolchain or runtime was exercised on Linux. Verify build, window composition, capture, playback and effects on a compatible Mac rig. |
-| Python and Ruby samples, GTK/Pygame/PyGLUT | Historical `scripts/python` and `scripts/ruby` imports of FreeJ, including `scripts/python/gtkgui` | Historical SWIG bindings removed in `3fb0744b`; current `configure.ac` has no Python/Ruby binding targets | Script samples are installed as documentation. No built Python/Ruby extension was present. GTK, Pygame and PyGLUT samples need their historical bindings/runtimes; the separate old C++ GTK controller is in `src/obsolete`. |
+| macOS/Xcode frontend | `xcode/freej.xcodeproj`, target `freej`; Cocoa layers/controllers, QuickTime capture/playback and Core Image paths | macOS SDK, Cocoa, Carbon, QuickTime, QTKit and the Xcode project’s native dependency configuration | Present in the 1.0 reference and untested on Linux. The Cocoa frontend and Xcode project have since been retired. |
+| Python and Ruby samples, GTK/Pygame/PyGLUT | Historical `scripts/python` and `scripts/ruby` imports of FreeJ, including `scripts/python/gtkgui` | Historical SWIG bindings removed in `3fb0744b`; current `configure.ac` has no Python/Ruby binding targets | Script samples are installed as documentation. No built Python/Ruby extension was present. GTK, Pygame and PyGLUT samples need their historical bindings/runtimes; the separate old C++ GTK controller was in the reference tree under `src/obsolete`. |
 
 ## Installed components and retained source
 
@@ -77,8 +77,9 @@ deactivated movie pair, `ffdec.c`, `ffenc.c`, `oggenc.c`, `impl_layers.cpp`,
 `theora11_encoder.cpp`, `audio_input.cpp`, `console_keys_ctrl.cpp`,
 `shouter.cpp`, `past_blits.cpp`, `osd.cpp`, `sdlxv_screen.cpp` and
 `yuv_screen.cpp`. The built `AudioLayer` also lacks an active selection
-path in the CLI or JS registry. `src/obsolete/` retains Avifile, GOOM,
-old GTK, OSD, scrolling/text, V4L1 and old font/scale sources.
+path in the CLI or JS registry. The reference revision kept Avifile, GOOM,
+old GTK, OSD, scrolling/text, V4L1 and old font/scale sources under
+`src/obsolete/`. They have since been removed.
 `USAGE` references old Avifile, GTK, OSD and encoder key routes. Its
 VJoE (VeeJay over Ethernet) instructions describe an SSH terminal session
 for the console. Direct SSH console behavior was untested. Those

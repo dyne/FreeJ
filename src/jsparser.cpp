@@ -204,15 +204,6 @@ bool JsExecutionContext::init_class() {
     object_proto);
 #endif
 
-#ifdef WITH_GOOM
-  REGISTER_CLASS("GoomLayer",
-    goom_layer_class,
-    goom_layer_constructor,
-    NULL, // properties
-    goom_layer_methods,
-    object_proto);
-#endif
-
 #ifdef WITH_AUDIO
   REGISTER_CLASS("AudioJack",
     js_audio_jack_class,
@@ -236,14 +227,6 @@ bool JsExecutionContext::init_class() {
     NULL, // properties
     video_layer_methods,
     object_proto);
-#elif defined WITH_AVIFILE
-  REGISTER_CLASS("MovieLayer",
-    avi_layer_class,
-    avi_layer_constructor,
-    NULL, // properties
-    avi_layer_methods,
-    object_proto);
-
 #endif
 
 #if defined WITH_TEXTLAYER
