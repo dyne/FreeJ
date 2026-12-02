@@ -2,10 +2,9 @@ FreeJ installation instructions
 ===============================
 
 Use Debian 13 amd64 and a scratch path without spaces outside the checkout.
-Choose the compatibility profile for directory plugins, including third-party
-frei0r and FreeFrame. Choose the static profile for the fully archived Linux
-CLI with built-in frei0r effects. Set up the pinned compiler, SDKs and Bash
-environment from doc/native-profiles.md.
+Choose the compatibility profile for third-party frei0r plugins. Choose the
+static profile for the fully archived Linux CLI with built-in frei0r effects.
+Set up the pinned compiler, SDKs and Bash environment from doc/native-profiles.md.
 
 With the SDK environment configured:
 

@@ -14,7 +14,7 @@ from native_profile_services import pipewire_dummy, x11
 REPLAY = Path(__file__).resolve().with_name("show-replay") / "replay.py"
 OPTIONAL_BACKENDS = (
     "xgrab", "xscreensaver", "v4l2", "text", "cairo", "screenshot", "alsa-midi", "flash",
-    "aalib", "cwiid", "unicap", "opencv", "opengl", "frei0r-directory", "freeframe-directory",
+    "aalib", "cwiid", "unicap", "opencv", "opengl", "frei0r-directory",
 )
 
 

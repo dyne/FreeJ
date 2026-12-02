@@ -15,7 +15,7 @@ add_library(libfreej ${engine_library_type}
     fps.cpp blitter.cpp linear_blits.cpp iterator.cpp linklist.cpp
     jsync.cpp closure.cpp callback.cpp
     filter.cpp filter_instance.cpp parameter.cpp
-    plugin.cpp plugger.cpp frei0r.cpp freeframe.cpp
+    plugin.cpp plugger.cpp frei0r.cpp
     jutils.cpp fastmemcpy.cpp cpu_accel.cpp logging.cpp color.cpp ringbuffer.cpp
     image_layer.cpp generator_layer.cpp geo_layer.cpp text_layer.cpp cairo_layer.cpp
     flash_layer.cpp audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
@@ -42,13 +42,6 @@ add_dependencies(libfreej freej_mozjs)
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
     PRIVATE freej_ccvt freej_slw freej_sdl_gfx freej_movie_decoder)
-
-# FreeFrame expects the register struct return convention.
-include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag(-freg-struct-return FREEJ_HAVE_REG_STRUCT_RETURN)
-if(FREEJ_HAVE_REG_STRUCT_RETURN)
-    set_source_files_properties(freeframe.cpp PROPERTIES COMPILE_OPTIONS -freg-struct-return)
-endif()
 
 if(FREEJ_STRICT_STATIC)
     target_sources(libfreej PRIVATE static_loader.cpp)

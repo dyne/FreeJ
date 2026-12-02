@@ -34,7 +34,6 @@ class Filter;
 class FilterInstance : public Entry {
   friend class Filter;
   friend class Layer;
-  friend class Freeframe;
 
  public:
   FilterInstance();
@@ -58,7 +57,6 @@ class FilterInstance : public Entry {
 
   bool active;
 
-  unsigned intcore;
   void *core;
     
   uint32_t *outframe;
@@ -77,7 +75,6 @@ class FilterInstance : public Entry {
   friend class GeneratorLayer;
   friend class CVF0rLayer;
   bool allocate_output(size_t bytes);
-  bool freeframe_active_ = false;
   std::shared_ptr<Filter> prototype_owner_;
   uint32_t *frei0r_input_ = nullptr;
 

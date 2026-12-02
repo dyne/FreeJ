@@ -69,7 +69,6 @@
 		AAA7B70A0F404B7F00056C44 /* filter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C44740F3EEBE0007C7E8B /* filter.cpp */; };
 		AAA7B70B0F404B7F00056C44 /* filter_js.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C44760F3EEBE0007C7E8B /* filter_js.cpp */; };
 		AAA7B70C0F404B7F00056C44 /* flash_layer_js.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C447A0F3EEBE0007C7E8B /* flash_layer_js.cpp */; };
-		AAA7B70D0F404B7F00056C44 /* freeframe.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C447C0F3EEBE0007C7E8B /* freeframe.cpp */; };
 		AAA7B70E0F404B7F00056C44 /* freej.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C447F0F3EEBE0007C7E8B /* freej.cpp */; };
 		AAA7B70F0F404B7F00056C44 /* frei0r.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C44810F3EEBE0007C7E8B /* frei0r.cpp */; };
 		AAA7B7110F404B7F00056C44 /* geo_layer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AA3C44850F3EEBE0007C7E8B /* geo_layer.cpp */; };
@@ -224,7 +223,6 @@
 		AA3C44740F3EEBE0007C7E8B /* filter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = filter.cpp; sourceTree = "<group>"; };
 		AA3C44760F3EEBE0007C7E8B /* filter_js.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = filter_js.cpp; sourceTree = "<group>"; };
 		AA3C447A0F3EEBE0007C7E8B /* flash_layer_js.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = flash_layer_js.cpp; sourceTree = "<group>"; };
-		AA3C447C0F3EEBE0007C7E8B /* freeframe.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = freeframe.cpp; sourceTree = "<group>"; };
 		AA3C447F0F3EEBE0007C7E8B /* freej.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = freej.cpp; sourceTree = "<group>"; };
 		AA3C44810F3EEBE0007C7E8B /* frei0r.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = frei0r.cpp; sourceTree = "<group>"; };
 		AA3C44850F3EEBE0007C7E8B /* geo_layer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = geo_layer.cpp; sourceTree = "<group>"; };
@@ -249,8 +247,6 @@
 		AA3C44A70F3EEBE0007C7E8B /* ffmpeg_encoder.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ffmpeg_encoder.h; path = include/ffmpeg_encoder.h; sourceTree = "<group>"; };
 		AA3C44A80F3EEBE0007C7E8B /* filter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = filter.h; path = include/filter.h; sourceTree = "<group>"; };
 		AA3C44A90F3EEBE0007C7E8B /* flash_layer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = flash_layer.h; path = include/flash_layer.h; sourceTree = "<group>"; };
-		AA3C44AD0F3EEBE0007C7E8B /* freeframe.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = freeframe.h; path = include/freeframe.h; sourceTree = "<group>"; };
-		AA3C44AE0F3EEBE0007C7E8B /* freeframe_freej.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = freeframe_freej.h; path = include/freeframe_freej.h; sourceTree = "<group>"; };
 		AA3C44AF0F3EEBE0007C7E8B /* freej.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = freej.h; path = include/freej.h; sourceTree = "<group>"; };
 		AA3C44B00F3EEBE0007C7E8B /* freej_plugin.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = freej_plugin.h; path = include/freej_plugin.h; sourceTree = "<group>"; };
 		AA3C44B20F3EEBE0007C7E8B /* frei0r_freej.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = frei0r_freej.h; path = include/frei0r_freej.h; sourceTree = "<group>"; };
@@ -712,7 +708,6 @@
 				AA3C44720F3EEBE0007C7E8B /* ffmpeg_encoder.cpp */,
 				AA3C44740F3EEBE0007C7E8B /* filter.cpp */,
 				AAEB376C11929F0000EE9961 /* filter_instance.cpp */,
-				AA3C447C0F3EEBE0007C7E8B /* freeframe.cpp */,
 				AA3C447F0F3EEBE0007C7E8B /* freej.cpp */,
 				AA3C44810F3EEBE0007C7E8B /* frei0r.cpp */,
 				AAAABEE30F521A6000461C96 /* fps.cpp */,
@@ -790,10 +785,8 @@
 				AA3C44A70F3EEBE0007C7E8B /* ffmpeg_encoder.h */,
 				AA3C44A80F3EEBE0007C7E8B /* filter.h */,
 				AAEB376E11929F0E00EE9961 /* filter_instance.h */,
-				AA3C44AE0F3EEBE0007C7E8B /* freeframe_freej.h */,
 				AA3C44B20F3EEBE0007C7E8B /* frei0r_freej.h */,
 				AA3C44A90F3EEBE0007C7E8B /* flash_layer.h */,
-				AA3C44AD0F3EEBE0007C7E8B /* freeframe.h */,
 				AA3C44AF0F3EEBE0007C7E8B /* freej.h */,
 				AA3C44B00F3EEBE0007C7E8B /* freej_plugin.h */,
 				AAAABEE50F521A6C00461C96 /* fps.h */,
@@ -1021,7 +1014,6 @@
 				AAA7B70A0F404B7F00056C44 /* filter.cpp in Sources */,
 				AAA7B70B0F404B7F00056C44 /* filter_js.cpp in Sources */,
 				AAA7B70C0F404B7F00056C44 /* flash_layer_js.cpp in Sources */,
-				AAA7B70D0F404B7F00056C44 /* freeframe.cpp in Sources */,
 				AAA7B70E0F404B7F00056C44 /* freej.cpp in Sources */,
 				AAA7B70F0F404B7F00056C44 /* frei0r.cpp in Sources */,
 				AAA7B7110F404B7F00056C44 /* geo_layer.cpp in Sources */,

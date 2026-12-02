@@ -24,16 +24,11 @@ $Id: $
 #include <layer.h>
 #include <filter.h>
 
-#include <frei0r_freej.h>
-#include <freeframe_freej.h>
-
 #include <jutils.h>
 
 Filter::Filter() 
   : Entry()
 {
-  int i;
-
   initialized = false;
   active = false;
   inuse = false;
@@ -41,17 +36,6 @@ Filter::Filter()
   bytesize = 0;
     
 }
-
-static const char *KnownFilters[] =
-{
-#ifdef WITH_FREI0R
-    "Freior",
-#endif
-#ifdef WITH_COCOA
-    "CoreImage",
-#endif
-    "FreeFrame"
-};
 
 Filter::~Filter() {
 

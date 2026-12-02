@@ -32,7 +32,6 @@ class Freior;
 #ifdef WITH_COCOA
 class CVFilter;
 #endif
-class Freeframe;
 
 template <class T> class Linklist;
 
@@ -49,7 +48,6 @@ class Filter : public Entry {
 #ifdef WITH_COCOA
     COREIMAGE=1,
 #endif
-    FREEFRAME=2
   };
   Filter();
   virtual ~Filter();

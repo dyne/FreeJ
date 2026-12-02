@@ -9,7 +9,7 @@ engine, adapter and frontend seams.
 
 `README` and `USAGE` span older FreeJ releases. To reconcile their advertised
 features with this checkout, follow `CMakeLists.txt`, the source lists in
-`src/Makefile.am`, the registrations in `src/context.cpp` and
+`src/CMakeLists.txt`, the registrations in `src/context.cpp` and
 `src/jsparser.cpp`, and the staged artifacts.
 
 ## Engine, sources and display

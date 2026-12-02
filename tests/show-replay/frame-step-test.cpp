@@ -63,7 +63,7 @@ void write_image(const std::string &path, char width, char height, const void *p
 class FlipGreenFilter : public Filter {
 public:
   FlipGreenFilter() { set_name("FlipGreen"); }
-  int type() override { return FREEFRAME; }
+  int type() override { return FREIOR; }
 
 protected:
   void init_parameters(Linklist<Parameter> &) override {}

@@ -40,7 +40,6 @@
 #ifdef FREEJ_STRICT_STATIC
 #include <frei0r/bundle.h>
 #endif
-#include <freeframe_freej.h>
 
 #ifdef HAVE_DARWIN
 #include <Carbon/Carbon.h>
@@ -67,8 +66,6 @@ Plugger::Plugger() : state(new State) {
   if (home && *home)
     addsearchdir((std::string(home) + "/.freej/plugins").c_str());
 
-  addsearchdir("/usr/lib/FreeFrame");
-  addsearchdir("/usr/local/lib/FreeFrame");
 #ifdef WITH_FREI0R
   addsearchdir("/usr/lib/frei0r-1");
   addsearchdir("/usr/lib64/frei0r-1");
@@ -91,10 +88,8 @@ Plugger::Plugger() : state(new State) {
     addsearchdir(temp);
     if (home && *home) {
       addsearchdir((std::string(home) + "/Library/Application Support/FreeJ").c_str());
-      addsearchdir((std::string(home) + "/Library/Application Support/FreeFrame").c_str());
     }
     addsearchdir("/Library/Application Support/FreeJ");
-    addsearchdir("/Library/Application Support/FreeFrame");
 #endif
 #endif
 }
@@ -111,7 +106,6 @@ Plugger::~Plugger() {
 static int selector(const struct dirent *dir)
 {
   if(strstr(dir->d_name,".so")) return(1);
-  else if(strstr(dir->d_name,".frf")) return(1);
 #ifdef HAVE_DARWIN
   else if(strstr(dir->d_name,".dylib")) return(1);
 #endif
@@ -190,13 +184,6 @@ int Plugger::refresh(Context *env) {
             continue;
           }
           reg = {fr, fr->info.plugin_type == F0R_PLUGIN_TYPE_SOURCE};
-        }
-#endif
-#ifdef WITH_FREEFRAME
-        if (!reg.effect) {
-          std::shared_ptr<Freeframe> ff(static_cast<Freeframe *>(Factory<Filter>::new_instance("FreeframeFilter")));
-          if (ff && ff->open(&file[0]) && ff->info->pluginType <= FF_SOURCE)
-            reg = {ff, ff->info->pluginType == FF_SOURCE};
         }
 #endif
       }

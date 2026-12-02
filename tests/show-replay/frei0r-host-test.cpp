@@ -248,13 +248,6 @@ void check(bool real) {
   require(!context->filters.search("Clock mixer") && !context->generators.search("Clock mixer"), "mixer routed");
   require(!context->generators.search("Packed source"), "undefined source byte order admitted");
   require(!context->filters.search("Failed") && !context->filters.search("Missing"), "invalid plugin admitted");
-  auto *ff = context->filters.search("FF fixture");
-  require(ff && ff->type() == Filter::FREEFRAME, "FreeFrame discovery fallback");
-  {
-    std::unique_ptr<FilterInstance> fallback(ff->apply(&input));
-    alignas(16) uint32_t pixels[128]{};
-    require(fallback && fallback->process(0, pixels)[0] == 0xaa113344, "FreeFrame processing");
-  }
   auto *native = static_cast<Freior *>(prototype);
   require(native->param_infos.size() == 5 && native->f0r_construct &&
           native->f0r_set_param_value && native->f0r_get_param_value, "native facade callbacks");

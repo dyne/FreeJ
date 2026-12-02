@@ -3,7 +3,7 @@
 ## Moving from FreeJ 1.x to 2.0
 
 Choose the Linux amd64 compatibility build if a set uses external frei0r
-or FreeFrame modules. It searches the configured library directory,
+modules. It searches the configured library directory,
 `~/.freej/plugins`, and the system effect directories.
 Keep your existing show scripts, assets, and modules together, and replay a
 copy of the show with 2.0 before switching your performance setup.
@@ -57,7 +57,7 @@ the built-in effects.
 
 CMake defaults to `-DFREEJ_NATIVE_PROFILE=compatibility`. This profile
 uses the established system and workspace SDK libraries and searches the
-existing effect directories for frei0r and FreeFrame.
+existing effect directories for frei0r.
 
 `-DFREEJ_NATIVE_PROFILE=static` selects the Linux archive build. It links
 the engine and CLI with their selected static libraries.

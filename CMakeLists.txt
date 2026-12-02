@@ -130,7 +130,7 @@ if(FREEJ_STRICT_STATIC)
     list(APPEND freej_capabilities frei0r-builtin)
     include(cmake/StaticProfile.cmake)
 else()
-    list(APPEND freej_capabilities frei0r-directory freeframe-directory)
+    list(APPEND freej_capabilities frei0r-directory)
 endif()
 string(JOIN " " FREEJ_CAPABILITIES ${freej_capabilities})
 

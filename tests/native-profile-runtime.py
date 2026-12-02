@@ -185,8 +185,8 @@ quit();
     if name == "factory" and "Installed PipeWire client captured at 48000 Hz / 2048 frames" not in output:
         raise ValueError("installed static client did not connect to the PipeWire endpoint")
     accesses = trace.read_text(errors="replace")
-    effect_path = (r'"[^"]+\.(?:so(?:\.[^"/]*)?|frf|dylib)"|'
-                   r'"(?:[^"]*/)?(?:frei0r-1|FreeFrame|\.freej/plugins)(?:/[^"]*)?"')
+    effect_path = (r'"[^"]+\.(?:so(?:\.[^"/]*)?|dylib)"|'
+                   r'"(?:[^"]*/)?(?:frei0r-1|\.freej/plugins)(?:/[^"]*)?"')
     if re.search(effect_path, accesses):
         raise ValueError(f"{name}: external library or effect lookup in {trace}")
     print(f"PASS {name}", flush=True)
