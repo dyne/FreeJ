@@ -30,31 +30,18 @@ if test -s "$work/source-untracked"; then
     tar -xf "$work/source-untracked.tar" -C "$source"
 fi
 
-"$source/autogen.sh"
 cmp "$repo/INSTALL" "$source/INSTALL"
-cd "$build"
-if "$source/configure" --enable-debug --disable-cpuflags "$@" --prefix="$prefix"; then
-    :
-else
-    status=$?
-    printf 'Configure log: %s\n' "$build/config.log" >&2
-    if test -f "$build/lib/javascript/config.log"; then
-        printf 'SpiderMonkey configure log: %s\n' "$build/lib/javascript/config.log" >&2
-    fi
-    exit "$status"
-fi
+cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DFREEJ_WITH_CPU_ACCEL=OFF "$@"
+cmake --build "$build" --parallel "${FREEJ_CI_JOBS:-4}"
+ctest --test-dir "$build" --output-on-failure --output-junit "$build/tests/test-suite.xml"
+cmake --install "$build"
+DESTDIR="$stage" cmake --install "$build"
 
-make
-make check
-make install
-make install DESTDIR="$stage"
-
-make dist-gzip
-set -- ./*.tar.gz
-test "$#" -eq 1
-test -f "$1"
-tar -xzf "$1" -C "$dist"
-archive=${1#./}
-cmp "$repo/INSTALL" "$dist/${archive%.tar.gz}/INSTALL"
-printf 'Installed prefix: %s\nStaged prefix: %s\nDistribution: %s\n' \
-    "$prefix" "$stage$prefix" "$dist"
+version=$(sed -n 's/^Version: //p' "$build/freej.pc")
+archive="$work/freej-$version.tar.gz"
+tar -C "$work" --transform "s,^source,freej-$version," -czf "$archive" source
+tar -xzf "$archive" -C "$dist"
+cmp "$repo/INSTALL" "$dist/freej-$version/INSTALL"
+printf 'Installed prefix: %s\nStaged prefix: %s\nDistribution: %s\n' "$prefix" "$stage$prefix" "$archive"

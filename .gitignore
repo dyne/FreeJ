@@ -1,4 +1,11 @@
 diff_*
+/build/
+/build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/CTestTestfile.cmake
+/cmake_install.cmake
+/compile_commands.json
 WAVE/*
 aclocal.m4
 autom4te.cache
@@ -8,7 +15,7 @@ config.status
 config.guess
 config.sub
 configure
-config.h.in
+/config.h.in
 cscope.out
 compile
 depcomp

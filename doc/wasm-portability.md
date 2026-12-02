@@ -4,7 +4,7 @@ FreeJ's shared frame tick runs under a host-supplied clock. A test host runs
 that tick with an in-memory source and sink and the statically linked
 `Invert0r` effect on Linux and WebAssembly. The native application still
 assembles the tick with the SDL-facing `Context`, `ViewPort` and SpiderMonkey.
-A full application build encounters the platform selection in `configure.ac`
+A full application build encounters the platform selection in `CMakeLists.txt`
 and then the desktop SDK requirements.
 
 ## What runs today
@@ -83,28 +83,26 @@ native runtime, with adapter dependencies supplied through the shared library.
 
 From a clean out-of-tree build, use the dependency environment for the chosen
 profile from `tests/native-ci-run.sh` and the archived SDK inputs described in
-[native-dependencies.md](native-dependencies.md). Bootstrap a fresh source
-export with `./autogen.sh`, then build the test and save its actual link map.
+[native-dependencies.md](native-dependencies.md). Configure the source
+with CMake, then build the test and save its actual link map.
 
 ```sh
-profile_options=(--with-native-profile=compatibility "--prefix=$prefix")
+profile_options=(-DFREEJ_NATIVE_PROFILE=compatibility "-DCMAKE_INSTALL_PREFIX=$prefix")
 export CFLAGS='-O2 -DNDEBUG -fno-tree-vectorize'
 export CXXFLAGS="$CFLAGS"
-"$source/configure" --enable-debug --disable-cpuflags --disable-lubrication \
-  --enable-static-mozjs "${profile_options[@]}"
-make -j4 V=1
-make -C tests V=1 "LDFLAGS=$LDFLAGS -Wl,-Map,$build/frame-step.map" frame-step-test
-timeout 30 tests/frame-step-test --memory-only
-timeout 30 tests/frame-step-test
-nm -uC src/engine/frame_step.o
-nm -uC src/engine/frame_storage.o
-# Static profile executable. In compatibility, inspect tests/.libs/frame-step-test.
-readelf -hW -lW -dW tests/frame-step-test
-nm -uC tests/frame-step-test
+cmake -S "$source" -B "$build" -G Ninja -DFREEJ_WITH_CPU_ACCEL=OFF \
+  "-DCMAKE_EXE_LINKER_FLAGS=$LDFLAGS -Wl,-Map,$build/frame-step.map" "${profile_options[@]}"
+cmake --build "$build" --target frame-step-test --parallel 4 --verbose
+timeout 30 "$build/tests/frame-step-test" --memory-only
+timeout 30 "$build/tests/frame-step-test"
+nm -uC "$build/src/CMakeFiles/libfreej.dir/engine/frame_step.cpp.o"
+nm -uC "$build/src/CMakeFiles/libfreej.dir/engine/frame_storage.cpp.o"
+readelf -hW -lW -dW "$build/tests/frame-step-test"
+nm -uC "$build/tests/frame-step-test"
 ```
 
-For the static run, select `--with-native-profile=static` and add the
-`--with-native-sdk` and `--with-frei0r-bundle` paths.
+For the static run, select `-DFREEJ_NATIVE_PROFILE=static` and add the
+`-DFREEJ_NATIVE_SDK` and `-DFREEJ_FREI0R_BUNDLE` paths.
 
 At the source-audit baseline (`933762a78fda`), the compatibility and static
 fixture builds both passed with these flags.

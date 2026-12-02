@@ -1,13 +1,12 @@
-prefix=@prefix@
-exec_prefix=@exec_prefix@
-libdir=@libdir@
-includedir=@includedir@
+prefix=${pcfiledir}/@FREEJ_PC_PREFIX@
+libdir=@FREEJ_PC_LIBDIR@
+includedir=@FREEJ_PC_INCLUDEDIR@
 profile=@FREEJ_NATIVE_PROFILE@
 capabilities=@FREEJ_CAPABILITIES@
 
 Name: freej
 Description: FreeJ vision mixer library
-Version: @VERSION@
-Libs: @FREEJ_PACKAGE_LIBS@ @FREEJ_PACKAGE_DEPS@
-Cflags: -I${includedir} -I${includedir}/freej @FREEJ_PACKAGE_CFLAGS@
+Version: @PROJECT_VERSION@
+Libs: @FREEJ_PC_LIBS@
+Cflags: -I${includedir} -I${includedir}/freej @FREEJ_PC_CFLAGS@
 

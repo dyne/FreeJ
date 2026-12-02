@@ -1,0 +1,13 @@
+install(FILES freej.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
+install(FILES legacy-reference.md capabilities.md native-dependencies.md native-profiles.md
+    native-ci.md wasm-portability.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+configure_file(freej.dox.in freej.dox @ONLY)
+
+find_package(Perl QUIET)
+if(Perl_FOUND)
+    execute_process(COMMAND "${PERL_EXECUTABLE}" -MHTML::Template -e 0
+        RESULT_VARIABLE html_template_status ERROR_QUIET)
+endif()
+if(Perl_FOUND AND html_template_status STREQUAL "0")
+    add_subdirectory(scripting)
+endif()

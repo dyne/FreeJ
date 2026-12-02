@@ -1,0 +1,49 @@
+#ifndef FREEJ_CONFIG_H
+#define FREEJ_CONFIG_H
+
+#define PACKAGE "freej"
+#define PACKAGE_NAME "FreeJ"
+#define PACKAGE_STRING "FreeJ @PROJECT_VERSION@"
+#define PACKAGE_URL "@PROJECT_HOMEPAGE_URL@"
+#define VERSION "@PROJECT_VERSION@"
+#define FREEJ_NATIVE_PROFILE "@FREEJ_NATIVE_PROFILE@"
+#define FREEJ_CAPABILITIES "@FREEJ_CAPABILITIES@"
+#cmakedefine FREEJ_STRICT_STATIC 1
+
+#define PREFIX "@CMAKE_INSTALL_PREFIX@"
+#define DATADIR "@CMAKE_INSTALL_FULL_DATADIR@"
+#define PACKAGE_DATA_DIR "@CMAKE_INSTALL_FULL_DATADIR@/freej"
+#define PACKAGE_LIB_DIR "@CMAKE_INSTALL_FULL_LIBDIR@/freej"
+
+#cmakedefine ARCH_X86 1
+#cmakedefine HAVE_64BIT 1
+#cmakedefine HAVE_DARWIN 1
+#cmakedefine HAVE_FREEBSD 1
+#cmakedefine HAVE_LINUX 1
+#cmakedefine HAVE_MMX 1
+#cmakedefine HAVE_SSE 1
+#cmakedefine HAVE_SSE2 1
+#cmakedefine WORDS_BIGENDIAN 1
+
+#define WITH_AUDIO 1
+#define WITH_FREEFRAME 1
+#define WITH_FREI0R 1
+#define WITH_FFMPEG 1
+#define WITH_JAVASCRIPT 1
+#define WITH_OGGTHEORA 1
+
+#cmakedefine WITH_AALIB 1
+#cmakedefine WITH_CAIRO 1
+#cmakedefine WITH_CWIID 1
+#cmakedefine WITH_FLASH 1
+#cmakedefine WITH_GD 1
+#cmakedefine WITH_MIDI 1
+#cmakedefine WITH_OPENCV 1
+#cmakedefine WITH_OPENGL 1
+#cmakedefine WITH_TEXTLAYER 1
+#cmakedefine WITH_UNICAP 1
+#cmakedefine WITH_V4L 1
+#cmakedefine WITH_XGRAB 1
+#cmakedefine WITH_XSCREENSAVER 1
+
+#endif
