@@ -20,11 +20,8 @@
 #include <CVF0rLayer.h>
 #import <CVF0rLayerView.h>
 #include <frei0r_freej.h>
-#include <freeframe_freej.h>
 #include <jutils.h>
 
-static void set_freeframe_layer_parameter(Layer *lay, Parameter *param, int idx) { }
-static void get_freeframe_layer_parameter(Layer *lay, Parameter *param, int idx) { }
 #ifdef WITH_FREI0R
 static void get_frei0r_layer_parameter(Layer *lay, Parameter *param, int idx) {
     Freior::get_parameter(static_cast<CVF0rLayer *>(lay)->generator, param, idx);
@@ -79,10 +76,8 @@ CVF0rLayer::feed()
 }
 
 bool CVF0rLayer::open(const char *file) {
-    int idx;
-    Filter *proto;
-    
-    proto = (Filter*) generators->search(file, &idx);
+#ifdef WITH_FREI0R
+    auto *proto = generators ? dynamic_cast<Freior *>(generators->search(file)) : nullptr;
     if(!proto) {
         error("generator not found: %s", file);
         return(false);
@@ -93,48 +88,16 @@ bool CVF0rLayer::open(const char *file) {
     generator = Factory<FilterInstance>::new_instance("FilterInstance");
     if (!generator) return false;
     generator->init(proto);
-    
-#ifdef WITH_FREI0R
-    if(proto->type() == Filter::FREIOR) {
-        if (!static_cast<Freior *>(proto)->construct(generator, geo.w, geo.h)) {
-            error("freior constructor returned NULL instantiating generator %s",file);
-            delete generator;
-            generator = NULL;
-            return false;
-        }
-        parameters = &generator->parameters;
-        
-        Parameter *p = (Parameter*)parameters->begin();
-        while(p) {
-            p->layer_set_f = p->filter_set_f ? set_frei0r_layer_parameter : nullptr;
-            p->layer_get_f = p->filter_get_f ? get_frei0r_layer_parameter : nullptr;
-            p = (Parameter*)p->next;
-        }
+
+    if (!proto->construct(generator, geo.w, geo.h)) {
+        error("freior constructor returned NULL instantiating generator %s", file);
+        close();
+        return false;
     }
-#endif
-    
-    if(proto->type() == Filter::FREEFRAME) {
-        VideoInfoStruct vidinfo;
-        vidinfo.frameWidth = geo.w;
-        vidinfo.frameHeight = geo.h;
-        vidinfo.orientation = 1;
-        vidinfo.bitDepth = FF_CAP_32BITVIDEO;
-        generator->intcore = ((Freeframe *)proto)->plugmain(FF_INSTANTIATE, &vidinfo, 0).ivalue;
-        if(generator->intcore == FF_FAIL) {
-            error("Freeframe generator %s cannot be instantiated", name);
-            delete generator;
-            generator = NULL;
-            return false;
-        }
-        // todo: parameters in freeframe
-        generator->freeframe_active_ = true;
-        parameters = &generator->parameters;
-        Parameter *p = (Parameter*)parameters->begin();
-        while(p) {
-            p->layer_set_f = set_freeframe_layer_parameter;
-            p->layer_get_f = get_freeframe_layer_parameter;
-            p = (Parameter*)p->next;
-        }
+    parameters = &generator->parameters;
+    for (auto *param = parameters->begin(); param; param = static_cast<Parameter *>(param->next)) {
+        param->layer_set_f = param->filter_set_f ? set_frei0r_layer_parameter : nullptr;
+        param->layer_get_f = param->filter_get_f ? get_frei0r_layer_parameter : nullptr;
     }
     
     if (!generator->allocate_output(geo.bytesize)) {
@@ -144,6 +107,10 @@ bool CVF0rLayer::open(const char *file) {
     set_filename(file);
     opened = true;
     return true;
+#else
+    (void)file;
+    return false;
+#endif
 }
 
 void CVF0rLayer::close() {

@@ -16,7 +16,7 @@ INCLUDE = HERE.parents[1] / "src/include"
 def build(source, module, *defines):
     compiler = shlex.split(os.environ.get("CC", "cc"))
     obj = module.with_suffix(".o")
-    subprocess.run([*compiler, "-fPIC", "-freg-struct-return", "-I", str(INCLUDE),
+    subprocess.run([*compiler, "-fPIC", "-I", str(INCLUDE),
                     *defines, "-c", str(HERE / source), "-o", str(obj)], check=True)
     subprocess.run([*compiler, "-shared", str(obj), "-o", str(module)], check=True)
 
@@ -64,7 +64,8 @@ def run(root, args):
     ]:
         build("frei0r-fixture.c", directory / (ident + ".so"), f'-DID="{ident}"',
               f'-DTITLE="{title}"', f"-DKIND={kind}", f"-DMODEL={model}", *extra)
-    build("freeframe-fixture.c", user / "ff.so")
+    build("frei0r-fixture.c", user / "ignored.frf", '-DID="legacy-extension"',
+          '-DTITLE="Legacy extension"', "-DKIND=0", "-DMODEL=1")
     command = [str(args.driver.resolve())]
     if args.real:
         for module in args.real:
@@ -84,7 +85,7 @@ def run(root, args):
         if ident in ("filter", "source"):
             assert counts["init"] == 1 and counts["construct-failed"] == 1, (ident, seq)
         print(ident, dict(counts))
-    assert not any(name == "missing" for name, event in events), events
+    assert not any(name in ("missing", "legacy-extension") for name, event in events), events
     failed = [event for name, event in events if name == "failed"]
     assert failed and set(failed) == {"init-failed"}, failed
     if args.cli:

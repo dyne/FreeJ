@@ -50,7 +50,7 @@ FreeJ is released free under the GNU General Public License (v3).
    and streaming live to an online Icecast server
 ++ can be controlled from remote: VJoE - VeeJay over Ethernet
 ++ can be scripted in object oriented javascript
-++ supports frei0r and freeframe video plugins
+++ supports frei0r video plugins
 ++ very efficient video engine with multithreaded layers
 ++ Emacs/Vi style console with hotkeys and completion
 ++ multiple controllers at the same time (Midi,Joystick etc.)

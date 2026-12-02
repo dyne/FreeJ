@@ -380,7 +380,7 @@ Change `plugger.cpp`, the provider-specific loader and private host wiring,
 selected profile target/link lists and provider-equivalence fixtures. Do not
 copy `Freior::update`, parameter conversion or instance allocation into a static
 branch. The static profile links its selected bundle; compatibility retains
-directory loading and third-party effects. Keep FreeFrame discovery selectable.
+directory loading for third-party frei0r effects.
 
 ```diff
 - Plugger refresh discovers path; Freior open resolves symbols into host members

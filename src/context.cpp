@@ -92,9 +92,6 @@ static void init_factory() {
 #ifdef WITH_FREI0R
     Factory<Filter>::set_default_classtype("Frei0rFilter", "core");
 #endif
-#ifdef WITH_FREEFRAME
-    Factory<Filter>::set_default_classtype("FreeframeFilter", "core");
-#endif
     Factory<FilterInstance>::set_default_classtype("FilterInstance", "core");
 }
 

@@ -120,7 +120,7 @@ ffmpeg -hide_banner -loglevel error \
 
 ### frei0r effect contract
 
-The compatibility host looks up user-facing names in directory order and in reverse alphabetical filename order within each directory. `make check` runs `show-replay/test-effects.py` with instrumented frei0r and FreeFrame modules in a temporary user directory. To include the pinned native effects, run the following from the configured tests build directory with its compiler and library environment:
+The compatibility host looks up user-facing names in directory order and in reverse alphabetical filename order within each directory. The CTest `effect-replay` test runs `show-replay/test-effects.py` with instrumented frei0r modules in a temporary user directory. It verifies that the loader ignores the legacy `.frf` extension. To include the pinned native effects, run the following from the configured tests build directory with its compiler and library environment:
 
 ```sh
 python3 "$src/tests/show-replay/test-effects.py" --driver ./frei0r-host-test --cli ../src/freej \

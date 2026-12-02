@@ -26,7 +26,6 @@
 #cmakedefine WORDS_BIGENDIAN 1
 
 #define WITH_AUDIO 1
-#define WITH_FREEFRAME 1
 #define WITH_FREI0R 1
 #define WITH_FFMPEG 1
 #define WITH_JAVASCRIPT 1

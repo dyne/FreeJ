@@ -36,7 +36,6 @@ FilterInstance::FilterInstance()
 {
   proto = NULL;
   core = NULL;
-  intcore = 0;
   outframe = NULL;
   active = false;
   layer = NULL;
@@ -47,7 +46,6 @@ FilterInstance::FilterInstance(Filter *fr)
 {
   proto = NULL;
   core = NULL;
-  intcore = 0;
   outframe = NULL;
   active = false;
   layer = NULL;
