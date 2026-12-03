@@ -10,6 +10,7 @@ H = 480;
 
 set_resolution(W, H);
 set_fps(25);
+screen = new Screen();
 
 wordspacing = 5;
 
@@ -36,7 +37,7 @@ background = new GeometryLayer();
 background.color(0x00000000);
 background.set_blit("alpha");
 background.set_blit_value(0.2);
-background.rectangle(0, 0, background.w(), background.h() );
+background.rectangle(0, 0, background.w, background.h );
 add_layer( background );
 */
 
@@ -64,7 +65,7 @@ function render_word(wrd) {
 
     lay = new TextLayer();
 
-    lay.set_fps(25);
+    lay.fps = 25;
 
     lay.start();
 
@@ -76,7 +77,7 @@ function render_word(wrd) {
 
     lay.size( 50 ); // set the size
 
-    //    lay.slide_position( 0 - lay.w() , 200, 2); // slide to the right
+    //    lay.slide_position( 0 - lay.w , 200, 2); // slide to the right
 
     return lay;
 }
@@ -84,13 +85,15 @@ function render_word(wrd) {
 // MAIN
 
 // create a new TextLayer with the word
-txt = render_word( words[idx] );
+if (idx < words.length) {
+    txt = render_word( words[idx] );
 
 // append it as last element of the scroll[] array
-scroll.push( txt );
+    scroll.push( txt );
 
 // advance the index of words
-idx++;
+    idx++;
+}
 
 trigger = new TriggerController();
 register_controller( trigger );
@@ -99,20 +102,20 @@ trigger.frame = function() {
 
     // slide all to the left
     for(i=0; i<scroll.length; i++) {
-	echo("- " + i + " is  at " + scroll[i].x() + "x" + scroll[i].y());
+	echo("- " + i + " is  at " + scroll[i].x + "x" + scroll[i].y);
 
-	scroll[i].set_position( scroll[i].x() - 2, scroll[i].y() );
-	echo("- " + i + " now at " + scroll[i].x() + "x" + scroll[i].y());
+	scroll[i].set_position( scroll[i].x - 2, scroll[i].y );
+	echo("- " + i + " now at " + scroll[i].x + "x" + scroll[i].y);
 	
     }
 
     
     // check if the leftmost is out of screen
-    if( scroll[0].x() + scroll[0].w() < 0) {
+    if( scroll.length && scroll[0].x + scroll[0].w < 0) {
 	// pull it out from the array
 	txt = scroll.shift();
 	// remove it from the screen
-	rem_layer( txt );
+	screen.rem_layer( txt );
 	// delete it
 	delete txt;
     }
@@ -120,7 +123,8 @@ trigger.frame = function() {
 
     // check if the rightmost all entered the screen
     rightmost = scroll[ scroll.length -1 ];
-    if( rightmost.x() + rightmost.w() <  W - wordspacing ) {
+    if( idx < words.length &&
+        (!rightmost || rightmost.x + rightmost.w < W - wordspacing) ) {
 	// then we need a new one on the left
 	
 	if ( words[idx].length > 0 ) {
@@ -136,7 +140,7 @@ trigger.frame = function() {
     }
 
     // if the words are finished: stop
-    if(idx >= words.length)
+    if(idx >= words.length && !scroll.length)
 	this.frame = function() { };
     
 }
