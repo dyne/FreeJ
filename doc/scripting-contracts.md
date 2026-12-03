@@ -1,0 +1,194 @@
+# Scripting contract inventory
+
+Baseline: `df22700f1d1731a7224f61d9cb5bfaf4918e5f3f` (2026-12-03),
+bundled SpiderMonkey, Linux compatibility and static Release profiles. This
+inventory separates assertions in existing fixtures from paths that still need
+coverage. An example's presence does not establish that it runs.
+
+The registration sources are `src/jsparser.cpp` (`init_class`),
+`src/context_js.cpp` (`global_functions`), and `src/include/jsparser_data.h`;
+individual `src/*_js.cpp` tables define methods and properties. There are 33
+registered global names and 24 class registration sites, some conditional.
+`scripts/javascript` contains 42 JavaScript files, including libraries.
+
+## Runtime paths and assertions
+
+| Contract / examples | Existing assertion | Gap or next check |
+| --- | --- | --- |
+| Console evaluation (`JsParser::parse`) | `freej-script-test` evaluates array joining through a real `Context`. Disposable baseline below measures retention. | No interactive state, coercion, result, syntax-error recovery, or multi-context assertion. L1.3 and ownership milestones. |
+| CLI file loading, `include` (`tests/image.js`, `tests/movie.js`, `filter_image.js`) | `effect-replay` runs `freej -j automation.js`; `replay.py` loads `video.js`, which includes `scene.js`, and compares two fresh startups. | Isolated HOME/CWD, missing and malformed files, include search/failure and `use` are cheap L1.3 gaps. File inclusion resolves from process CWD, then the compiled documentation-library path, rather than the including file's directory. |
+| Screens/layers: `Screen`, `Layer`, `ImageLayer`, `GeometryLayer` (`filter_image.js`, `pan.js`, `star.js`) | `frame-step-test` checks native 3x2 image decoding, memory-screen pixels, coordinates, cropping, presentation ordering and SDL lifecycle. Replay checks 80x60 RGB bytes, selection, hide/show/reorder and reload. | Native assertions do not cover the equivalent JS property/constructor contracts. L1.2: short headless JS scene and stepped frame. |
+| Dimensions/position: `w`, `h`, `x`, `y` (`text_scroller.js`) | Baseline probe constructs `GeometryLayer(16,12)`: `layer.w` is numeric 16; `layer.w()` fails with TypeError in both profiles. | `layer_js.cpp` defines numeric properties, not callable accessors. `text_scroller.js` still calls `x()`, `y()`, `w()`; its frame logic needs a finite-input regression in L1.2. Commented background code also uses `w()`/`h()`. |
+| `Filter`, `GeneratorLayer`, `Parameter` (`filter_image.js`, `freej_equalizer.js`) | Compatibility `effect-replay` checks isolated dynamic modules and runs 96 JS parameter changes with a live source/filter at quit. Static `frei0r-host-test` checks descriptor and instance lifetimes. `frei0r-host-test.cpp` also checks names, parameter types/readback and frame output. | Static CTest is a native host assertion, not a JS automation assertion. L1.2 needs explicit JS effect identity and frame content in both profiles. |
+| `MovieLayer` (`tests/movie.js`, `newaudiotest.js`) | `movie-replay-test` uses the shipped synthetic `movie-av.mov`; decoder and A/V timeline coverage is native. | Not selected in the L1.1 focused run. JS movie construction/loading remains a low-cost candidate if it adds distinct coverage. |
+| `TextLayer`, `VectorLayer` (`text_scroller.js`, `vector_test.js`, `processing.js`) | Build-selected registrations only; no dedicated JS text/vector CTest assertion. | Text requires a usable font; finite scroller logic is L1.2. Vector rendering and the larger Processing library remain explicit gaps. |
+| `Controller`, `TriggerController`, `KeyboardController`, `MouseController` (`keyboard.js`, `mouse.js`) | Replay uses trigger callbacks for frame cues; `frame-step-test` checks native input-before-presentation order. | Actual callback effects, order, removal and recoverable errors need targeted JS tests in L1.3. Physical keyboard/mouse input and fullscreen need an interactive rig. |
+| `OscController` (`osc_test.js`) | `replay.py` checks ready handshake, empty/mixed arguments, signed limits, callback FIFO/order, case-insensitive paths, wrong-type/unknown-path diagnostics; lifecycle cases send 128 packets and check stop/restart, self-removal, reset and quit. Optional `osc-example` invokes the shipped handler. | Loopback needs UDP sockets; `osc-example` needs free port 9696. Compatibility CI runs the observer fixture; static has no equivalent OSC replay. Multi-context callback ownership remains a later milestone. |
+| `AudioJack`, `VideoEncoder` (`freej_equalizer.js`, `record.js`, `stream.js`) | Native audio CTests and compatibility replay observe synthetic PipeWire PCM and FFT bands. `equalizer.py` additionally checks live/injected windows and a recording. `lifetime-test` checks encoder/worker teardown. | These are separate native/CI fixtures, not all CTests or L1.1 runs. Recording/streaming JS contracts need services/codecs; physical audio, A/V sync and latency need a rig. |
+| `reset`, show reload and quit | Replay asserts engine-reset diagnostic and return marker, absence of the requested target-file marker, and startup `quit()` status 1. Baseline below counts file-open/reset cycles. | Calling JS reset while evaluating a show or inside arbitrary callbacks needs bounded subprocesses; do not make a crash an expected contract. Show isolation and lifetime belong to later milestones. |
+| `CamLayer`, `XGrabLayer` (`error_test.js`, `xgrab_example.js`) | Registrations are build-dependent capabilities; no JS runtime assertion here. | XGrab needs X11 content; camera/V4L2 needs a device. Pixel correctness, permission errors and physical capture remain explicit gaps. |
+| `JoystickController`, `MidiController`, `ViMoController`, `WiiController` (`joystick.js`, `midi.js`, `vimo.js`, `wiimote.js`) | No current device-free JS assertions. MIDI/Wii registrations are conditional. | Physical device rigs; constructor/argument errors could be isolated later. `FlashLayer` is conditional and disabled in these profiles. |
+
+The compatibility `native-ci-coverage.py` summary still says OSC callbacks fail,
+but its current `replay.py` default branch asserts successful callback values
+and lifecycle handling. Use those assertions as the coverage source; the
+`--expect-legacy-osc` branch characterizes the historical binary. No fresh
+installed replay or hosted CI run is claimed by this inventory.
+
+## Remaining registered globals
+
+This grouping accounts for globals beyond the entry points above. Coverage
+means an assertion about behavior, not merely a call in an example.
+
+| Globals | Coverage / explicit gap |
+| --- | --- |
+| `cafudda`, `run`, `quit`, `pause` | Replay enters the frame loop and quits; native frame test checks paused presentation. Alias equivalence, JS return/coercion and pause transitions are gaps. |
+| `add_screen`, `rem_screen`, `add_layer` | Native frame/teardown assertions and replay layer registration exist. JS screen removal and failure return values are gaps. There is no global `rem_layer` registration, although `text_scroller.js` calls it. |
+| `set_resolution`, `get_width`, `get_height`, `set_fps`, `set_clear_all`, `unset_clear_all`, `fullscreen` | Replay configures dimensions/fps; native fixtures check frame sizes. JS readback and clear toggles are cheap gaps. Fullscreen needs a display rig. |
+| `register_controller`, `rem_controller`, `register_encoder` | OSC lifecycle and native lifetime tests cover related registry behavior. Trigger/controller JS effects and multi-context ownership remain gaps; encoder registration lacks a dedicated JS assertion. |
+| `include`, `use`, `reset`, `gc` | Include/reset replay assertions above. `use` has an uninitialized local `scriptObject` in the current implementation: isolate before exercising it. The registered `gc` native stub returns `JS_TRUE` without collecting; do not infer reclamation from it. |
+| `debug`, `set_debug`, `echo`, `echo_func`, `list_filters` | Fixtures use diagnostics/markers and effect enumeration. Formatting, argument/coercion failures and return values lack dedicated assertions. |
+| `rand`, `srand`, `strstr`, `scandir`, `read_file`, `file_to_strings` | Examples use helpers; no focused assertion. Finite `file_to_strings` input supports L1.2; deterministic random/file/error semantics remain gaps. |
+| `exec` | No assertion; starts an external process. Excluded from the small device-free baseline. |
+
+## Repeatable retention baseline
+
+The disposable native consumer calls the same parser as the console, rather
+than a standalone SpiderMonkey shell. It uses `runtimes.len()` (successful
+script runtimes, excluding the separate global runtime), `steady_clock`, an
+isolated HOME, SDL dummy and a 30-second process timeout:
+
+1. Construct one `Context`; record its initial script-runtime count.
+2. Call `parse("var console_value = 7;")` 100 times, require success, record
+   count and elapsed microseconds; call `Context::reset()` and count again.
+3. Twenty times: `open` a file containing `var inventory_show = 1;`, record
+   peak count, call `Context::reset()`, require zero retained runtimes.
+4. Evaluate numeric `layer.w` and then the historic `layer.w()` in separate
+   parses; require success followed by failure. Reset before process teardown.
+
+| Profile | Initial / after 100 parses / after reset | Parse time (100) | Twenty file-open/reset cycles: peak / final | Cycle time (20) |
+| --- | --- | --- | --- | --- |
+| Compatibility | 0 / 100 / 0 | 20,971 us | 1 / 0 | 3,557 us |
+| Static | 0 / 100 / 0 | 19,764 us | 1 / 0 | 3,423 us |
+
+These single observations characterize retention and rerunnable input order,
+not performance thresholds or leak proofs. Source, exact compiler/link commands,
+binary identities, timestamps and full output are retained in the supervision
+evidence directory for the L4 comparison. Each probe reuses the configured
+`freej-script-test` include/link closure and ccache compile command. The static
+probe needed temporary linker output on `/tmp` because the workspace had less
+free space than its approximately 50 MiB executable; that temporary executable
+was removed after recording its digest and output. Production builds were reused.
+
+## Current focused verification
+
+Both cached builds point at this source checkout, use GCC 12, retain their
+pinned SDK paths and reported no build work. Run in the selected profile's
+library environment with an isolated HOME and `SDL_VIDEODRIVER=dummy`:
+
+```sh
+ctest --test-dir "$build" -N \
+  -R '^(freej-script-test|frame-step-test|lifetime-test|effect-replay|frei0r-host-test)$'
+ctest --test-dir "$build" --output-on-failure --output-junit "$result" \
+  -R '^(freej-script-test|frame-step-test|lifetime-test|effect-replay|frei0r-host-test)$'
+```
+
+Compatibility executed `frame-step-test`, `lifetime-test`, `freej-script-test`,
+`effect-replay`: 4 passed, 0 failed, 0 skipped. The effect wrapper builds its
+isolated fixture modules with the configured compiler. Static executed the
+first three plus `frei0r-host-test`: 4 passed, 0 failed, 0 skipped; its fixture
+is compiled into the host. The full CTest suites and installed replay gates
+remain required at L1 review; focused evidence does not establish those gates.
+
+## Scene and shipped-scroller assertions added in L1.2
+
+`freej-script-scene` uses the real FreeJ registrations in its initialized host
+global. JavaScript opens a generated two-pixel image, checks numeric dimensions,
+sets position, looks up a named fixture effect and attaches it before registering
+the layer. The native fixture drains the layer's deferred position queue, checks
+JS position readback and native effect identity, then steps one software frame.
+It compares all 20 pixels, including the two known green-inverted image pixels
+at offset (1,2), and requires exactly one presentation. The deterministic filter
+uses the same `Filter`/`FilterInstance` path as the existing frame-step fixture;
+profile-specific frei0r discovery and descriptor tests remain separate gates.
+
+`freej-script-scroller` evaluates the shipped `text_scroller.js` unchanged from
+disk with two words in `test.txt`. It waits at most three seconds for each real
+TextLayer worker to publish a frame, stops it, and drains deferred position jobs
+before checking readback. It invokes the example's `frame` function directly,
+asserts a two-pixel move, removes the first word, admits and renders the final
+word, drains the queue and verifies an idle call after completion. Reloading the
+example with an empty file must create no layer. Native screen-layer counts
+confirm both removals. This characterizes the frame function's logic; it does
+not establish TriggerController dispatch or event timing.
+
+The example now uses numeric `x`, `y`, `w`, `h` and `fps` properties, the existing
+`Screen.rem_layer` method, and bounded word/queue indexing. It lets the final
+word leave the screen before disabling its frame function. These changes cover
+demonstrated API drift and the finite-input paths above.
+
+Both CTests have a 20-second process timeout and require no physical device.
+The scene always runs. The scroller reports CTest skip code 77 when TextLayer is
+not compiled or Fontconfig cannot supply a usable `sans` font; a font is a real
+prerequisite, not a rendering stub. Both profiles passed all six selected CTests
+(the two new cases plus the original scripting, frame-step, lifetime and
+profile-specific effect cases), with zero failures and zero skips. Full-suite
+and installed behavior remain separate gates. The original example is a negative control:
+it must fail normally at `lay.set_fps`. A second disposable control changes only
+that call to its current property form and must fail at `scroll[i].x()`. Neither
+control treats a crash, timeout or missing font as a successful regression check.
+
+During verification the old compatibility/static build directories disappeared
+outside the executor's actions. The pinned SDK inputs remained available; fresh
+serial builds were configured under the current evidence directory with the
+same compiler families, profile selections and optional backends. L1.1 evidence
+and measurements are retained separately. No reference frame files were changed.
+
+## Entrypoints, callback dispatch and error recovery added in L1.3
+
+The focused selection now has nine CTests per profile: the six L1.2 cases plus
+`freej-script-entrypoints`, `freej-script-callbacks` and `freej-script-cli`.
+Both profiles passed all nine with zero skips. The CLI wrapper contains five
+isolated scenarios; each has its own HOME and working directory, a five-second
+subprocess timeout, expected markers in exact order and required diagnostics.
+These are pre-refactor observations; deliberate contract changes in the owning
+milestone must update the corresponding characterization assertions.
+
+| Path | Fresh assertion / observation |
+| --- | --- |
+| Console and native file entrypoints | `Context::parse_js_cmd` returns 1 for successful evaluation of both `0` and `false`, and 0 for syntax/throw errors. A later valid evaluation succeeds. `JsParser::open` returns 1 on success, not a line count; a missing file returns 0, after which console evaluation still works. Successive console evaluations and successive files currently use separate globals. |
+| Native argument conversions | Real GeometryLayers at `(2.9,-1.9)` end at `(3,-2)` after draining position jobs: the bundled `JS_ValueToInt32` rounds. String and boolean position arguments produce diagnostics and zero coordinates. This is native adapter behavior, not ordinary JavaScript numeric coercion. |
+| CLI file and relative include | A file under `nested/` includes the helper in process CWD, shares its variable, and checks ordered begin/include/loaded markers. A conflicting helper beside the main file is not selected. Startup `quit()` returns to JavaScript; the following marker executes and the CLI exits 1. |
+| Recoverable loader errors | An included syntax error, missing include and missing `use` file are followed by construction and numeric dimension checks on a real GeometryLayer. Missing `use` throws a catchable error. Include failures report the affected file and continue; the included syntax error's full cause is currently hidden by generic include diagnostics. |
+| Native callback effect and order | A console-loaded script creates two TriggerController listeners. Two public `Context::cafudda(0)` frame ticks dispatch them FIFO. The second listener writes the accumulated trace into a native layer name, checked after each tick: `first,second,first,second`. This exercises native dispatch rather than directly calling the JS frame function. |
+| CLI callback failure and recovery | The first trigger invocation throws deliberately; the second invocation reaches a recovery marker and quits. Exact marker order and the callback diagnostic are asserted. |
+| Reset from a loaded-show callback | After the CLI startup file has returned, its trigger calls reset, checks the true return value, records a post-reset marker, calls quit and records a post-quit marker. Engine-reset diagnostics and ordering are asserted; the CLI exits 1. This does not claim that every reset/reload ownership path is safe. |
+| Compatibility OSC replay | The existing `replay.py --case osc` passed using a freshly compiled observer and the pinned dynamic effect fixture. Its one reported check includes typed callback values/order and the four 128-packet lifecycle scenarios: stop/restart, self-removal, reset and quit. Static cannot use this preload observer; its native Trigger and CLI callback checks above run without a preload. |
+
+### Preserved loader defects and residual gaps
+
+Separate disposable CLI probes, with core dumps disabled and two- or three-second bounds,
+record the following pre-existing failures for the loader/show-lifetime work:
+
+- A top-level syntax error reports `SyntaxError` and its file/line but the CLI
+  ignores the failed load and remains in its main loop until the probe terminates
+  it. This is a gap, not an expected passing hang test.
+- `use` on an existing valid file currently raises `Can't create script` in both
+  profiles. Catching it allows a marker and clean scripted quit; leaving it
+  uncaught exposes the same failed-load keepalive behavior. The implementation's
+  uninitialized `scriptObject` is unsafe. No successful compiled-script reuse is
+  claimed, and no crash is encoded as its contract.
+- A missing CLI `-j` file reports the filename and fatal-error diagnostic but
+  exits 0. The bounded regression checks both diagnostics as well as that legacy
+  status; a zero exit alone would not demonstrate correct loading.
+
+The remaining matrix gaps are explicit: random/string helpers and file-helper
+edge cases lack a specified contract in this loader/callback pass; they are not
+inferred from successful example parsing. General JS screen removal, encoder
+registration, vector/Processing rendering and library-wide example coverage
+remain separate integration cases. Multi-context ownership and persistent
+interactive/show lifetime are the later milestones. `exec` remains excluded
+because it launches external programs. Display, capture and physical-controller
+checks retain their rig requirements; audio/recording fixtures retain their
+separate PipeWire and codec prerequisites. No full-suite or installed-replay pass
+is claimed at this boundary.

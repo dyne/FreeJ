@@ -16,6 +16,18 @@ freej_engine_test(frame-step-test show-replay/frame-step-test.cpp)
 freej_engine_test(lifetime-test show-replay/lifetime-test.cpp)
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
+add_test(NAME freej-script-scene COMMAND freej-script-test scene)
+add_test(NAME freej-script-entrypoints COMMAND freej-script-test entrypoints)
+add_test(NAME freej-script-callbacks COMMAND freej-script-test callbacks)
+add_test(NAME freej-script-cli COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-script-entrypoints.py" "$<TARGET_FILE:freej>")
+set_tests_properties(freej-script-cli PROPERTIES TIMEOUT 35)
+add_test(NAME freej-script-scroller COMMAND freej-script-test scroller
+    "${PROJECT_SOURCE_DIR}/scripts/javascript/examples/text_scroller.js")
+set_tests_properties(freej-script-scene freej-script-scroller
+    freej-script-entrypoints freej-script-callbacks PROPERTIES TIMEOUT 20
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+set_tests_properties(freej-script-scroller PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(movie-replay-test PROPERTIES
     ENVIRONMENT "MOVIE_TEST_CLIP=${CMAKE_CURRENT_SOURCE_DIR}/show-replay/movie-av.mov")
 
