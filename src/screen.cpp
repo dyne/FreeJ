@@ -251,11 +251,14 @@ void ViewPort::reset() {
 }
 
 void ViewPort::stop_encoders() {
-  while (VideoEncoder *encoder = encoders.begin()) {
-    encoder->rem();
-    encoder->stop();
-    delete encoder;
-  }
+  while (VideoEncoder *encoder = encoders.begin())
+    remove_encoder(encoder);
+}
+
+void ViewPort::remove_encoder(VideoEncoder *encoder) {
+  encoder->rem();
+  encoder->stop();
+  delete encoder;
 }
 
 bool ViewPort::add_encoder(VideoEncoder *enc) {

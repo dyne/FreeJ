@@ -51,9 +51,62 @@ means an assertion about behavior, not merely a call in an example.
 | `rand`, `srand`, `strstr`, `scandir`, `read_file`, `file_to_strings` | Examples use helpers; no focused assertion. Finite `file_to_strings` input supports L1.2; deterministic random/file/error semantics remain gaps. |
 | `exec` | No assertion; starts an external process. Excluded from the small device-free baseline. |
 
+## Interactive sessions and show files
+
+`Context::parse_js_cmd` and `JsParser::parse` share one lazily created
+console realm per engine. A command returns 1 for successful evaluation
+and 0 for an error. Syntax errors leave the realm available. On an
+uncaught exception, changes to JavaScript globals completed before the
+throw remain in place, and the engine releases the controller listeners
+and OSC receivers attached by that command.
+
+Each top-level file open creates an independent realm. `include` executes
+in the caller's realm, and the legacy `use` failure path adds no realm.
+Calling `Context::reset` discards both the console and all loaded shows
+after active evaluations and controller dispatch return. A reset requested
+by a callback inside `run()` releases controllers at the end of that poll
+so the calling script can rebind their ports. The next console command starts
+with fresh globals.
+
+The legacy native JavaScript context and global remain valid until engine
+teardown. Rooted controller listeners and OSC receivers are detached before
+their JS contexts are destroyed. Each parser releases its own runtimes.
+`JS_NewRuntime` initializes the bundled SpiderMonkey's shared state as
+needed. FreeJ leaves process-wide `JS_ShutDown` to an embedding application
+that knows all SpiderMonkey runtimes in the process have been destroyed.
+`JsParser::runtime_count` includes the compatibility realm, the console
+when allocated, and each live top-level file realm.
+
+### Unload one show
+
+Use the console's `open_show("path/to/show.js")` to obtain a numeric show
+ID, then pass that ID to `unload_show(id)`. A failed open returns 0. Every
+successful load gets a distinct ID, including repeated opens of the same
+file. A show can obtain its own ID with `show_id()` and call
+`unload_show(show_id())` from its callback. An included file sees its
+caller's ID. The console and native compatibility realm use ID 0.
+
+Native callers use `JsParser::open_show(path)` and
+`JsParser::unload_show(id)` on the owning Context's evaluation and dispatch
+thread. `JsParser::open` and `Context::open_script` still return 1 for a
+successful evaluation and 0 for an error. A successful evaluation can
+return an already-retired ID if the script unloaded itself or requested
+reset while loading.
+
+`unload_show` returns true for the first accepted request and false for
+an unknown, already-requested, or retired ID. The running callback can
+finish. Subsequent callbacks from that show are skipped, and FreeJ releases
+its listeners, OSC sockets, and encoder registrations at the next safe
+boundary. Script-created layers stay attached while a surviving realm has
+a wrapper for them. That wrapper belongs to the surviving realm, and the
+last realm to release the layer stops and detaches it. An audio collector
+releases its analysis input when its realm and attached layer references are
+gone. Shared viewports, controller objects, and the PipeWire graph can serve
+the remaining shows.
+
 ## Repeatable retention baseline
 
-The disposable native consumer calls the same parser as the console, rather
+The historical disposable native consumer calls the same parser as the console, rather
 than a standalone SpiderMonkey shell. It uses `runtimes.len()` (successful
 script runtimes, excluding the separate global runtime), `steady_clock`, an
 isolated HOME, SDL dummy and a 30-second process timeout:

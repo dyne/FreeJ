@@ -5,6 +5,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+from replay import osc_lifecycle
 
 
 def run_case(root, freej, name, files, script, expected_status, markers, diagnostics=()):
@@ -75,7 +79,40 @@ trigger.frame=function() {
 register_controller(trigger); echo("entry:show-loaded");''',
         }, "main.js", 1, ["entry:show-loaded", "entry:callback-error", "entry:callback-recovered 2"],
                  ["callback deliberate", "trigger call frame() failed"])
-    print("PASS cli-entrypoints: 5 executed, 0 failed, 0 skipped", flush=True)
+        run_case(root, freej, "unload-callback", {
+            "main.js": '''var first=open_show("child.js"), second=open_show("child.js");
+if (!first || !second || first===second || show_id()===first || show_id()===second)
+    throw Error("show identifiers");
+if (!unload_show(first) || unload_show(first) || unload_show(0) || unload_show(1.5))
+    throw Error("unload return values");
+var driver=new TriggerController(), frames=0;
+driver.frame=function() {
+    if (++frames === 2) {
+        if (unload_show(second)) throw Error("callback show is still loaded");
+        echo("entry:driver-survived"); quit();
+    }
+};
+register_controller(driver); echo("entry:driver-ready");''',
+            "child.js": '''var id=show_id(), trigger=new TriggerController();
+trigger.frame=function() {
+    if (!unload_show(id) || unload_show(id)) throw Error("self unload");
+    echo("entry:child-returned");
+};
+register_controller(trigger);''',
+        }, "main.js", 1, ["entry:driver-ready", "entry:child-returned", "entry:driver-survived"])
+        run_case(root, freej, "quit-during-startup", {
+            "main.js": '''var id=open_show("child.js");
+if (!id) throw Error("child failed");
+echo("entry:quit"); quit();''',
+            "child.js": '''var layer=new GeometryLayer(8,6);
+layer.name="startup-owned";
+if (!add_layer(layer)) throw Error("register startup layer");
+layer.start();''',
+        }, "main.js", 1, ["entry:quit"], ["FreeJ engine reset", "removed layer startup-owned"])
+        osc_lifecycle(SimpleNamespace(freej=freej, output=root, video_driver="dummy",
+                                     observer=None, plugin=None), ("unload",))
+        print("PASS cli-osc-unload: 128 admitted, 1 retired callback, 1 replacement callback", flush=True)
+    print("PASS cli-entrypoints: 8 executed, 0 failed, 0 skipped", flush=True)
 
 
 if __name__ == "__main__":

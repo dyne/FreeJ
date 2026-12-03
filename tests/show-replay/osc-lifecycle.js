@@ -1,8 +1,10 @@
 include("osc-config.js");
-include("scene.js");
 set_clear_all();
 set_fps(25);
-loadScene();
+if (scenario !== "unload") {
+    include("scene.js");
+    loadScene();
+}
 
 var osc = new OscController(server);
 var seen = 0, replacement = 0;
@@ -17,6 +19,8 @@ osc.packet = function(sequence) {
     }
     if (scenario === "reset") reset();
     if (scenario === "quit") quit();
+    if (scenario === "unload" && (!unload_show(show_id()) || unload_show(show_id())))
+        throw "show retirement was not applied exactly once";
     echo("replay: callback completed " + scenario);
     return true;
 };
@@ -45,7 +49,7 @@ if (scenario === "stop-restart") {
     osc.stop();
 } else if (scenario === "quit") {
     run(0);
-} else {
+} else if (scenario !== "unload") {
     var nextReceiver = new OscController(server);
     nextReceiver.packet = function(sequence) {
         echo("replay: replacement " + sequence);
@@ -60,5 +64,7 @@ if (scenario === "stop-restart") {
     for (var frame = 0; !replacement && frame < 50; ++frame) run(0);
     rem_controller(nextReceiver);
 }
-echo("replay: OSC " + scenario + " complete");
-quit();
+if (scenario !== "unload") {
+    echo("replay: OSC " + scenario + " complete");
+    quit();
+}

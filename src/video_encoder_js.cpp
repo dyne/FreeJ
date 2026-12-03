@@ -87,6 +87,11 @@ JS(js_vid_enc_constructor) {
     error("JS::VideoEncoder : can't set the private value");
     delete enc; return JS_FALSE;
   }
+  if (!js_own_encoder(cx, obj, enc)) {
+    JS_SetPrivate(cx, obj, nullptr);
+    delete enc;
+    return JS_FALSE;
+  }
   *rval = OBJECT_TO_JSVAL(obj);
   return JS_TRUE;
 }

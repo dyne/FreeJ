@@ -44,6 +44,7 @@ class Context;
 class AudioCollector;
 class FPS;
 class ViewPort;
+class JsExecutionContext;
 namespace freej_engine { struct Frame; }
 
 /**
@@ -129,6 +130,8 @@ class VideoEncoder: public Entry, public JSyncThread {
   virtual void flush_pending_output() {}
 
  private:
+  friend class JsExecutionContext;
+  JsExecutionContext *script_owner_ = nullptr;
   bool convert_frame(const freej_engine::Frame &frame);
   size_t drain_output();
   FILE *filedump_fd;

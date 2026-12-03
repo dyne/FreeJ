@@ -28,6 +28,7 @@
 #include <context.h>
 
 #include <video_encoder.h>
+#include <jsparser.h>
 
 
 #include <convertvid.h>
@@ -132,6 +133,8 @@ VideoEncoder::VideoEncoder()
 
 VideoEncoder::~VideoEncoder() {
   stop();
+  if (script_owner_)
+    script_owner_->forget_encoder(this);
   drain_output();
   if (filedump_fd)
     fclose(filedump_fd);

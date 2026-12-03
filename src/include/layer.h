@@ -203,6 +203,7 @@ class Layer: public Entry, public JSyncThread {
 
 
   AudioCollector *audio; //< registered audio collector
+  void set_audio_collector(std::shared_ptr<AudioCollector> collector);
 
   /** physical buffers */
   void *buffer; ///< RGBA pixel buffer returned by the layer
@@ -245,6 +246,7 @@ class Layer: public Entry, public JSyncThread {
   void _fit(bool maintain_aspect_ratio);
 
   char alphastr[5];
+  std::shared_ptr<AudioCollector> audio_collector_;
 
   void thread_setup();
   void thread_loop();

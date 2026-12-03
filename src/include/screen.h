@@ -84,6 +84,7 @@ namespace freej_engine { class FrameStore; struct FrameAccess; }
 
 class ViewPort : public Entry {
   friend class Layer;
+  friend class JsExecutionContext;
  public:
   ViewPort();
   virtual ~ViewPort();
@@ -163,6 +164,7 @@ class ViewPort : public Entry {
   bool capture_active_ = false;
   std::mutex geometry_mutex_;
   void stop_encoders();
+  void remove_encoder(VideoEncoder *encoder);
 #ifdef WITH_AUDIO
   bool bind_audio(PipeWireClient *jcl, const Layer &source, int rate, int channels);
   std::mutex audio_mutex_;

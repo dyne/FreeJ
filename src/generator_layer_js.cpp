@@ -60,8 +60,7 @@ JS(generator_layer_constructor) {
                          JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
     return JS_FALSE;
   }
-  layer->data = instance;
-  return JS_TRUE;							     
+  return js_own_layer(cx, obj, layer);
 }
   
 

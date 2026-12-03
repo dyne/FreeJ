@@ -51,6 +51,7 @@ public:
     JSContext *context();
     JSObject  *object();
 private:
+    bool can_dispatch() const;
     bool call_formatted(const char *funcname, int argc, const char *format, va_list args);
     JSContext *jsContext;
     JSObject *jsObject;

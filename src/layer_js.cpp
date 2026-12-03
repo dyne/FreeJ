@@ -118,8 +118,12 @@ JS(layer_constructor) {
 
   //*rval is obj but wrong class. so we cheat here our autodetect ...
   JSObject *thisobj = JS_NewObject(cx, layer->jsclass, NULL, NULL);
-  if (!JS_SetPrivate(cx, thisobj, (void *) layer))
-    JS_ERROR("internal error setting private value");
+  if (!thisobj || !JS_SetPrivate(cx, thisobj, layer)) {
+    delete layer;
+    return JS_FALSE;
+  }
+  if (!js_own_layer(cx, thisobj, layer))
+    return JS_FALSE;
 
   *rval = OBJECT_TO_JSVAL(thisobj);
   return JS_TRUE;
@@ -134,35 +138,15 @@ JS(selected_layer) {
   if (!screen)
     JS_ERROR("no screen registered");
 
-  Layer *lay;
-  JSObject *objtmp;
-  jsval val;
-
-  if( screen->layers.len() == 0 ) {
-    error("can't return selected layer: no layers are present");
+  Layer *layer = screen->layers.selected();
+  if (!layer) {
     *rval = JSVAL_FALSE;
     return JS_TRUE;
   }
-  
-  lay = (Layer*)screen->layers.selected();
-
-  if(!lay) {
-    warning("there is no selected layer");
-    *rval = JSVAL_FALSE;
-    return JS_TRUE;
-  }
-    if (lay->data) {
-    	val = (jsval)lay->data;
-    } else {
-	objtmp = JS_NewObject(cx, lay->jsclass, NULL, obj);
-	func("create: %s", lay->jsclass->name);
-	JS_SetPrivate(cx, objtmp, (void*) lay);
-	val = OBJECT_TO_JSVAL(objtmp);
-	lay->data = (void*)val;
-    }
-
-  *rval = val;
-
+  JSObject *wrapper = js_layer_object(cx, layer, obj);
+  if (!wrapper)
+    return JS_FALSE;
+  *rval = OBJECT_TO_JSVAL(wrapper);
   return JS_TRUE;
 }
   

@@ -165,21 +165,11 @@ Context::Context() : initialized(false), running(false) {
 }
 
 Context::~Context() {
-
-  //Controller *ctrl;
-  //ViewPort *scr;
-
   reset();
 
 #ifdef WITH_JAVASCRIPT
-  if (js)
-    js->release_bindings();
-  if (global_environment == this)
-    global_environment = nullptr;
+  delete js;
 #endif
-
-  //   invokes JSGC and all gc call on our JSObjects
-  //  if(js) js->reset();
 
   notice ("cu on %s", PACKAGE_URL);
 }
@@ -340,14 +330,12 @@ void Context::handle_controllers() {
     failure = std::current_exception();
   }
 
-  bool reset_after_poll;
   for (;;) {
     std::vector<Controller *> retired;
     {
       std::lock_guard<BaseLinklist> registry(controllers);
       if (retired_controllers_.empty()) {
         polling_controllers_ = false;
-        reset_after_poll = reset_requested_;
         break;
       }
       retired.swap(retired_controllers_);
@@ -355,8 +343,7 @@ void Context::handle_controllers() {
     for (auto *ctrl : retired)
       delete ctrl;
   }
-  if (reset_after_poll)
-    reset();
+  settle_script_changes(true);
   if (failure)
     std::rethrow_exception(failure);
 
@@ -492,15 +479,36 @@ int Context::parse_js_cmd(const char *cmd) {
   return js->parse(cmd);
 }
 
+void Context::settle_script_changes(bool after_poll) {
+  bool pending_reset;
+  {
+    std::lock_guard<BaseLinklist> registry(controllers);
+    if (polling_controllers_ || resetting_)
+      return;
+    pending_reset = reset_requested_ ||
+                    (js && js->reset_pending_ && js->evaluation_depth_ == 0);
+  }
+  if (pending_reset)
+    reset_at_boundary(after_poll);
+  else if (js && js->evaluation_depth_ == 0)
+    js->retire_shows();
+}
+
 int Context::reset() {
+  return reset_at_boundary(false);
+}
+
+int Context::reset_at_boundary(bool after_poll) {
   func("%s",__PRETTY_FUNCTION__);
 
+  bool evaluating;
   std::vector<Controller *> removed;
   {
     std::lock_guard<BaseLinklist> registry(controllers);
     if (resetting_)
       return 1;
-    if (polling_controllers_) {
+    evaluating = js && js->evaluation_depth_ != 0;
+    if (polling_controllers_ || (evaluating && !after_poll)) {
       reset_requested_ = true;
       return 1;
     }
@@ -527,9 +535,15 @@ int Context::reset() {
 
   for (auto *ctrl : removed)
     delete ctrl;
-  func("deleting %u screens", screens.len() );
-  ViewPort *scr = screens.begin();
-  while(scr) {
+
+  if (evaluating) {
+    // A caller of run() may still be on the JS stack. The completed poll
+    // can release native receivers now, so the caller can rebind their ports.
+    js->reset_pending_ = true;
+  } else {
+    func("deleting %u screens", screens.len() );
+    ViewPort *scr = screens.begin();
+    while(scr) {
       scr->reset();
       if (scr->indestructible) {
           scr = (ViewPort *)scr->next;
@@ -540,11 +554,12 @@ int Context::reset() {
           delete(scr);
           scr = screens.begin();
       }
+    }
+    screen = screens.begin();
+
+    if (js)
+      js->reset();
   }
-  screen = screens.begin();
-    
-  if (js)
-    js->reset();
   {
     std::lock_guard<BaseLinklist> registry(controllers);
     resetting_ = false;

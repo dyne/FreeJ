@@ -119,7 +119,7 @@ bool Controller::bind_script_object(JSContext *cx, JSObject *obj) {
     auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
     if (execution) {
         try {
-            execution->controller_listeners_.push_back(listener);
+            execution->controller_listeners_.push_back({listener, ++execution->binding_generation_});
             listener->execution_ = execution;
         } catch (const std::bad_alloc &) {
             delete listener;
@@ -201,30 +201,40 @@ ControllerListener::~ControllerListener()
 {
     if (execution_) {
         auto &bound = execution_->controller_listeners_;
-        bound.erase(std::remove(bound.begin(), bound.end(), this), bound.end());
+        bound.erase(std::remove_if(bound.begin(), bound.end(), [this](const auto &binding) {
+            return binding.object == this;
+        }), bound.end());
     }
     if (!rooted_)
         return;
+    if (controller_ && controller_->jsobj == jsObject) {
+        auto *replacement = controller_->listeners.end();
+        if (replacement == this)
+            replacement = static_cast<ControllerListener *>(prev);
+        controller_->jsenv = replacement ? replacement->jsContext : nullptr;
+        controller_->jsobj = replacement ? replacement->jsObject : nullptr;
+    }
     JsRequestScope request(jsContext);
     if (!request)
         return;
-    if (controller_) {
-        if (JS_GetPrivate(jsContext, jsObject) == controller_)
-            JS_SetPrivate(jsContext, jsObject, nullptr);
-        if (controller_->jsobj == jsObject) {
-            controller_->jsenv = nullptr;
-            controller_->jsobj = nullptr;
-        }
-    }
+    if (controller_ && JS_GetPrivate(jsContext, jsObject) == controller_)
+        JS_SetPrivate(jsContext, jsObject, nullptr);
     JS_RemoveRoot(jsContext, &jsObject);
 }
 
 bool ControllerListener::frame()
 {
+    if (!can_dispatch())
+        return true;
     if (call("frame", 0, static_cast<jsval *>(nullptr)))
         return true;
     error("trigger call frame() failed");
     return false;
+}
+
+bool ControllerListener::can_dispatch() const
+{
+    return !execution_ || !execution_->retiring_;
 }
 
 namespace {
@@ -281,12 +291,15 @@ bool ControllerListener::call(const char *funcname, int argc, const char *format
 
 bool ControllerListener::call_formatted(const char *funcname, int argc,
                                          const char *format, va_list args) {
+    if (!can_dispatch())
+        return false;
     JsRequestScope request(jsContext);
     if (!request)
         return false;
     JSBool handled = JS_FALSE;
     jsval function = JSVAL_VOID;
-    if (get_callback(jsContext, jsObject, funcname, &function) && !JSVAL_IS_VOID(function)) {
+    if (get_callback(jsContext, jsObject, funcname, &function) &&
+        !JSVAL_IS_VOID(function) && can_dispatch()) {
         void *mark = nullptr;
         va_list copy;
         va_copy(copy, args);
@@ -306,6 +319,8 @@ bool ControllerListener::call_formatted(const char *funcname, int argc,
 /* less bloat but this only works with 4 byte argv values
  */
 bool ControllerListener::call(const char *funcname, int argc, jsval *argv) {
+    if (!can_dispatch())
+        return false;
     jsval fval = JSVAL_VOID;
     jsval ret = JSVAL_VOID;
     JSBool res;
@@ -325,6 +340,8 @@ bool ControllerListener::call(const char *funcname, int argc, jsval *argv) {
         return(false);
     }
     
+    if (!can_dispatch())
+        return false;
     res = JS_CallFunctionValue(jsContext, jsObject, fval, argc, argv, &ret);
     if(res == JS_FALSE) {
         report_callback_exception(jsContext);
