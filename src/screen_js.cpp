@@ -46,53 +46,39 @@ JSPropertySpec screen_properties[] = {
 };
 
 JS(screen_constructor) {
-  func("%s",__PRETTY_FUNCTION__);
-  char *type = NULL;
-  ViewPort *screen = NULL;
-  
-  if(argc >= 1) {  
-    // a specific screen type has been requested
-    char *type = js_get_string(argv[0]);
-    screen = Factory<ViewPort>::get_instance( "Screen", type );
-  } else {
-    // no screen type has been specified, return the default one
-    screen = Factory<ViewPort>::get_instance( "Screen" );
-  }
-    
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
-
-  if(!screen) {
-    error("%s: cannot obtain current Screen",__FUNCTION__);
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-			 JSSMSG_FJ_CANT_CREATE, type,
-			 strerror(errno));
-    JS_EndRequest(cx);
-    //JS_ClearContextThread(cx);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  std::string type;
+  if (argc && !js_get_string(cx, argv[0], type))
+    return JS_FALSE;
+  ViewPort *screen;
+  try {
+    screen = owner->script_screen(argc ? type.c_str() : nullptr);
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
     return JS_FALSE;
   }
-  if (!JS_SetPrivate(cx, obj, (void *) screen))
-      JS_ERROR("internal error setting private value");
-
+  if (!screen)
+    JS_ERROR("could not create Screen");
+  if (!JS_SetPrivate(cx, obj, screen))
+    return JS_FALSE;
   *rval = OBJECT_TO_JSVAL(obj);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 
 JS(screen_init) {
   func("%s",__PRETTY_FUNCTION__);
     
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   JS_CHECK_ARGC(2);
   
-  jsint w = js_get_int(argv[0]);
-  jsint h = js_get_int(argv[1]);
+  jsint w, h;
+  if (!js_get_int(cx, argv[0], w) || !js_get_int(cx, argv[1], h))
+    return JS_FALSE;
+  if (w <= 0 || h <= 0)
+    JS_ERROR("Screen dimensions must be positive");
     
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
     return JS_FALSE;
@@ -110,21 +96,18 @@ JS(screen_save_frame) {
 #ifndef WITH_GD
   error("libGD support not compiled, cannot save frame screenshot");
 #else
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   JS_CHECK_ARGC(1);
 
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
     return JS_FALSE;
   }
 
-  char *file = js_get_string(argv[0]);
-
-  screen->save_frame(file);
+  std::string file;
+  if (!js_get_string(cx, argv[0], file))
+    return JS_FALSE;
+  screen->save_frame(file.data());
 #endif
 
   return JS_TRUE;
@@ -134,22 +117,12 @@ JS(screen_save_frame) {
 JS(screen_add_layer) {
   func("%s",__PRETTY_FUNCTION__);
 
-  JSObject *jslayer = NULL;
-  Layer *lay;
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
-  if(argc<1)
-      JS_ERROR("missing argument");
-  //  js_is_instanceOf(&layer_class, argv[0]);
-
-  jslayer = JSVAL_TO_OBJECT(argv[0]);
-  lay = (Layer *)JS_GetPrivate(cx, jslayer);
+  JS_CHECK_ARGC(1);
+  auto *lay = static_cast<Layer *>(js_get_native(cx, argv[0], &layer_class));
   if(!lay)
       JS_ERROR("Layer is NULL");
 
   ViewPort *screen = (ViewPort *)JS_GetPrivate(cx,obj);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
     return JS_TRUE;
@@ -165,22 +138,12 @@ JS(screen_add_layer) {
 JS(screen_rem_layer) {
   func("%s",__PRETTY_FUNCTION__);
 
-  JSObject *jslayer = NULL;
-  Layer *lay;
-  JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
-  if(argc<1)
-      JS_ERROR("missing argument");
-
-  jslayer =
-    JSVAL_TO_OBJECT(argv[0]);
-  lay = (Layer *)JS_GetPrivate(cx, jslayer);
+  JS_CHECK_ARGC(1);
+  auto *lay = static_cast<Layer *>(js_get_native(cx, argv[0], &layer_class));
   if(!lay)
     JS_ERROR("Layer is NULL");
 
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
-  JS_EndRequest(cx);
-  JS_ClearContextThread(cx);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
     return JS_TRUE;
@@ -196,44 +159,31 @@ JS(screen_rem_layer) {
 /////// Properties
 
 JSP(screen_get_width) {
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
   if(!screen)
       JS_ERROR("Screen core data is NULL");
   else
       JS_NewNumberValue(cx, (jsint)screen->geo.w, vp);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 
 JSP(screen_get_height) {
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
   if(!screen)
       JS_ERROR("Screen core data is NULL");
   else
       JS_NewNumberValue(cx, (jsint)screen->geo.h, vp);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 
 JSP(screen_initialized) {
   func("%s",__PRETTY_FUNCTION__);
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
-    JS_EndRequest(cx);
     return JS_FALSE;
   }
   *vp = BOOLEAN_TO_JSVAL(screen->initialized?JS_TRUE:JS_FALSE);
-  JS_EndRequest(cx);
-  ///JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 
@@ -247,20 +197,14 @@ JSP(screen_list_layers) {
   
   jsval val;
   int c = 0;
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
-    JS_EndRequest(cx);
-    //JS_ClearContextThread(cx);
     return JS_TRUE;
   }
 
   arr = JS_NewArrayObject(cx, 0, NULL); // create void array
   if(!arr) {
-    JS_EndRequest(cx);
-    //JS_ClearContextThread(cx);
     return JS_FALSE;
   }
 
@@ -287,7 +231,5 @@ JSP(screen_list_layers) {
   }
   
   *vp = OBJECT_TO_JSVAL( arr );
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }

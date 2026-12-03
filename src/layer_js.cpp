@@ -92,7 +92,7 @@ void js_layer_gc (JSContext *cx, JSObject *obj) {
 JS(layer_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   //    JSObject *this_obj;
-  char *filename;
+  std::string filename;
 
   Layer *layer;
   /*  if (jsclass_s != OBJ_GET_CLASS(cx, obj)) {
@@ -103,13 +103,15 @@ JS(layer_constructor) {
       JS_ERROR("missing argument");
 
   // recognize the extension and open the file given in argument
-  filename = js_get_string(argv[0]);
+  Context *owner = js_get_owner(cx);
+  if (!owner || !js_get_string(cx, argv[0], filename))
+    return JS_FALSE;
 
-  layer = global_environment->open( filename );
+  layer = owner->open(filename.data());
   if(!layer) {
-    error("%s: cannot create a Layer using %s",__FUNCTION__,filename);
+    error("%s: cannot create a Layer using %s",__FUNCTION__, filename.c_str());
     JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-                     JSSMSG_FJ_CANT_CREATE, filename,
+                     JSSMSG_FJ_CANT_CREATE, filename.c_str(),
                      strerror(errno));
     return JS_FALSE;
   }
@@ -125,18 +127,24 @@ JS(layer_constructor) {
 
 JS(selected_layer) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  ViewPort *screen = owner->screens.selected();
+  if (!screen)
+    JS_ERROR("no screen registered");
 
   Layer *lay;
   JSObject *objtmp;
   jsval val;
 
-  if( global_environment->screens.selected()->layers.len() == 0 ) {
+  if( screen->layers.len() == 0 ) {
     error("can't return selected layer: no layers are present");
     *rval = JSVAL_FALSE;
     return JS_TRUE;
   }
   
-  lay = (Layer*)global_environment->screens.selected()->layers.selected();
+  lay = (Layer*)screen->layers.selected();
 
   if(!lay) {
     warning("there is no selected layer");
@@ -199,13 +207,15 @@ JS(layer_list_blits) {
 JS(layer_set_blit) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  char *blit_name;
+  JS_CHECK_ARGC(1);
+  std::string blit_name;
 
   GET_LAYER(Layer);
 
-  blit_name = js_get_string(argv[0]);
+  if (!js_get_string(cx, argv[0], blit_name))
+    return JS_FALSE;
 
-  lay->set_blit( blit_name );
+  lay->set_blit(blit_name.c_str());
 
   return JS_TRUE;
 }
@@ -230,8 +240,17 @@ JS(layer_set_position) {
     GET_LAYER(Layer);
 
     int32 x, y;
-    x = js_get_int(argv[0]);
-    y = js_get_int(argv[1]);
+    // The historical position API maps string and boolean coordinates to zero.
+    const auto position = [cx](jsval value, int32 &coordinate) {
+        if (JSVAL_IS_STRING(value) || JSVAL_IS_BOOLEAN(value)) {
+            error("position arguments must be numeric");
+            coordinate = 0;
+            return true;
+        }
+        return js_get_int(cx, value, coordinate);
+    };
+    if (!position(argv[0], x) || !position(argv[1], y))
+        return JS_FALSE;
     func("set position x:%i y:%u", x, y);
     lay->set_position(x, y);
 
@@ -243,11 +262,14 @@ JS(layer_set_blit_value) {
 
     if(argc<1)
         JS_ERROR("missing argument");
-    jsint value = js_get_double(argv[0]);
+    JS_PROP_DOUBLE(number, argv[0]);
+    if (number < INT32_MIN || number > INT32_MAX)
+        JS_ERROR("blit value is out of range");
+    jsint value = static_cast<jsint>(number);
 
     GET_LAYER(Layer);
 
-    Parameter *p;
+    Parameter *p = nullptr;
     // when this function is used we
     // assume blit has only one parameter
     // (basically we keep this for backward compat)
@@ -269,15 +291,13 @@ JS(layer_fade_blit_value) {
   
   if(argc<2)
       JS_ERROR("missing argument");
-  jsint value = js_get_double(argv[0]);
-  jsint step = js_get_double(argv[1]);
+  JS_PROP_DOUBLE(value, argv[0]);
+  JS_PROP_DOUBLE(step, argv[1]);
 
   GET_LAYER(Layer);
 
-  value = 255.0*value;
-  if(value>255) {
+  if(value>=2) {
     warning("blit values should be float ranged between 0.0 and 1.0");
-    value = 255;
   }
   
   //  lay->blitter.fade_value((float)step, (float)value);
@@ -313,31 +333,11 @@ JS(layer_deactivate) {
 JS(layer_add_filter) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  JSObject *jsfilter = NULL;
-  FilterInstance *filter_instance = NULL;
-
-  JS_BeginRequest(cx);
-
-  if(argc<1)
-      JS_ERROR("missing argument");
-  //  js_is_instanceOf(&filter_class, argv[0]);
-
-  jsfilter = JSVAL_TO_OBJECT(argv[0]);
-  if (!jsfilter) {
-      error("Filter %s nt found", JSVAL_TO_STRING(argv[0]));
-      JS_EndRequest(cx);
-      JS_ClearContextThread(cx);
-      return JS_FALSE;
-  }
-  /**
-   * Extract filter and layer pointers from js objects
-   */
-  filter_instance = (FilterInstance *) JS_GetPrivate(cx, jsfilter);
-  if(!filter_instance)
-      JS_ERROR("Effect is NULL");
-
+  JS_CHECK_ARGC(1);
+  auto *filter_instance = static_cast<FilterInstance *>(js_get_native(cx, argv[0], &filter_class));
+  if (!filter_instance)
+    JS_ERROR("argument is not a Filter");
   GET_LAYER(Layer);
-  JS_EndRequest(cx);
 
   if(filter_instance->inuse()) {
     error("filter %s is already in use", filter_instance->proto->name);
@@ -352,21 +352,10 @@ JS(layer_add_filter) {
 JS(layer_rem_filter) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-    JSObject *jsfilter = NULL;
-    FilterInstance *filter_instance = NULL;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    js_is_instanceOf(&filter_class, argv[0]);
-
-    /** TODO overload with filter name and position */
-    jsfilter = JSVAL_TO_OBJECT(argv[0]);
-    if(!jsfilter)
-        JS_ERROR("missing argument");
-
-    filter_instance = (FilterInstance *) JS_GetPrivate(cx, jsfilter);
-    if(!filter_instance)
-        JS_ERROR("Effect data is NULL");
+    JS_CHECK_ARGC(1);
+    auto *filter_instance = static_cast<FilterInstance *>(js_get_native(cx, argv[0], &filter_class));
+    if (!filter_instance)
+        JS_ERROR("argument is not a Filter");
 
     filter_instance->rem();
     //delete filter_instance;
@@ -382,9 +371,7 @@ JS(layer_rotate) {
   if(argc<1)
       JS_ERROR("missing argument");
 
-  js_debug_argument(cx, argv[0]);
-
-  jsdouble degrees = js_get_double(argv[0]);
+  JS_PROP_DOUBLE(degrees, argv[0]);
 
 
   GET_LAYER(Layer);
@@ -400,9 +387,11 @@ JS(layer_zoom) {
       JS_ERROR("missing argument");
   // take ymang=xmagn on .zoom(val)
   jsdouble xmagn, ymagn;
-  xmagn = js_get_double(argv[0]);
-  if(argc>1) ymagn = js_get_double(argv[1]);
-  else ymagn = xmagn;
+  if (!js_get_double(cx, argv[0], xmagn))
+    return JS_FALSE;
+  ymagn = xmagn;
+  if (argc > 1 && !js_get_double(cx, argv[1], ymagn))
+    return JS_FALSE;
   
   GET_LAYER(Layer);
 
@@ -440,7 +429,7 @@ JS(layer_fit) {
 JSP(layer_set_x) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    jsint nx = js_get_int(*vp);
+    JS_PROP_INT(nx, *vp);
     lay->set_position(nx, lay->geo.y);
     return JS_TRUE;
     //    return JS_NewNumberValue(cx, (double)lay->geo.x, rval);
@@ -453,7 +442,7 @@ JSP(layer_get_x) {
 JSP(layer_set_y) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    jsint ny = js_get_int(*vp);
+    JS_PROP_INT(ny, *vp);
     lay->set_position(lay->geo.x, ny);
     return JS_TRUE;
 }
@@ -475,28 +464,38 @@ JSP(layer_get_height) {
 JSP(layer_get_filename) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    JSString *str = JS_NewStringCopyZ(cx, lay->get_filename());
+    const char *text = lay->get_filename();
+    JSString *str = js_new_utf8_string(cx, text, text ? strlen(text) : 0);
+    if (!str)
+        return JS_FALSE;
     *vp = STRING_TO_JSVAL(str);
     return JS_TRUE;
 }
 JSP(layer_set_name) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    char *nn = js_get_string(*vp);
-    lay->set_name(nn);
+    std::string name;
+    if (!js_get_string(cx, *vp, name))
+        return JS_FALSE;
+    lay->set_name(name.c_str());
     return JS_TRUE;
-}  
+}
 JSP(layer_get_name) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    JSString *nn = JS_NewStringCopyZ(cx, lay->get_name());
+    const char *text = lay->get_name();
+    JSString *nn = js_new_utf8_string(cx, text, text ? strlen(text) : 0);
+    if (!nn)
+        return JS_FALSE;
     *vp = STRING_TO_JSVAL(nn);
     return JS_TRUE;
-}  
+}
 JSP(layer_set_fps) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    jsint nf = js_get_int(*vp);
+    JS_PROP_INT(nf, *vp);
+    if (nf <= 0)
+        JS_ERROR("Layer fps must be positive");
     lay->fps.set(nf);
     return JS_TRUE;
 }

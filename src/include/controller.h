@@ -35,6 +35,8 @@
 
 class Context;
 class JSObject;
+class Controller;
+class JsExecutionContext;
 
 class ControllerListener : public Entry
 {
@@ -52,7 +54,9 @@ private:
     bool call_formatted(const char *funcname, int argc, const char *format, va_list args);
     JSContext *jsContext;
     JSObject *jsObject;
-    jsval frameFunc;
+    Controller *controller_ = nullptr;
+    JsExecutionContext *execution_ = nullptr;
+    bool rooted_ = false;
     
 };
 
@@ -84,6 +88,7 @@ class Controller: public Entry {
   bool javascript; ///< was this controller created by javascript?
 
   bool add_listener(JSContext *cx, JSObject *obj);
+  bool bind_script_object(JSContext *cx, JSObject *obj);
 
   void reset();
   // XXX - all the following properties must be private 

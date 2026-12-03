@@ -99,7 +99,7 @@ JS(geometry_layer_color) {
 
   if(argc == 1) {
 
-    jsint hex = js_get_int(argv[0]);
+    JS_PROP_INT(hex, argv[0]);
     lay->set_color(hex);
     
   } else {

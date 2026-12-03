@@ -415,36 +415,35 @@ void Layer::fit(bool maintain_aspect_ratio) {
 void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
                             int argc, void *aargv, char *err_msg) {
     
-    char *filename;
+    std::string filename;
     void *ret = NULL;
-    int check_thread;
     uint16_t width  = geo.w;
     uint16_t height = geo.h;
     
     jsval *argv = (jsval*)aargv;
-    check_thread = JS_GetContextThread(cx);
-    if (!check_thread) // set the context thread only if none is already set
-        JS_SetContextThread(cx);
-    JS_BeginRequest(cx);
+    JsRequestScope request(cx);
+    if (!request)
+        return nullptr;
     if(argc==0) {
         if(!init()) {
             sprintf(err_msg, "Layer constructor failed initialization");
             return NULL;    }
         
     } else if(argc==1) {
-        filename = js_get_string(argv[0]);
+        if (!js_get_string(cx, argv[0], filename))
+            return nullptr;
         if(!init()) {
             sprintf(err_msg, "Layer constructor failed initialization");
             return NULL;    }
         
-        if(!open(filename)) {
+        if(!open(filename.c_str())) {
             snprintf(err_msg, MAX_ERR_MSG, "Layer constructor failed open(%s): %s",
-                     filename, strerror(errno));
+                     filename.c_str(), strerror(errno));
             return NULL;    }
         
     } else if(argc==2) {
-        JS_ValueToUint16(cx, argv[0], &width);
-        JS_ValueToUint16(cx, argv[1], &height);
+        if (!JS_ValueToUint16(cx, argv[0], &width) || !JS_ValueToUint16(cx, argv[1], &height))
+            return nullptr;
         if(!init(width, height, 32)) {
             snprintf(err_msg, MAX_ERR_MSG,
                      "Layer constructor failed initialization w[%u] h[%u]", width, height);
@@ -452,17 +451,18 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
         }
         
     } else if(argc==3) {
-        JS_ValueToUint16(cx, argv[0], &width);
-        JS_ValueToUint16(cx, argv[1], &height);
-        filename = js_get_string(argv[2]);
+        if (!JS_ValueToUint16(cx, argv[0], &width) || !JS_ValueToUint16(cx, argv[1], &height))
+            return nullptr;
+        if (!js_get_string(cx, argv[2], filename))
+            return nullptr;
         if(!init(width, height,32)) {
             snprintf(err_msg, MAX_ERR_MSG,
                      "Layer constructor failed initializaztion w[%u] h[%u]", width, height);
             return NULL;
         }
-        if(!open(filename)) {
+        if(!open(filename.c_str())) {
             snprintf(err_msg, MAX_ERR_MSG,
-                     "Layer constructor failed initialization (%s): %s", filename, strerror(errno));
+                     "Layer constructor failed initialization (%s): %s", filename.c_str(), strerror(errno));
             return NULL;
         }
         
@@ -477,9 +477,6 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
     } else {
         sprintf(err_msg, "%s", "JS_SetPrivate failed");
     }
-    JS_EndRequest(cx);
-    if (!check_thread)
-        JS_ClearContextThread(cx);
     return ret;
     
 }

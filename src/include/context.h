@@ -152,6 +152,7 @@ class Context {
   bool poll_events;
 
   bool add_screen(ViewPort *scr); ///< add a new screen
+  ViewPort *script_screen(const char *type = nullptr);
   Linklist<ViewPort> screens; ///< linked list of registered screens
   ViewPort *screen; ///< pointer to the first screen on top of the list (auxiliary)
 

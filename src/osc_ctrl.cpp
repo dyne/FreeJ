@@ -44,9 +44,7 @@ namespace {
 // between batches. Inputs arriving during dispatch stay in the same FIFO.
 constexpr int messages_per_poll = 32;
 
-const char *string_argument(jsval value) {
-  return JSVAL_IS_STRING(value) ? JS_GetStringBytes(JSVAL_TO_STRING(value)) : nullptr;
-}
+
 
 void osc_error_handler(int num, const char *msg, const char *path) {
   error("OSC server error %d in path %s: %s", num, path ? path : "", msg);
@@ -115,19 +113,21 @@ void OscController::stop() {
 }
 
 bool OscController::bind_receiver(JSContext *cx, JSObject *object) {
-  auto *owner = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
-  if (!owner)
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  if (!execution)
     return false;
-  owner->osc_receivers_.push_back(this);
-  jsenv = cx;
-  jsobj = object;
-  if (!JS_AddNamedRoot(cx, &jsobj, "OSC receiver")) {
-    owner->osc_receivers_.pop_back();
+  try {
+    execution->osc_receivers_.push_back(this);
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
     return false;
   }
-  receiver_owner_ = owner;
-  add_listener(cx, object);
-  return JS_SetPrivate(cx, object, this);
+  if (!bind_script_object(cx, object)) {
+    execution->osc_receivers_.pop_back();
+    return false;
+  }
+  receiver_owner_ = execution;
+  return true;
 }
 
 void OscController::unbind_receiver() {
@@ -136,19 +136,7 @@ void OscController::unbind_receiver() {
   auto &receivers = receiver_owner_->osc_receivers_;
   receivers.erase(std::find(receivers.begin(), receivers.end(), this));
   receiver_owner_ = nullptr;
-
-  const bool attach = JS_GetContextThread(jsenv) == 0;
-  if (attach)
-    JS_SetContextThread(jsenv);
-  JS_BeginRequest(jsenv);
-  if (JS_GetPrivate(jsenv, jsobj) == this)
-    JS_SetPrivate(jsenv, jsobj, nullptr);
-  JS_RemoveRoot(jsenv, &jsobj);
-  JS_EndRequest(jsenv);
-  if (attach)
-    JS_ClearContextThread(jsenv);
-  jsenv = nullptr;
-  jsobj = nullptr;
+  Controller::reset();
 }
 
 void OscController::add_method(const char *path, const char *signature, const char *callback) {
@@ -213,10 +201,9 @@ int OscController::receive(const char *path, const char *types, lo_arg **argv, i
 
 bool OscController::invoke(const Message &message) {
   std::vector<jsval> argv(message.arguments.size());
-  const bool attach = JS_GetContextThread(jsenv) == 0;
-  if (attach && JS_SetContextThread(jsenv) == -1)
+  JsRequestScope request(jsenv);
+  if (!request)
     return false;
-  JS_BeginRequest(jsenv);
 
   bool called = false;
   if (JS_EnterLocalRootScope(jsenv)) {
@@ -224,7 +211,7 @@ bool OscController::invoke(const Message &message) {
     for (size_t i = 0; i < argv.size() && converted; ++i) {
       const auto &argument = message.arguments[i];
       if (argument.type == 's') {
-        JSString *text = JS_NewStringCopyZ(jsenv, argument.text.c_str());
+        JSString *text = js_new_utf8_string(jsenv, argument.text.data(), argument.text.size());
         converted = text != nullptr;
         if (text)
           argv[i] = STRING_TO_JSVAL(text);
@@ -238,9 +225,6 @@ bool OscController::invoke(const Message &message) {
       called = JSCall(message.callback.c_str(), argv.size(), argv.data()) != 0;
     JS_LeaveLocalRootScope(jsenv);
   }
-  JS_EndRequest(jsenv);
-  if (attach)
-    JS_ClearContextThread(jsenv);
   return called;
 }
 
@@ -290,18 +274,18 @@ JSFunctionSpec js_osc_ctrl_methods[] = {
 
 JS(js_osc_ctrl_constructor) {
   JS_CHECK_ARGC(1);
-  const char *port = string_argument(argv[0]);
-  if (!port)
-    JS_ERROR("OSC port must be a string");
+  Context *owner = js_get_owner(cx);
+  std::string port;
+  if (!owner || !js_get_string(cx, argv[0], port))
+    return JS_FALSE;
 
   std::unique_ptr<OscController> osc(static_cast<OscController *>(
       Factory<Controller>::new_instance("OscController")));
-  if (!osc || !osc->init(global_environment) || !osc->open(port))
+  if (!osc || !osc->init(owner) || !osc->open(port.c_str()))
     JS_ERROR("could not open OSC server");
   if (!osc->bind_receiver(cx, obj))
-    JS_ERROR("could not bind OSC receiver");
+    return JS_FALSE;
 
-  osc->javascript = true;
   char *url = lo_server_thread_get_url(osc->srv);
   if (url) {
     notice("OSC controller created: %s", url);
@@ -338,14 +322,18 @@ JS(js_osc_ctrl_add_method) {
   auto *osc = static_cast<OscController *>(JS_GetPrivate(cx, obj));
   if (!osc)
     JS_ERROR("OSC core data is NULL");
-  const char *path = string_argument(argv[0]);
-  const char *signature = string_argument(argv[1]);
-  const char *callback = string_argument(argv[2]);
-  if (!path || !signature || !callback)
-    JS_ERROR("OSC method path, signature and callback must be strings");
-
-  osc->add_method(path, signature, callback);
-  act("OSC method \"%s\" with args \"%s\" bound to %s", path, signature, callback);
+  std::string path, signature, callback;
+  if (!js_get_string(cx, argv[0], path) || !js_get_string(cx, argv[1], signature) ||
+      !js_get_string(cx, argv[2], callback))
+    return JS_FALSE;
+  try {
+    osc->add_method(path.c_str(), signature.c_str(), callback.c_str());
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return JS_FALSE;
+  }
+  act("OSC method \"%s\" with args \"%s\" bound to %s",
+      path.c_str(), signature.c_str(), callback.c_str());
   return JS_TRUE;
 }
 
@@ -354,18 +342,16 @@ JS(js_osc_ctrl_send_to) {
   auto *osc = static_cast<OscController *>(JS_GetPrivate(cx, obj));
   if (!osc)
     JS_ERROR("OSC core data is NULL");
-  const char *host = string_argument(argv[0]);
-  const char *port = string_argument(argv[1]);
-  if (!host || !port)
-    JS_ERROR("OSC destination host and port must be strings");
-
-  lo_address destination = lo_address_new(host, port);
+  std::string host, port;
+  if (!js_get_string(cx, argv[0], host) || !js_get_string(cx, argv[1], port))
+    return JS_FALSE;
+  lo_address destination = lo_address_new(host.c_str(), port.c_str());
   if (!destination)
     JS_ERROR("could not create OSC destination");
   if (osc->sendto)
     lo_address_free(osc->sendto);
   osc->sendto = destination;
-  act("OSC controller sends messages to %s port %s", host, port);
+  act("OSC controller sends messages to %s port %s", host.c_str(), port.c_str());
   return JS_TRUE;
 }
 
@@ -377,9 +363,10 @@ JS(js_osc_ctrl_send) {
   if (!osc->sendto)
     JS_ERROR("OSC destination must be configured with send_to");
 
-  const char *path = string_argument(argv[0]);
-  const char *signature = string_argument(argv[1]);
-  if (!path || !signature || std::strlen(signature) != argc - 2)
+  std::string path, signature;
+  if (!js_get_string(cx, argv[0], path) || !js_get_string(cx, argv[1], signature))
+    return JS_FALSE;
+  if (signature.size() != argc - 2)
     JS_ERROR("OSC path and signature must match the supplied arguments");
   std::unique_ptr<std::remove_pointer<lo_message>::type, decltype(&lo_message_free)>
       message(lo_message_new(), lo_message_free);
@@ -392,23 +379,23 @@ JS(js_osc_ctrl_send) {
     switch (signature[i]) {
       case 'i': {
         int32 value;
-        if (!JSVAL_IS_NUMBER(argument) || !JS_ValueToInt32(cx, argument, &value))
-          JS_ERROR("OSC integer argument must be a number");
+        if (!js_get_int(cx, argument, value))
+          return JS_FALSE;
         status = lo_message_add_int32(message.get(), value);
         break;
       }
       case 'f': {
         jsdouble value;
-        if (!JSVAL_IS_NUMBER(argument) || !JS_ValueToNumber(cx, argument, &value))
-          JS_ERROR("OSC float argument must be a number");
+        if (!js_get_double(cx, argument, value))
+          return JS_FALSE;
         status = lo_message_add_float(message.get(), static_cast<float>(value));
         break;
       }
       case 's': {
-        const char *value = string_argument(argument);
-        if (!value)
-          JS_ERROR("OSC string argument must be a string");
-        status = lo_message_add_string(message.get(), value);
+        std::string value;
+        if (!js_get_string(cx, argument, value))
+          return JS_FALSE;
+        status = lo_message_add_string(message.get(), value.c_str());
         break;
       }
       default:
@@ -419,7 +406,7 @@ JS(js_osc_ctrl_send) {
   }
 
   lo_server server = osc->srv ? lo_server_thread_get_server(osc->srv) : nullptr;
-  if (lo_send_message_from(osc->sendto, server, path, message.get()) < 0)
+  if (lo_send_message_from(osc->sendto, server, path.c_str(), message.get()) < 0)
     JS_ERROR("could not send OSC message");
   return JS_TRUE;
 }

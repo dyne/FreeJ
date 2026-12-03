@@ -84,277 +84,217 @@ JS(js_gc) {
 }
 
 JS(cafudda) {
-  //  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  double *pdouble;
-  double seconds;
-  int isecs;
-
-  if(argc>0) {
-
-    if(JSVAL_IS_DOUBLE(argv[0])) {
-      
-      // JSVAL_TO_DOUBLE segfault when there's an int as input
-      pdouble=JSVAL_TO_DOUBLE(argv[0]);
-      seconds = *pdouble;
-      
-    } else if(JSVAL_IS_INT(argv[0])) {
-      
-      isecs=JSVAL_TO_INT(argv[0]);
-      seconds=(double)isecs;
-
-    }
-
-  } else seconds = 0;
-
-  
-  //  func("JsParser :: run for %f seconds",seconds);
-  global_environment->cafudda(seconds);
-
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  jsdouble seconds = 0;
+  if (argc && !js_get_double(cx, argv[0], seconds))
+    return JS_FALSE;
+  owner->cafudda(seconds);
   return JS_TRUE;
 }
 
 JS(pause) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  global_environment->pause = !global_environment->pause;
-
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  owner->pause = !owner->pause;
   return JS_TRUE;
 }
 
 JS(quit) {
- func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
- global_environment->quit = true;
- return JS_TRUE;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  owner->quit = true;
+  return JS_TRUE;
 }
 
 
 JS(rem_screen) {
-    func("%s",__PRETTY_FUNCTION__);
-    JSObject *tmp_jsobj;
-    ViewPort *scr;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    js_is_instanceOf(&layer_class, argv[0]);
-
-    tmp_jsobj = JSVAL_TO_OBJECT(argv[0]);
-    scr = (ViewPort *) JS_GetPrivate(cx, tmp_jsobj);
-    if(!scr)
-        JS_ERROR("Screen core data is NULL");
-
-    //    global_environment->rem_screen(scr);
-    warning("Context::rem_screen TODO");
-    return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  auto *screen = static_cast<ViewPort *>(js_get_native(cx, argv[0], &screen_class));
+  if (!screen)
+    JS_ERROR("argument is not an initialized Screen");
+  warning("Context::rem_screen TODO");
+  return JS_TRUE;
 }
 
 JS(add_screen) {
-    func("%s",__PRETTY_FUNCTION__);
-    ViewPort *scr;
-    JSObject *tmp_jsobj;
-    *rval=JSVAL_FALSE;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    _js_is_instanceOf(global_environment->js->global_context, &layer_class, argv[0], "Context");
-
-    tmp_jsobj = JSVAL_TO_OBJECT(argv[0]);
-    scr = (ViewPort *) JS_GetPrivate(cx, tmp_jsobj);
-    if(!scr)
-        JS_ERROR("Screen core data is NULL");
-
-    /** really add screen */
-    if( global_environment->add_screen(scr) ) {
-      *rval=JSVAL_TRUE;
-    } else {
-      *rval=JSVAL_FALSE;
-    }
-
-    return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  auto *screen = static_cast<ViewPort *>(js_get_native(cx, argv[0], &screen_class));
+  if (!screen)
+    JS_ERROR("argument is not an initialized Screen");
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = BOOLEAN_TO_JSVAL(owner->add_screen(screen));
+  return JS_TRUE;
 }
 
 JS(ctx_add_layer) {
-  func("%s",__PRETTY_FUNCTION__);
-
-    JSObject *jslayer = NULL;
-  Layer *lay;
-
-  if(argc<1)
-      JS_ERROR("missing argument");
-  //  js_is_instanceOf(&layer_class, argv[0]);
-
-  jslayer = JSVAL_TO_OBJECT(argv[0]);
-  lay = (Layer*) JS_GetPrivate(cx, jslayer);
-  if(!lay)
-      JS_ERROR("Layer is NULL");
-
-  if( global_environment->add_layer(lay) ) {
-    *rval=JSVAL_TRUE;
-  } else {
-    *rval=JSVAL_FALSE;
-  }
-
+  JS_CHECK_ARGC(1);
+  auto *layer = static_cast<Layer *>(js_get_native(cx, argv[0], &layer_class));
+  if (!layer)
+    JS_ERROR("argument is not a Layer");
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = BOOLEAN_TO_JSVAL(owner->add_layer(layer));
   return JS_TRUE;
 }
 
 JS(list_filters) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    JSObject *arr;
-    JSString *str;
-    jsval val;
-    Entry *f;
-    int c = 0;
-
-    arr = JS_NewArrayObject(cx, 0, NULL); // create void array
-    if(!arr) return JS_FALSE;
-
-    f = global_environment->filters.begin();
-    while(f) {
-      str = JS_NewStringCopyZ(cx, f->name);
-      val = STRING_TO_JSVAL(str);
-      JS_SetElement(cx, arr, c, &val);
-      c++;
-      f = f->next;
-    }
-    *rval = OBJECT_TO_JSVAL( arr );
-    return JS_TRUE;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  JSObject *array = JS_NewArrayObject(cx, 0, nullptr);
+  if (!array)
+    return JS_FALSE;
+  int i = 0;
+  for (auto *filter = owner->filters.begin(); filter; filter = static_cast<Filter *>(filter->next)) {
+    JSString *name = js_new_utf8_string(cx, filter->name, strlen(filter->name));
+    if (!name)
+      return JS_FALSE;
+    jsval value = STRING_TO_JSVAL(name);
+    if (!JS_SetElement(cx, array, i++, &value))
+      return JS_FALSE;
+  }
+  *rval = OBJECT_TO_JSVAL(array);
+  return JS_TRUE;
 }
 
 JS(register_controller) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    Controller *ctrl;
-    JSObject *jsctrl;
-    *rval=JSVAL_FALSE;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    _js_is_instanceOf(global_environment->js->global_context, &js_ctrl_class, argv[0], "Context");
-
-    jsctrl = JSVAL_TO_OBJECT(argv[0]);
-    ctrl = (Controller *)JS_GetPrivate(cx, jsctrl);
-    if(!ctrl)
-        JS_ERROR("Controller core data is NULL");
-
-    /// really add controller
-    *rval = BOOLEAN_TO_JSVAL(global_environment->register_controller(ctrl));
-
-    return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  auto *controller = static_cast<Controller *>(js_get_native(cx, argv[0], &js_ctrl_class));
+  if (!controller)
+    JS_ERROR("argument is not a Controller");
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = BOOLEAN_TO_JSVAL(owner->register_controller(controller));
+  return JS_TRUE;
 }
 
 JS(rem_controller) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    JSObject *jsctrl;
-    Controller *ctrl;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    js_is_instanceOf(&js_ctrl_class, argv[0]);
-
-    jsctrl = JSVAL_TO_OBJECT(argv[0]);
-    ctrl = (Controller *) JS_GetPrivate(cx, jsctrl);
-    if(!ctrl)
-        JS_ERROR("Controller core data is NULL");
-
-    *rval = BOOLEAN_TO_JSVAL(global_environment->rem_controller(ctrl));
-    return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  auto *controller = static_cast<Controller *>(js_get_native(cx, argv[0], &js_ctrl_class));
+  if (!controller)
+    JS_ERROR("argument is not a Controller");
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = BOOLEAN_TO_JSVAL(owner->rem_controller(controller));
+  return JS_TRUE;
 }
 
 #ifdef WITH_OGGTHEORA
 JS(register_encoder) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    VideoEncoder *enc;
-    JSObject *jsenc;
-    *rval=JSVAL_FALSE;
-
-    if(argc<1)
-        JS_ERROR("missing argument");
-    //    js_is_instanceOf(&js_vid_enc_class, argv[0]);
-
-    jsenc = JSVAL_TO_OBJECT(argv[0]);
-    enc = (VideoEncoder *)JS_GetPrivate(cx, jsenc);
-    if(!enc)
-        JS_ERROR("VideoEncoder core data is NULL");
-
-    //    enc->start();
-
-    *rval = BOOLEAN_TO_JSVAL(global_environment->add_encoder(enc));
-
-    return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  auto *encoder = static_cast<VideoEncoder *>(js_get_native(cx, argv[0], &js_vid_enc_class));
+  if (!encoder)
+    JS_ERROR("argument is not a VideoEncoder");
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = BOOLEAN_TO_JSVAL(owner->add_encoder(encoder));
+  return JS_TRUE;
 }
 #endif
 
 JS(fullscreen) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  global_environment->screens.selected()->fullscreen();
-  //  global_environment->clear_all = !global_environment->clear_all;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  auto *screen = owner->screens.selected();
+  if (!screen)
+    JS_ERROR("no screen registered");
+  screen->fullscreen();
   return JS_TRUE;
 }
 
 JS(set_clear_all) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  global_environment->clear_all = true;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  owner->clear_all = true;
   return JS_TRUE;
 }
 
 JS(unset_clear_all) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  global_environment->clear_all = false;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  owner->clear_all = false;
   return JS_TRUE;
 }
 
 JS(set_fps) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  
-  jsint fps = js_get_int(argv[0]);
-
-  global_environment->fps.set(fps);
+  if (argc < 1) {
+    JS_ReportError(cx, "set_fps requires a rate");
+    return JS_FALSE;
+  }
+  Context *owner = js_get_owner(cx);
+  jsint fps;
+  if (!owner || !js_get_int(cx, argv[0], fps))
+    return JS_FALSE;
+  if (fps <= 0) {
+    JS_ReportError(cx, "set_fps requires a positive rate");
+    return JS_FALSE;
+  }
+  owner->fps.set(fps);
   return JS_TRUE;
 }
 
 JS(js_set_debug) {
-    JSBool ret = JS_NewNumberValue(cx, get_debug(), rval);
-    if(argc==1) {
-      jsint level = js_get_int(argv[0]);
-      set_debug(level);
-    }
-    return ret;
+  const int previous = get_debug();
+  if (argc == 1) {
+    JS_PROP_INT(level, argv[0]);
+    set_debug(level);
+  }
+  return JS_NewNumberValue(cx, previous, rval);
 }
 
 JS(get_width) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    *rval = INT_TO_JSVAL(global_environment->screens.begin()->geo.w);
-    return JS_TRUE;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  auto *screen = owner->screens.begin();
+  if (!screen)
+    JS_ERROR("no screen registered");
+  *rval = INT_TO_JSVAL(screen->geo.w);
+  return JS_TRUE;
 }
 
 JS(get_height) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-    *rval = INT_TO_JSVAL(global_environment->screens.begin()->geo.h);
-    return JS_TRUE;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  auto *screen = owner->screens.begin();
+  if (!screen)
+    JS_ERROR("no screen registered");
+  *rval = INT_TO_JSVAL(screen->geo.h);
+  return JS_TRUE;
 }
 
 JS(set_resolution) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  int w = JSVAL_TO_INT(argv[0]);
-  int h = JSVAL_TO_INT(argv[1]);
-  global_environment->screens.selected()->resize(w, h);
+  JS_CHECK_ARGC(2);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  auto *screen = owner->screens.selected();
+  if (!screen)
+    JS_ERROR("no screen registered");
+  jsint width, height;
+  if (!js_get_int(cx, argv[0], width) || !js_get_int(cx, argv[1], height))
+    return JS_FALSE;
+  if (width <= 0 || height <= 0)
+    JS_ERROR("set_resolution requires positive dimensions");
+  screen->resize(width, height);
   return JS_TRUE;
 }
 
-/*
-JS(stream_start) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  notice ("Streaming to %s:%u",global_environment->shouter->host(), global_environment->shouter->port());
-  act ("Saving to %s", env -> video_encoder -> get_filename());
-  global_environment->save_to_file = true;
-  return JS_TRUE;
-}
-JS(stream_stop) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  ::notice ("Stopped stream to %s:%u", global_environment->shouter->host(), global_environment->shouter->port());
-  ::act ("Video saved in file %s",env -> video_encoder -> get_filename());
-  global_environment->save_to_file = false;
-  return JS_TRUE;
-}
-*/
+
 #if defined (HAVE_DARWIN) || defined (HAVE_FREEBSD)
 static int dir_selector(struct dirent *dir) 
 #else
@@ -377,23 +317,37 @@ JS(freej_scandir) {
   int found;
   int c = 0;
 
-  char *dir = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string dir;
+  if (!js_get_string(cx, argv[0], dir))
+    return JS_FALSE;
   
-  found = scandir(dir,&filelist,dir_selector,alphasort);
+  found = scandir(dir.c_str(),&filelist,dir_selector,alphasort);
   if(found<0) {
     error("scandir error: %s",strerror(errno));
     return JS_TRUE; // fatal error
   }
 
   arr = JS_NewArrayObject(cx, 0, NULL); // create void array
-  if(!arr) return JS_FALSE;
+  if (!arr) {
+    for (int i = 0; i < found; ++i)
+      free(filelist[i]);
+    free(filelist);
+    return JS_FALSE;
+  }
 
   // now fill up the array  
   while(found--) {
     char tmp[512];
-    snprintf(tmp,512,"%s/%s",dir, filelist[found]->d_name);
+    snprintf(tmp,512,"%s/%s",dir.c_str(), filelist[found]->d_name);
     free(filelist[found]);
-    str = JS_NewStringCopyZ(cx, tmp); 
+    str = js_new_utf8_string(cx, tmp, strlen(tmp));
+    if (!str) {
+      while (found--)
+        free(filelist[found]);
+      free(filelist);
+      return JS_FALSE;
+    }
     val = STRING_TO_JSVAL(str);    
     JS_SetElement(cx, arr, c, &val );
     c++;
@@ -405,196 +359,144 @@ JS(freej_scandir) {
 }
 
 JS(freej_echo) {
-  char *msg = js_get_string(argv[0]);
-  fprintf(stdout,"%s\n", msg);
+  JS_CHECK_ARGC(1);
+  std::string message;
+  if (!js_get_string(cx, argv[0], message))
+    return JS_FALSE;
+  fprintf(stdout, "%s\n", message.c_str());
   return JS_TRUE;
 }
 
 JS(freej_echo_func) {
-  char *msg = js_get_string(argv[0]);
-  func("%s", msg);
+  JS_CHECK_ARGC(1);
+  std::string message;
+  if (!js_get_string(cx, argv[0], message))
+    return JS_FALSE;
+  func("%s", message.c_str());
   return JS_TRUE;
 }
 
 JS(freej_strstr) {
-  char *res;
-  int intval;
-
-  char *haystack = js_get_string(argv[0]);
-  char *needle = js_get_string(argv[1]);
-
-  res = strstr(haystack, needle);
-  if(res == NULL)
-    intval = 0;
-  else intval = 1;
-  return JS_NewNumberValue(cx, intval, rval);
+  if (argc < 2) {
+    JS_ReportError(cx, "strstr requires two strings");
+    return JS_FALSE;
+  }
+  std::string haystack, needle;
+  if (!js_get_string(cx, argv[0], haystack) || !js_get_string(cx, argv[1], needle))
+    return JS_FALSE;
+  return JS_NewNumberValue(cx, strstr(haystack.c_str(), needle.c_str()) != nullptr, rval);
 }
   
 JS(read_file) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  
   JS_CHECK_ARGC(1);
-
-  JSString *str;
-
-  FILE *fd;
-
-  int len;
-  char *buf;
-
-  char *file = js_get_string(argv[0]);
-
-  // try to open the file
-  fd = ::fopen(file,"r");
-  if(!fd) {
-    error("read_file failed for %s: %s",file, strerror(errno) );
+  std::string file;
+  if (!js_get_string(cx, argv[0], file))
+    return JS_FALSE;
+  FILE *fd = fopen(file.c_str(), "rb");
+  if (!fd) {
+    error("read_file failed for %s: %s", file.c_str(), strerror(errno));
     *rval = JSVAL_NULL;
     return JS_TRUE;
   }
 
-  // read it all in *buf
-  fseek(fd,0,SEEK_END);
-  len = ftell(fd);
+  fseek(fd, 0, SEEK_END);
+  const long length = ftell(fd);
   rewind(fd);
-  buf = (char*)calloc(len,sizeof(char));
-  fread(buf,len,1,fd);
+  char *bytes = length < 0 ? nullptr : static_cast<char *>(malloc(size_t(length) + 1));
+  if (!bytes) {
+    fclose(fd);
+    if (length < 0)
+      JS_ReportError(cx, "could not measure file %s", file.c_str());
+    else
+      JS_ReportOutOfMemory(cx);
+    return JS_FALSE;
+  }
+  const size_t count = fread(bytes, 1, length, fd);
+  const bool failed = ferror(fd);
   fclose(fd);
-  // file is now read in memory
-  
-  // create the new string
-  str = JS_NewStringCopyN(cx, buf, len);
-  // cast it into a js return value
-  *rval = STRING_TO_JSVAL(str);
-
-  act("file loaded: %s",file);
-
+  JSString *text = failed ? nullptr : JS_NewStringCopyN(cx, bytes, count);
+  free(bytes);
+  if (failed)
+    JS_ReportError(cx, "could not read file %s", file.c_str());
+  if (!text)
+    return JS_FALSE;
+  *rval = STRING_TO_JSVAL(text);
+  act("file loaded: %s", file.c_str());
   return JS_TRUE;
 }
 
 
 
 JS(file_to_strings) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  
   JS_CHECK_ARGC(1);
-
-  JSObject *arr;
-  JSString *str;
-  jsval val;
-
-  FILE *fd;
-
-  char *buf;
-  char *punt;
-  char *pword;
-  int len;
-  int c;
-
-  char *file = js_get_string(argv[0]);
-
-  // try to open the file and read it in memory
-  fd = ::fopen(file,"r");
-  if(!fd) {
-    error("file_to_strings failed for %s: %s",file, strerror(errno) );
+  std::string file;
+  if (!js_get_string(cx, argv[0], file))
+    return JS_FALSE;
+  std::unique_ptr<FILE, decltype(&fclose)> fd(fopen(file.c_str(), "rb"), fclose);
+  if (!fd) {
+    error("file_to_strings failed for %s: %s", file.c_str(), strerror(errno));
     *rval = JSVAL_NULL;
     return JS_TRUE;
   }
+  JSObject *array = JS_NewArrayObject(cx, 0, nullptr);
+  if (!array)
+    return JS_FALSE;
 
-  // read it all in *buf
-  fseek(fd,0,SEEK_END);
-  len = ftell(fd);
-  rewind(fd);
-  buf = (char*)calloc(len,sizeof(char));
-  fread(buf,len,1,fd);
-  fclose(fd);
-  // file is now read in memory
-
-  arr = JS_NewArrayObject(cx, 0, NULL);
-  if(!arr) return JS_FALSE;
-
-  punt = buf;
-  c = 0;
-  // now fill up the array
-
-  while(punt - buf < len) { // parse it until the end
-    while(!isgraph(*punt)) // goes forward until it meets a word
-      if(punt-buf >= len) // end of chunk reached
-	break;
-      else punt++;
-    
-    // word found, now reach its end
-    pword = punt;
-    while(   isgraph(*punt)
-	     && *punt != ' '
-	     && *punt != '\0'
-	     && *punt != '\n'
-	     && *punt != '\r'
-	     && *punt != '\t') {
-      if(punt-buf >= len) // end of chunk reached
-	break;
-      else punt++;
+  std::string word;
+  int index = 0;
+  try {
+    for (int c = fgetc(fd.get()); ; c = fgetc(fd.get())) {
+      if (c >= 0x80 || (c != EOF && isgraph(c))) {
+        word.push_back(static_cast<char>(c));
+      } else if (!word.empty()) {
+        JSString *text = js_new_utf8_string(cx, word.data(), word.size());
+        if (!text)
+          return JS_FALSE;
+        jsval value = STRING_TO_JSVAL(text);
+        if (!JS_SetElement(cx, array, index++, &value))
+          return JS_FALSE;
+        word.clear();
+      }
+      if (c == EOF)
+        break;
     }
-
-    // there is a word to acquire!
-    // create the new entry
-    str = JS_NewStringCopyN(cx, pword, punt-pword);
-    val = STRING_TO_JSVAL(str);
-    JS_SetElement(cx, arr, c, &val);
-    c++;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return JS_FALSE;
   }
-
-  free(buf);
-
-  *rval = OBJECT_TO_JSVAL( arr );
+  if (ferror(fd.get()))
+    JS_ERROR("could not read word list");
+  *rval = OBJECT_TO_JSVAL(array);
   return JS_TRUE;
 }
 
 // debugging commodity
 // run freej with -D3 to see this
 JS(debug) {
-  char *msg = js_get_string(argv[0]);
- 
-  func("%s", msg);
-
+  JS_CHECK_ARGC(1);
+  std::string message;
+  if (!js_get_string(cx, argv[0], message))
+    return JS_FALSE;
+  func("%s", message.c_str());
   return JS_TRUE;
 }
 
-static uint32_t randval;
+
 JS(rand) {
-  //  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-  randval = randval * 1073741789 + 32749;
-
-  return JS_NewNumberValue(cx, randval, rval);
-  /*
-  r = rand();
-
-  if(argc<1) *rval = 1+(int)(r/(RAND_MAX+1.0));
-  else {
-  jsdouble max = js_get_double(argv[0]);
-    JS_ARG_NUMBER(max, 0);
-    func("randomizing with max %f",max);
-    r = 1+(int)(max*r/(RAND_MAX+1.0));
-    *rval = INT_TO_JSVAL(r);
-  }
-  */
+  JsParser *parser = js_get_parser(cx);
+  return parser && JS_NewNumberValue(cx, parser->next_random(), rval);
 }
 
 JS(srand) {
-  // this is not fast and you'd better NOT use it often
-  // to achieve more randomization on higher numbers:
-  // u get unpredictably sloow
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  int seed;
-  jsint r;
-  if(argc<1)
-    seed = time(NULL);
-  else {
-    r = js_get_int(argv[0]);
-    seed = r;
-  }
-  randval = seed;
-
+  JsParser *parser = js_get_parser(cx);
+  if (!parser)
+    return JS_FALSE;
+  jsint seed;
+  if (argc == 0)
+    seed = static_cast<jsint>(time(nullptr));
+  else if (!js_get_int(cx, argv[0], seed))
+    return JS_FALSE;
+  parser->seed_random(seed);
   return JS_TRUE;
 }
 
@@ -628,7 +530,8 @@ JS(entry_move) {
 
  GET_LAYER(Layer);
 
- int pos = JSVAL_TO_INT(argv[0]);
+ JS_CHECK_ARGC(1);
+ JS_PROP_INT(pos, argv[0]);
  if( ! lay->move(pos) )
    warning("cannot move %s to position %u", lay->name, pos);
 
@@ -701,117 +604,70 @@ JS(entry_select) {
 }
 
 JS(include_javascript_file) {
-	func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-	
-	if(argc<1)
-        JS_ERROR("missing argument");
+  if (argc < 1)
+    JS_ERROR("missing argument");
 
-	char *jscript;
-	jscript = js_get_string(argv[0]);
-
-	JsParser *js = (JsParser *)JS_GetContextPrivate(cx);
-
-	if( ! js->include(cx, jscript) )
-	  error("javascript include not found: \"%s\"",jscript);
-	
-	// if its the first script loaded, save it as main one
-	// this is then used in reset to return at beginning stage
-	//	if(global_environment->main_javascript[0] == 0x0)
-	//	  memcpy(global_environment->main_javascript, temp, 512);
-
-	return JS_TRUE;
+  JsParser *js = js_get_parser(cx);
+  std::string script;
+  if (!js || !js_get_string(cx, argv[0], script))
+    return JS_FALSE;
+  if (script.find('\0') != std::string::npos) {
+    JS_ReportError(cx, "include path contains a NUL character");
+    return JS_FALSE;
+  }
+  if (!js->include(cx, script.c_str()))
+    error("javascript include not found: \"%s\"", script.c_str());
+  return JS_TRUE;
 }
 
 JS(execute_javascript_command) {
-	func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-	char *jscript;
-	jsval use;
-
-	if(argc<1)
-        JS_ERROR("missing argument");
-	jscript = js_get_string(argv[0]);
-	JsParser *js = (JsParser *)JS_GetContextPrivate(cx);
-
-	use = js->use(cx, obj, jscript);
-	if (use == JS_FALSE) {
-		// all errors already reported,
-		// js->open talks too much
-		error("JS include('%s') failed", jscript);
-		return JS_FALSE;
-	}
-	*rval = use;
-	return JS_TRUE;
+  JS_CHECK_ARGC(1);
+  JsParser *parser = js_get_parser(cx);
+  std::string script;
+  if (!parser || !js_get_string(cx, argv[0], script))
+    return JS_FALSE;
+  const int result = parser->use(cx, obj, script.c_str());
+  if (!result) {
+    error("JS include('%s') failed", script.c_str());
+    return JS_FALSE;
+  }
+  *rval = result;
+  return JS_TRUE;
 }
 
 // XXX - are we sure that we really want to expose such a function? :/
 JS(system_exec) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-  unsigned int c;
-  char *prog;
-  char **args;
-
-  // get the executable program
-  prog = js_get_string(argv[0]);
-
-  // get the arguments in a NULL terminated array
-  args = (char**)calloc(argc +1, sizeof(char*));
-
-  for (c=0; c<argc; c++) {
-
-    if( JSVAL_IS_STRING(argv[c]) )
-
-      args[c] = (char*)JS_GetStringBytes( JS_ValueToString(cx, argv[c]) );
-
-    else {
-
-      JS_ReportError(cx,"%s: argument %u is not a string",__FUNCTION__, c);
-      global_environment->quit = true;
-      return JS_FALSE;
-
+  JS_CHECK_ARGC(1);
+  try {
+    std::vector<std::string> arguments(argc);
+    std::vector<char *> command(argc + 1, nullptr);
+    for (uintN i = 0; i < argc; ++i) {
+      if (!js_get_string(cx, argv[i], arguments[i]))
+        return JS_FALSE;
+      command[i] = arguments[i].data();
     }
-
+    const pid_t child = fork();
+    if (child == 0) {
+      execvp(command[0], command.data());
+      _exit(127);
+    }
+    if (child < 0) {
+      JS_ReportError(cx, "could not start process: %s", strerror(errno));
+      return JS_FALSE;
+    }
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return JS_FALSE;
   }
-
-  if(!fork()) {
-  /* execvp(3) functions provide an array of pointers to
-     null-terminated strings that represent the argument list
-     available to the new program.  The first argument, by convention,
-     should point to the file name associated with the file being
-     executed.  The array of pointers must be terminated by a NULL
-     pointer.  */
-    execvp( prog, args );
-  }
-
   return JS_TRUE;
 }
 
 JS(reset_js) {
-	func("%s",__PRETTY_FUNCTION__);
-	//	char *jscript;
-
-	*rval = JSVAL_TRUE;
-	//JsParser *js = (JsParser *)JS_GetContextPrivate(cx);
-	func("resetting freej context");
-	global_environment->reset();
-	//func("reloading main script: %s", global_environment->main_javascript);
-	//	js->open(global_environment->main_javascript);
-
-	//	func("garbage collection of jsparser");
-	//	js->reset();
-
-// 	if(argc == 1) {
-//	char *jscript = js_get_string(argv[0]);
-// 		if (js->open(jscript) == 0) {
-// 			error("JS reset('%s') failed", jscript);
-// 			*rval = JSVAL_FALSE;
-// 			return JS_FALSE;
-// 		}
-// 	}
-// 	JS_GC(cx);
-	// if called by a controller, it must then return true
-	// otherwise rehandling it's event can be endless loop
-	return JS_TRUE;
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
+  *rval = JSVAL_TRUE;
+  owner->reset();
+  return JS_TRUE;
 }
 

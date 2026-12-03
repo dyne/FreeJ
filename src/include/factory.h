@@ -123,6 +123,12 @@ class Factory
     }
     
   public:
+    static const char *default_classtype(const char *category) {
+        if (!defaults_map)
+            return nullptr;
+        auto entry = defaults_map->find(category);
+        return entry == defaults_map->end() ? nullptr : entry->second;
+    }
 
     // Define a default class for a certain category
     static int set_default_classtype(const char *category, const char *id)

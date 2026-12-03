@@ -377,7 +377,7 @@ JS(js_xgrab_constructor) {
 		delete xg; return JS_FALSE;
 	}
 	if (argc == 1) {
-	  jsint winid = js_get_int(argv[0]);
+  JS_PROP_INT(winid, argv[0]);
 	  if(!JS_NewNumberValue(cx, xg->open(winid), rval)) {
 	    error("failed initializing xgrab controller");
 	    delete xg; return JS_FALSE;
@@ -401,7 +401,7 @@ JS(js_xgrab_open) {
 	}
 
 	if (argc == 1) {
-	  jsint winid = js_get_int(argv[0]);
+	  JS_PROP_INT(winid, argv[0]);
 	  return JS_NewNumberValue(cx, lay->open(winid), rval);
 	}
 	JS_ERROR("Wrong number of arguments");

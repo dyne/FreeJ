@@ -24,6 +24,9 @@
 #include <jsparser.h>
 #include <jsparser_data.h>
 #include <callbacks_js.h>
+#include <algorithm>
+#include <cstring>
+#include <memory>
 
 Controller::Controller() {
     func("%s this=%p",__PRETTY_FUNCTION__, this);
@@ -78,17 +81,76 @@ JS(controller_activate) {
   
   *rval = BOOLEAN_TO_JSVAL(ctrl->active);
   if (argc == 1) {
-    jsint var = js_get_int(argv[0]);
-    ctrl->active = var;
+    JSBool active;
+    if (!JS_ValueToBoolean(cx, argv[0], &active))
+        return JS_FALSE;
+    ctrl->active = active;
   }
   return JS_TRUE;
 }
 
 bool Controller::add_listener(JSContext *cx, JSObject *obj)
 {
-    ControllerListener *listener = new ControllerListener(cx, obj);
-    listeners.append(listener);
+    JsRequestScope request(cx);
+    if (!request)
+        return false;
+    try {
+        auto listener = std::make_unique<ControllerListener>(cx, obj);
+        if (!JS_AddNamedRoot(cx, &listener->jsObject, "FreeJ controller listener"))
+            return false;
+        listener->rooted_ = true;
+        listeners.append(listener.release());
+        return true;
+    } catch (const std::bad_alloc &) {
+        JS_ReportOutOfMemory(cx);
+        return false;
+    }
+}
+
+bool Controller::bind_script_object(JSContext *cx, JSObject *obj) {
+    if (!JS_SetPrivate(cx, obj, this))
+        return false;
+    if (!add_listener(cx, obj)) {
+        JS_SetPrivate(cx, obj, nullptr);
+        return false;
+    }
+    auto *listener = listeners.end();
+    listener->controller_ = this;
+    auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+    if (execution) {
+        try {
+            execution->controller_listeners_.push_back(listener);
+            listener->execution_ = execution;
+        } catch (const std::bad_alloc &) {
+            delete listener;
+            JS_ReportOutOfMemory(cx);
+            return false;
+        }
+    }
+    jsenv = cx;
+    jsobj = obj;
+    javascript = true;
     return true;
+}
+
+JSBool js_bind_shared_controller(JSContext *cx, JSObject *obj, const char *category, jsval *rval) {
+    JsParser *parser = js_get_parser(cx);
+    if (!parser)
+        return JS_FALSE;
+    try {
+        auto *controller = parser->shared_controller(category);
+        if (!controller) {
+            JS_ReportError(cx, "could not initialize %s", category);
+            return JS_FALSE;
+        }
+        if (!controller->bind_script_object(cx, obj))
+            return JS_FALSE;
+        *rval = OBJECT_TO_JSVAL(obj);
+        return JS_TRUE;
+    } catch (const std::bad_alloc &) {
+        JS_ReportOutOfMemory(cx);
+        return JS_FALSE;
+    }
 }
 
 void Controller::reset()
@@ -133,40 +195,59 @@ ControllerListener::ControllerListener(JSContext *cx, JSObject *obj)
 {
     jsContext = cx;
     jsObject = obj;
-    frameFunc = NULL;
 }
 
 ControllerListener::~ControllerListener()
 {
-    
+    if (execution_) {
+        auto &bound = execution_->controller_listeners_;
+        bound.erase(std::remove(bound.begin(), bound.end(), this), bound.end());
+    }
+    if (!rooted_)
+        return;
+    JsRequestScope request(jsContext);
+    if (!request)
+        return;
+    if (controller_) {
+        if (JS_GetPrivate(jsContext, jsObject) == controller_)
+            JS_SetPrivate(jsContext, jsObject, nullptr);
+        if (controller_->jsobj == jsObject) {
+            controller_->jsenv = nullptr;
+            controller_->jsobj = nullptr;
+        }
+    }
+    JS_RemoveRoot(jsContext, &jsObject);
 }
 
 bool ControllerListener::frame()
 {
-    jsval ret = JSVAL_VOID;
-    JSBool res;
-    
-    JS_SetContextThread(jsContext);
-    JS_BeginRequest(jsContext);
+    if (call("frame", 0, static_cast<jsval *>(nullptr)))
+        return true;
+    error("trigger call frame() failed");
+    return false;
+}
 
-    if (!frameFunc) {
-        res = JS_GetProperty(jsContext, jsObject, "frame", &frameFunc);
-        if(!res || JSVAL_IS_VOID(frameFunc)) {
-            error("method frame not found in TriggerController");
-            JS_ClearContextThread(jsContext);
-            JS_EndRequest(jsContext);
-            return false;
-        }
-    }
-    res = JS_CallFunctionValue(jsContext, jsObject, frameFunc, 0, NULL, &ret);
-    JS_EndRequest(jsContext);
-    JS_ClearContextThread(jsContext);
-    if (res == JS_FALSE) {
-        error("trigger call frame() failed, deactivate ctrl");
-        //active = false;
+namespace {
+bool get_callback(JSContext *cx, JSObject *object, const char *name, jsval *value) {
+    const size_t length = std::strlen(name);
+    if (std::all_of(name, name + length, [](unsigned char c) { return c < 0x80; }))
+        return JS_GetProperty(cx, object, name, value);
+
+    JSString *property = js_new_utf8_string(cx, name, length);
+    if (!property || !JS_AddNamedRoot(cx, &property, "controller callback name"))
         return false;
+    const bool found = JS_GetUCProperty(cx, object, JS_GetStringChars(property),
+                                        JS_GetStringLength(property), value);
+    JS_RemoveRoot(cx, &property);
+    return found;
+}
+
+void report_callback_exception(JSContext *cx) {
+    if (JS_IsExceptionPending(cx)) {
+        JS_ReportPendingException(cx);
+        JS_ClearPendingException(cx);
     }
-    return true;
+}
 }
 
 /* JSCall function by name, cvalues will be converted
@@ -200,13 +281,12 @@ bool ControllerListener::call(const char *funcname, int argc, const char *format
 
 bool ControllerListener::call_formatted(const char *funcname, int argc,
                                          const char *format, va_list args) {
-    const bool attach = JS_GetContextThread(jsContext) == 0;
-    if (attach && JS_SetContextThread(jsContext) == -1)
+    JsRequestScope request(jsContext);
+    if (!request)
         return false;
-    JS_BeginRequest(jsContext);
     JSBool handled = JS_FALSE;
     jsval function = JSVAL_VOID;
-    if (JS_GetProperty(jsContext, jsObject, funcname, &function) && !JSVAL_IS_VOID(function)) {
+    if (get_callback(jsContext, jsObject, funcname, &function) && !JSVAL_IS_VOID(function)) {
         void *mark = nullptr;
         va_list copy;
         va_copy(copy, args);
@@ -219,9 +299,7 @@ bool ControllerListener::call_formatted(const char *funcname, int argc,
             JS_PopArguments(jsContext, mark);
         }
     }
-    JS_EndRequest(jsContext);
-    if (attach)
-        JS_ClearContextThread(jsContext);
+    report_callback_exception(jsContext);
     return handled;
 }
 
@@ -233,29 +311,23 @@ bool ControllerListener::call(const char *funcname, int argc, jsval *argv) {
     JSBool res;
     
     func("calling js %s.%s()", name, funcname);
-    const bool attach = JS_GetContextThread(jsContext) == 0;
-    if (attach)
-        JS_SetContextThread(jsContext);
-    JS_BeginRequest(jsContext);
-    res = JS_GetProperty(jsContext, jsObject, funcname, &fval);
+    JsRequestScope request(jsContext);
+    if (!request)
+        return false;
+    res = get_callback(jsContext, jsObject, funcname, &fval);
     if(!res || JSVAL_IS_VOID(fval)) {
         // using func() instead of error() because this is not a real error condition.
         // controller could ask for unregistered functions ...
         // for instance in the case of a keyboardcontroller which propagates keystrokes 
         // for unregistered keys 
         func("method %s not found in %s controller", funcname, name);
-        JS_EndRequest(jsContext);
-        if (attach)
-            JS_ClearContextThread(jsContext);
+        report_callback_exception(jsContext);
         return(false);
     }
     
     res = JS_CallFunctionValue(jsContext, jsObject, fval, argc, argv, &ret);
-    JS_EndRequest(jsContext);
-    if (attach)
-        JS_ClearContextThread(jsContext);
-
     if(res == JS_FALSE) {
+        report_callback_exception(jsContext);
         error("%s : failed call", __PRETTY_FUNCTION__);
         return(false);
     }

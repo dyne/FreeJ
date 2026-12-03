@@ -369,26 +369,25 @@ bool JoyController::rumble(int intensity) {
 
 JS(js_joy_ctrl_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
   char excp_msg[MAX_ERR_MSG + 1];
 
   JoyController *joy = new JoyController();
 
   // initialize with javascript context
-  if(! joy->init(global_environment) ) {
+  if(! joy->init(owner) ) {
     sprintf(excp_msg, "failed initializing joystick controller");
     goto error;
   }
 
   // assign instance into javascript object
-  if( ! JS_SetPrivate(cx, obj, (void*)joy) ) {
+  if( !joy->bind_script_object(cx, obj) ) {
     sprintf(excp_msg, "failed assigning joystick controller to javascript");
     goto error;
   }
 
-  // assign the real js object
-  joy->jsobj = obj;
-
-  joy->javascript = true;
 
   *rval = OBJECT_TO_JSVAL(obj);
   return JS_TRUE;
@@ -412,10 +411,12 @@ JS(js_joy_init_rumble) {
   
   JS_CHECK_ARGC(1);
 
-  char *devfile = js_get_string(argv[0]);
+  std::string devfile;
+  if (!js_get_string(cx, argv[0], devfile))
+    return JS_FALSE;
 
-  if( joy->init_rumble(devfile) )
-  act("Joystick controller opened rumble device %s", devfile);
+  if( joy->init_rumble(devfile.data()) )
+  act("Joystick controller opened rumble device %s", devfile.c_str());
   
   return JS_TRUE;
 }

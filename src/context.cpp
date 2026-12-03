@@ -171,6 +171,12 @@ Context::~Context() {
 
   reset();
 
+#ifdef WITH_JAVASCRIPT
+  if (js)
+    js->release_bindings();
+  if (global_environment == this)
+    global_environment = nullptr;
+#endif
 
   //   invokes JSGC and all gc call on our JSObjects
   //  if(js) js->reset();
@@ -203,6 +209,15 @@ bool Context::add_screen(ViewPort *scr) {
   act("screen %s now on top",screen->name);
 
   return(true);
+}
+
+ViewPort *Context::script_screen(const char *type) {
+  if (!type) {
+    if (auto *current = screens.selected())
+      return current;
+    type = Factory<ViewPort>::default_classtype("Screen");
+  }
+  return type && js ? js->shared_screen(type) : nullptr;
 }
 
 bool Context::init() {
@@ -403,11 +418,14 @@ bool Context::rem_controller(Controller *ctrl) {
   bool defer;
   {
     std::lock_guard<BaseLinklist> registry(controllers);
-    if (ctrl->retiring_ || (ctrl->list && ctrl->list != &controllers))
+    if (ctrl->retiring_ || (ctrl->initialized && ctrl->env != this) ||
+        (ctrl->list && ctrl->list != &controllers))
       return false;
     defer = polling_controllers_;
     if (defer)
       retired_controllers_.push_back(ctrl);
+    if (js)
+      js->forget_controller(ctrl);
     ctrl->retiring_ = true;
     ctrl->active = false;
     ctrl->rem();
@@ -494,6 +512,8 @@ int Context::reset() {
       if (ctrl->indestructible) {
         ctrl->reset();
       } else {
+        if (js)
+          js->forget_controller(ctrl);
         ctrl->retiring_ = true;
         ctrl->active = false;
         ctrl->rem();
@@ -514,6 +534,8 @@ int Context::reset() {
       if (scr->indestructible) {
           scr = (ViewPort *)scr->next;
       } else {
+          if (js)
+              js->forget_screen(scr);
           scr->rem();
           delete(scr);
           scr = screens.begin();

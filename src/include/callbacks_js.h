@@ -30,6 +30,7 @@
 #include <context.h>
 #include <jsapi.h> // spidermonkey header
 #include <jsnum.h>
+#include <string>
 
 /* // stuff for exception handling "try{} catch(e) {}" */
 /* typedef enum JSExnType { */
@@ -81,12 +82,34 @@ const JSErrorFormatString * JSFreej_GetErrorMessage(void *userRef, const char *l
 
 #define JS_CHECK_ARGC(num) \
   if(argc<num) { \
-    error("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__); \
-    error("not enough arguments: minimum %u needed",num); \
+    JS_ReportError(cx, "%s requires at least %u arguments", __func__, unsigned(num)); \
     return(JS_FALSE); \
   }
 
-// our auxiliary functions to fetch jsvals
+// These helpers borrow the running callback's request and report errors in it.
+JsParser *js_get_parser(JSContext *cx);
+Context *js_get_owner(JSContext *cx);
+bool js_get_int(JSContext *cx, jsval value, jsint &result);
+bool js_get_double(JSContext *cx, jsval value, jsdouble &result);
+bool js_get_string(JSContext *cx, jsval value, std::string &result);
+JSString *js_new_utf8_string(JSContext *cx, const char *text, size_t length);
+JSBool js_bind_shared_controller(JSContext *cx, JSObject *obj, const char *category, jsval *rval);
+void *js_get_native(JSContext *cx, jsval value, JSClass *base);
+
+class JsRequestScope {
+public:
+    explicit JsRequestScope(JSContext *cx);
+    ~JsRequestScope();
+    explicit operator bool() const { return cx_ != nullptr; }
+    JsRequestScope(const JsRequestScope &) = delete;
+    JsRequestScope &operator=(const JsRequestScope &) = delete;
+private:
+    JSContext *cx_;
+    bool attached_;
+};
+
+// Compatibility helpers for native consumers. The caller roots string values
+// for the lifetime of the borrowed bytes. New bindings use the context overloads.
 jsint js_get_int(jsval val);
 char *js_get_string(jsval val);
 jsdouble js_get_double(jsval val);
@@ -95,11 +118,11 @@ jsdouble js_get_double(jsval val);
 
 #define JS_PROP_DOUBLE(variable, vp) \
   jsdouble variable; \
-  variable = js_get_double(vp);
+  if (!js_get_double(cx, vp, variable)) return JS_FALSE;
 
 #define JS_PROP_INT(variable, vp) \
   jsint variable; \
-  variable = js_get_int(vp);
+  if (!js_get_int(cx, vp, variable)) return JS_FALSE;
 
 #define JS_PROP_STRING(variable) \
   if(JSVAL_IS_STRING(vp)) \
@@ -154,8 +177,10 @@ JSClass class_struct = { \
 #define JS_CONSTRUCTOR(constructor_name, constructor_func, constructor_class) \
 JS(constructor_func) {                                                        \
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);                            \
+  Context *owner = js_get_owner(cx);                                           \
+  if (!owner) return JS_FALSE;                                                 \
   constructor_class *layer = NULL;                                            \
-  char excp_msg[MAX_ERR_MSG + 1];                                             \
+  char excp_msg[MAX_ERR_MSG + 1] = {};                                         \
   layer = (constructor_class *)Factory<Layer>::new_instance( constructor_name ); \
   if(!layer) {                                                                \
     error("cannot create %s", constructor_name);                              \
@@ -164,14 +189,15 @@ JS(constructor_func) {                                                        \
                       "cannot create constructor_class");                     \
     return JS_FALSE;                                                          \
   }                                                                           \
-  rval = (jsval*)layer->js_constructor(global_environment, cx, obj, argc, argv, excp_msg);   \
-  if(!rval) {                                                                 \
+  void *instance = layer->js_constructor(owner, cx, obj, argc, argv, excp_msg); \
+  if(!instance) {                                                             \
     delete layer;                                                             \
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,                   \
+    if (!JS_IsExceptionPending(cx))                                           \
+      JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,                  \
                          JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);          \
     return JS_FALSE;                                                          \
   }                                                                           \
-  layer->data = (void*)rval;                                                  \
+  layer->data = instance;                                                     \
   return JS_TRUE;							      \
 }
 /* this was removed from the error proccedure in the macro above:
@@ -194,9 +220,10 @@ if(!lay) { \
 }
 
 
+// Deprecated single-engine observation hook. Registered bindings do not use it.
 extern Context *global_environment;
+// Compatibility signal hooks. Use JsParser::stop() to interrupt a script.
 extern bool stop_script;
-
 void js_sigint_handler(int sig);
 #if defined JSOPTION_NATIVE_BRANCH_CALLBACK
 JSBool js_static_branch_callback(JSContext* Context, JSScript* Script);

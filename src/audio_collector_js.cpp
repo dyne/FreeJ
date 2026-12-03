@@ -53,18 +53,18 @@ JS(js_audio_jack_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
   char excp_msg[MAX_ERR_MSG + 1];
-  char *port;
+  std::string port;
   
   JS_CHECK_ARGC(3);
 
-  port = js_get_string(argv[0]);
   jsint sample, rate;
-  sample = js_get_int(argv[1]);
-  rate = js_get_int(argv[2]);
+  if (!js_get_string(cx, argv[0], port) || !js_get_int(cx, argv[1], sample) ||
+      !js_get_int(cx, argv[2], rate))
+    return JS_FALSE;
   if (sample <= 0 || rate <= 0)
     JS_ERROR("AudioJack needs a positive FFT window and sample rate");
   
-  AudioCollector *audio = new AudioCollector(port, sample, rate);
+  AudioCollector *audio = new AudioCollector(port.data(), sample, rate);
 
   if( ! JS_SetPrivate(cx, obj, (void*)audio) ) {
     sprintf(excp_msg, "failed assigning audio collector to javascript");
@@ -87,7 +87,6 @@ JS(js_audio_jack_add_output) {
   char excp_msg[MAX_ERR_MSG + 1];
   Layer *lay;
   AudioCollector *audio;
-  JSObject *jslayer;
 
   JS_CHECK_ARGC(1);
   //  js_is_instanceOf(&layer_class, argv[0]);
@@ -98,8 +97,7 @@ JS(js_audio_jack_add_output) {
     goto error;
   }
 
-  jslayer = JSVAL_TO_OBJECT(argv[0]);
-  lay = (Layer*)JS_GetPrivate(cx, jslayer);
+  lay = static_cast<Layer *>(js_get_native(cx, argv[0], &layer_class));
   if(!lay) {
     sprintf(excp_msg, "audio add_output called on an invalid object");
     goto error;
@@ -123,7 +121,7 @@ JS(js_audio_jack_get_harmonic) {
 
   JS_CHECK_ARGC(1);
   
-  jsint hc = js_get_int(argv[0]);
+  JS_PROP_INT(hc, argv[0]);
   
   AudioCollector *audio = (AudioCollector*)JS_GetPrivate(cx, obj);
   if(!audio) {
@@ -145,14 +143,12 @@ JS(js_audio_jack_add_layer) {
    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
    Layer *lay;
-   JSObject *jslayer;
    *rval=JSVAL_FALSE;
 
    if(argc<1) JS_ERROR("missing argument");
    //   js_is_instanceOf(&layer_class, argv[0]);
    
-   jslayer = JSVAL_TO_OBJECT(argv[0]);
-   lay = (Layer *) JS_GetPrivate(cx, jslayer);
+   lay = static_cast<Layer *>(js_get_native(cx, argv[0], &layer_class));
    if(!lay) JS_ERROR("Layer core data is NULL");
 
    if(!lay->screen) {

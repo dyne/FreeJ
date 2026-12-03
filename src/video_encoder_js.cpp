@@ -132,12 +132,13 @@ JS(vid_enc_start_filesave) {
   }
   
   JS_CHECK_ARGC(1);
-
-  char *file = js_get_string(argv[0]);
+  std::string file;
+  if (!js_get_string(cx, argv[0], file))
+    return JS_FALSE;
 
   if(!enc->is_running()) enc->start();
 
-  enc->set_filedump(file);
+  enc->set_filedump(file.c_str());
 
   return JS_TRUE;
 }
@@ -224,9 +225,12 @@ JS(stream_host) {
     return JS_FALSE;
   }
 
-  char *hostname = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string hostname;
+  if (!js_get_string(cx, argv[0], hostname))
+    return JS_FALSE;
 
-  if(shout_set_host(enc->ice, hostname))
+  if(shout_set_host(enc->ice, hostname.c_str()))
     error("shout_set_host: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -242,7 +246,8 @@ JS(stream_port) {
     return JS_FALSE;
   }
 
-  jsint port = js_get_int(argv[0]);
+  JS_CHECK_ARGC(1);
+  JS_PROP_INT(port, argv[0]);
 
   if(shout_set_port(enc->ice, port))
     error("shout_set_port: %s", shout_get_error(enc->ice));
@@ -261,9 +266,12 @@ JS(stream_mount) {
     return JS_FALSE;
   }
 
-  char *mount = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string mount;
+  if (!js_get_string(cx, argv[0], mount))
+    return JS_FALSE;
 
-  if(shout_set_mount(enc->ice, mount))
+  if(shout_set_mount(enc->ice, mount.c_str()))
     error("shout_set_mount: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -281,9 +289,12 @@ JS(stream_title) {
   }
 
 
-  char *title = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string title;
+  if (!js_get_string(cx, argv[0], title))
+    return JS_FALSE;
 
-  if(shout_set_name(enc->ice, title))
+  if(shout_set_name(enc->ice, title.c_str()))
     error("shout_set_title: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -301,9 +312,12 @@ JS(stream_username) {
   }
 
 
-  char *user = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string user;
+  if (!js_get_string(cx, argv[0], user))
+    return JS_FALSE;
 
-  if(shout_set_user(enc->ice, user))
+  if(shout_set_user(enc->ice, user.c_str()))
     error("shout_set_user: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -320,9 +334,12 @@ JS(stream_password) {
     return JS_FALSE;
   }
 
-  char *pass = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string pass;
+  if (!js_get_string(cx, argv[0], pass))
+    return JS_FALSE;
 
-  if(shout_set_password(enc->ice, pass))
+  if(shout_set_password(enc->ice, pass.c_str()))
     error("shout_set_pass: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -339,9 +356,12 @@ JS(stream_homepage) {
     return JS_FALSE;
   }
 
-  char *url = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string url;
+  if (!js_get_string(cx, argv[0], url))
+    return JS_FALSE;
 
-  if(shout_set_url(enc->ice, url))
+  if(shout_set_url(enc->ice, url.c_str()))
     error("shout_set_url: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;
@@ -358,9 +378,12 @@ JS(stream_description) {
     return JS_FALSE;
   }
 
-  char *desc = js_get_string(argv[0]);
+  JS_CHECK_ARGC(1);
+  std::string desc;
+  if (!js_get_string(cx, argv[0], desc))
+    return JS_FALSE;
 
-  if(shout_set_description(enc->ice, desc))
+  if(shout_set_description(enc->ice, desc.c_str()))
     error("shout_set_descrition: %s",shout_get_error(enc->ice));
 
   return JS_TRUE;

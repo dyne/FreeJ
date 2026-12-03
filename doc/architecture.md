@@ -125,11 +125,33 @@ A concrete image/filter source walk is
 `new Filter("Distort0r")` and attached by `layer_add_filter` →
 `Layer::do_filters` → published `buffer` → `ViewPort::blit_layers` →
 `SdlScreen::blit/show`. `filter_constructor` (`src/filter_js.cpp`) resolves
-the named descriptor from `global_environment->filters` and creates an
+the named descriptor from the calling engine's filter registry and creates an
 instance. The script's TriggerController updates Frequency/Amplitude through
 the same instance's parameter callbacks. Plugin presence, successful output and
 publication safety remain runtime prerequisites; the checked-in script is an
 example, not a golden replay fixture.
+
+### JavaScript callback ownership
+
+The active `JSContext` identifies its `JsParser` and owning engine. Screen
+backends and shared controller instances are scoped to that engine. Each
+controller listener keeps the JavaScript object rooted in the execution
+context that registered it. OSC workers queue native values, and the frame
+thread converts and delivers those values in the receiver's original context.
+Use `JsParser::stop()` to interrupt that parser's execution.
+
+The installed `global_environment` symbol supports legacy single-engine
+observers, including the native replay observer. It borrows the last
+initialized engine until that engine retires. The one-argument `js_get_*`
+overloads retain the native conversion entry points. Callers must root values
+while borrowing string bytes. The old `stop_script` and `js_sigint_handler`
+symbols retain the legacy flag interface. Engine interruption is handled by
+`JsParser::stop()`.
+
+The Linux profile checks exercise software viewports, filters, triggers and
+OSC loopback. Physical input devices and build-conditional camera, CWiid,
+ViMo, Flash, and screenshot backends still require their own verification.
+The existing `use()` stub reports an error for an existing file.
 
 ### Frame and stop contracts to establish before extraction
 
