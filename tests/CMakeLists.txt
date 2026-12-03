@@ -20,6 +20,8 @@ add_test(NAME freej-script-scene COMMAND freej-script-test scene)
 add_test(NAME freej-script-entrypoints COMMAND freej-script-test entrypoints)
 add_test(NAME freej-script-show-unload COMMAND freej-script-test show-unload)
 add_test(NAME freej-script-show-reload COMMAND freej-script-test show-reload)
+add_test(NAME freej-script-show-recovery COMMAND freej-script-test show-recovery)
+add_test(NAME freej-script-dispatch-removal COMMAND freej-script-test dispatch-removal)
 add_test(NAME freej-script-ownership COMMAND freej-script-test ownership)
 add_test(NAME freej-script-dispatch-ownership COMMAND freej-script-test dispatch-ownership)
 add_test(NAME freej-script-osc-ownership COMMAND freej-script-test osc-ownership)
@@ -31,6 +33,7 @@ add_test(NAME freej-script-scroller COMMAND freej-script-test scroller
     "${PROJECT_SOURCE_DIR}/scripts/javascript/examples/text_scroller.js")
 set_tests_properties(freej-script-scene freej-script-scroller
     freej-script-entrypoints freej-script-show-unload freej-script-show-reload
+    freej-script-show-recovery freej-script-dispatch-removal
     freej-script-ownership freej-script-callbacks
     freej-script-dispatch-ownership freej-script-osc-ownership PROPERTIES TIMEOUT 20
     ENVIRONMENT "SDL_VIDEODRIVER=dummy")
@@ -63,6 +66,9 @@ freej_audio_test(audio-capture-test audio-capture-test.cpp
 if(FREEJ_STRICT_STATIC)
     freej_engine_test(frei0r-host-test show-replay/frei0r-host-test.cpp)
     target_sources(frei0r-host-test PRIVATE show-replay/builtin-fixture.c)
+    add_test(NAME freej-script-effect-lifecycle COMMAND freej-script-test effect-lifecycle)
+    set_tests_properties(freej-script-effect-lifecycle PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 else()
     add_executable(frei0r-host-test show-replay/frei0r-host-test.cpp)
     target_include_directories(frei0r-host-test PRIVATE
@@ -72,7 +78,13 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-effects.py")
     set_tests_properties(effect-replay PROPERTIES
         ENVIRONMENT "FREEJ_EFFECT_CLI=$<TARGET_FILE:freej>;CC=${CMAKE_C_COMPILER}")
+    add_test(NAME freej-script-effect-lifecycle COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-effects.py"
+        --lifecycle-driver "$<TARGET_FILE:freej-script-test>")
+    set_tests_properties(freej-script-effect-lifecycle PROPERTIES
+        ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
 endif()
+set_tests_properties(freej-script-effect-lifecycle PROPERTIES TIMEOUT 35)
 
 add_test(NAME timing COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test_timing.py")

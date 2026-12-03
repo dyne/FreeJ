@@ -11,6 +11,10 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 INCLUDE = HERE.parents[1] / "src/include"
+CLOCK_MODULES = [
+    ("filter", "Clock filter", 0, 1, []),
+    ("source", "Clock source", 1, 0, []),
+]
 
 
 def build(source, module, *defines):
@@ -19,6 +23,29 @@ def build(source, module, *defines):
     subprocess.run([*compiler, "-fPIC", "-I", str(INCLUDE),
                     *defines, "-c", str(HERE / source), "-o", str(obj)], check=True)
     subprocess.run([*compiler, "-shared", str(obj), "-o", str(module)], check=True)
+
+
+def build_fixture(directory, ident, title, kind, model, extra):
+    build("frei0r-fixture.c", directory / (ident + ".so"), f'-DID="{ident}"',
+          f'-DTITLE="{title}"', f"-DKIND={kind}", f"-DMODEL={model}", *extra)
+
+
+def script_lifecycle(root, driver):
+    user = root / "home/.freej/plugins"
+    user.mkdir(parents=True)
+    for spec in CLOCK_MODULES:
+        build_fixture(user, *spec)
+    trace = root / "lifecycle-trace"
+    env = dict(os.environ, HOME=str(root / "home"), SDL_VIDEODRIVER="dummy",
+               FREEJ_EFFECT_TRACE=str(trace))
+    subprocess.run([str(driver.resolve()), "effect-lifecycle"], cwd=root, env=env,
+                   timeout=20, check=True)
+    events = [line.split() for line in trace.read_text().splitlines()]
+    for ident, *_ in CLOCK_MODULES:
+        sequence = [event for name, event in events if name == ident]
+        assert sequence == ["init"] + ["construct", "construct", "destruct", "destruct"] * 3 + ["deinit"], (
+            ident, sequence)
+    print("Both dynamic modules initialized and deinitialized once and destroyed all six instances in cycle order")
 
 
 def script_automation(root, cli, env):
@@ -48,22 +75,23 @@ quit();
 
 
 def run(root, args):
+    if args.lifecycle_driver:
+        script_lifecycle(root, args.lifecycle_driver)
+        return
     user = root / "home/.freej/plugins"
     other = root / "other"
     user.mkdir(parents=True)
     other.mkdir()
     for directory, ident, title, kind, model, extra in [
-        (user, "filter", "Clock filter", 0, 1, []),
+        *((user, *spec) for spec in CLOCK_MODULES),
         (other, "alternative", "Clock filter", 0, 1, []),
-        (user, "source", "Clock source", 1, 0, []),
         (user, "mixer2", "Clock mixer", 2, 2, []),
         (user, "mixer3", "Clock mixer", 3, 2, []),
         (user, "invalid", "Packed source", 1, 2, []),
         (user, "failed", "Failed", 0, 1, ["-DFAIL_INIT"]),
         (user, "missing", "Missing", 0, 1, ["-DMISSING_DEINIT"]),
     ]:
-        build("frei0r-fixture.c", directory / (ident + ".so"), f'-DID="{ident}"',
-              f'-DTITLE="{title}"', f"-DKIND={kind}", f"-DMODEL={model}", *extra)
+        build_fixture(directory, ident, title, kind, model, extra)
     build("frei0r-fixture.c", user / "ignored.frf", '-DID="legacy-extension"',
           '-DTITLE="Legacy extension"', "-DKIND=0", "-DMODEL=1")
     command = [str(args.driver.resolve())]
@@ -97,6 +125,7 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, default=os.environ.get("FREEJ_EFFECT_CLI"))
     parser.add_argument("--driver", type=Path, default=Path("frei0r-host-test"))
     parser.add_argument("--real", nargs=2, type=Path, metavar=("FILTER", "SOURCE"))
+    parser.add_argument("--lifecycle-driver", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
     if args.work:
