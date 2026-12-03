@@ -1,0 +1,13 @@
+# Firefox Release 161.0.1, FIREFOX_161_0_1_RELEASE
+# Git revision 33d569888c777e03a147c8318550602589eca55d
+# Release archive sourcestamp: 7a5e357cc05ed44e67d9b67ab2b68a53af1df835 (Mercurial)
+# Mozilla checksum signature: 827E658608679618CD349F93678E455D76767AA3
+6b87d451c34a5d9887ba8943fd422b41178c0ec8e7fe5e06e96a9d7689947967 https://ftp.mozilla.org/pub/firefox/releases/161.0.1/source/firefox-161.0.1.source.tar.xz
+
+# Minimum Rust toolchain required by this release. See channel-rust-1.95.0.toml.
+8426a3d170a5879f5682f5fbdd024a1779b3951e7baba685af2d6dc32a6dfc15 https://static.rust-lang.org/dist/rustc-1.95.0-x86_64-unknown-linux-gnu.tar.xz
+e74edd2cf7d0f1f1383b4f00eb90c843750bc489e2ccf7214e6476678a907425 https://static.rust-lang.org/dist/cargo-1.95.0-x86_64-unknown-linux-gnu.tar.xz
+047ea7098803d3500fa1072e9cee5392697e21525559e4458128a2bf874aa382 https://static.rust-lang.org/dist/rust-std-1.95.0-x86_64-unknown-linux-gnu.tar.xz
+
+# Configure-time code generator. Cargo.lock pins its transitive dependencies.
+2ecb53484c9c167ba674026b656d8a27d7657a58e6066aa902bfb1a4aa00ae20 https://static.crates.io/crates/cbindgen/cbindgen-0.29.4.crate
