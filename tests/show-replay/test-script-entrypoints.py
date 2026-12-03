@@ -47,13 +47,17 @@ echo("entry:loaded"); quit(); echo("entry:quit-returned");''',
 include("broken.js"); echo("entry:after-syntax");
 include("missing.js"); echo("entry:after-missing");
 try { use("missing-use.js"); } catch (error) { echo("entry:use-caught"); }
+if (open_show("named-conversion-error.js") !== 0) throw Error("invalid host call loaded a show");
+echo("entry:after-conversion-error");
 var layer=new GeometryLayer(4,3);
 if (layer.w !== 4 || layer.h !== 3) throw Error("valid operation failed");
 echo("entry:valid-after-errors"); quit();''',
             "broken.js": "var = ;",
+            "named-conversion-error.js": "set_fps(Infinity);",
         }, "main.js", 1, ["entry:begin", "entry:after-syntax", "entry:after-missing",
-                           "entry:use-caught", "entry:valid-after-errors"],
-                 ["JS include('broken.js') failed", "broken.js", "included file missing.js not found", "missing-use.js"])
+                           "entry:use-caught", "entry:after-conversion-error", "entry:valid-after-errors"],
+                 ["JS include('broken.js') failed", "broken.js", "included file missing.js not found",
+                  "missing-use.js", "script error in named-conversion-error.js:"])
         # Preserve the current CLI convention without treating status zero as
         # sufficient evidence: the missing-file diagnostics are mandatory.
         run_case(root, freej, "missing-file", {}, "absent.js", 0, [],

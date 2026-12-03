@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -47,14 +48,59 @@ void require(bool condition, const char *message) {
 // Exercise the stable global that native consumers can access directly.
 void evaluate(Context &context, const std::string &script, const char *name = "script contract") {
     JSContext *cx = context.js->global_context;
-    JS_SetContextThread(cx);
-    JS_BeginRequest(cx);
+    JsRequestScope request(cx);
     jsval result = JSVAL_VOID;
-    const bool success = JS_EvaluateScript(cx, context.js->global_object, script.data(),
-                                           script.size(), name, 1, &result);
-    JS_EndRequest(cx);
-    JS_ClearContextThread(cx);
-    require(success, name);
+    require(request && JS_EvaluateScript(cx, context.js->global_object, script.data(),
+                                        script.size(), name, 1, &result), name);
+}
+
+void check_detached_layer_prototype(Context &context, Layer *layer) {
+    JSContext *cx = context.js->global_context;
+    JsRequestScope request(cx);
+    jsval wrapper = JSVAL_VOID;
+    require(request && JS_GetProperty(cx, context.js->global_object, "layer", &wrapper) &&
+            !JSVAL_IS_PRIMITIVE(wrapper), "locate the registered GeometryLayer wrapper");
+    JSObject *object = JSVAL_TO_OBJECT(wrapper);
+    JSObject *prototype = JS_GetPrototype(cx, object);
+    require(prototype && JS_SetPrototype(cx, object, nullptr), "detach wrapper prototype");
+    const auto *native = js_get_native(cx, wrapper, &layer_class);
+    require(JS_SetPrototype(cx, object, prototype), "restore wrapper prototype");
+    require(native == layer, "GeometryLayer family is determined by its registered class");
+}
+
+void collect_script_objects(ControllerListener &listener) {
+    JSContext *cx = listener.context();
+    JsRequestScope request(cx);
+    require(static_cast<bool>(request), "enter the owning show for collection");
+    JSRuntime *runtime = JS_GetRuntime(cx);
+    const auto before = JS_GetGCParameter(runtime, JSGC_NUMBER);
+    JS_GC(cx);
+    require(JS_GetGCParameter(runtime, JSGC_NUMBER) > before,
+            "forced collection ran in the owning show");
+}
+
+struct ScriptStopGate {
+    std::promise<void> entered;
+    std::promise<void> release;
+    std::future<void> released = release.get_future();
+    bool resumed = false;
+};
+
+thread_local ScriptStopGate *script_stop_gate = nullptr;
+
+JS(wait_for_native_stop) {
+    script_stop_gate->entered.set_value();
+    script_stop_gate->resumed =
+        script_stop_gate->released.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    *rval = JSVAL_VOID;
+    return script_stop_gate->resumed;
+}
+
+void define_stop_gate(ControllerListener &listener) {
+    JSContext *cx = listener.context();
+    JsRequestScope request(cx);
+    require(request && JS_DefineFunction(cx, JS_GetGlobalObject(cx), "waitForNativeStop",
+                                         wait_for_native_stop, 0, 0), "install console entry gate");
 }
 
 class FixtureDirectory {
@@ -204,7 +250,24 @@ void entrypoints() {
     freej_engine::WorkerAccess::drain(*unsupported);
     require(unsupported->geo.x == 0 && unsupported->geo.y == 0,
             "legacy string and boolean positions report diagnostics and use zero");
-    std::puts("PASS entrypoints: console_returns=success console_globals=persistent file_globals=separate error_recovery=valid fractional=3,-2 unsupported=0,0");
+
+    require(context.parse_js_cmd(R"JS(
+        var title = "\u0141\u20ac\ud83d\ude42";
+        layer.name = title;
+        if (layer.name !== title) throw Error("layer name round trip");
+        set_fps(29.5);
+    )JS") == 1 && std::string(unsupported->name) == u8"\u0141\u20ac\U0001f642" &&
+            context.fps.fps == 30, "UTF-8 layer name and rounded frame rate reach native state");
+    require(context.parse_js_cmd(R"JS(layer.name = "\ud800";)JS") == 0 &&
+            std::string(unsupported->name) == u8"\u0141\u20ac\U0001f642",
+            "unpaired surrogate fails without changing the native name");
+    for (const char *command : {"set_fps('30');", "set_fps(true);", "set_fps(NaN);",
+                                 "set_fps(Infinity);", "set_fps(2147483648);",
+                                 "set_fps(-2147483649);", "set_fps(0);"})
+        require(context.parse_js_cmd(command) == 0 && context.fps.fps == 30, command);
+    require(context.parse_js_cmd("set_fps(31);") == 1 && context.fps.fps == 31,
+            "a valid host call recovers after conversion failures");
+    std::puts("PASS entrypoints: independent globals, UTF-8 round trip, numeric conversions, error recovery");
 }
 
 void console_session() {
@@ -308,6 +371,7 @@ void show_unload() {
     require(context.parse_js_cmd("var console_token = 19; if (show_id() !== 0) throw 'console show id';"),
             "start the console independently");
     const auto baseline = parser->runtime_count();
+    require(baseline == 2, "one native global and one console before loading shows");
 
     std::ofstream("same.js") << R"JS(
         var own = show_id();
@@ -363,7 +427,8 @@ void show_unload() {
             shared_trigger->jsobj == earlier_wrapper, "unload restores surviving native controller aliases");
 
     require(parser->unload_show(first) && !parser->unload_show(first), "first unload and stale handle");
-    require(parser->runtimes.len() == 1 && screen->layers.len() == 1 && screen->encoders.len() == 1 &&
+    require(parser->runtime_count() == 3 && parser->runtimes.len() == 1 &&
+            screen->layers.len() == 1 && screen->encoders.len() == 1 &&
             screen->encoders.begin() == second_encoder && screen->layers.begin() == second_layer,
             "retire only the first duplicate's layer and encoder");
     context.cafudda(0);
@@ -405,7 +470,8 @@ void show_unload() {
     )JS";
     require(parser->open_show("failed.js") == 0 && parser->open_show("missing.js") == 0,
             "failed loads provide no show identity");
-    require(screen->layers.len() == 1 && screen->encoders.len() == 0 && parser->runtimes.len() == 1,
+    require(parser->runtime_count() == 3 && parser->runtimes.len() == 1 &&
+            screen->layers.len() == 1 && screen->encoders.len() == 0,
             "failed show retires its layer and encoder");
     context.cafudda(0);
     require(!context.quit, "failed show's callback never runs");
@@ -902,19 +968,7 @@ void dispatch_ownership_order(bool destroy_first) {
     auto *layer_a = screen_a->layers.begin();
     auto *layer_b = screen_b->layers.begin();
     require(layer_a && layer_b && layer_a != layer_b, "layers registered on their own screens");
-    {
-        JSContext *cx = a->js->global_context;
-        JsRequestScope request(cx);
-        jsval wrapper = JSVAL_VOID;
-        require(request && JS_GetProperty(cx, a->js->global_object, "layer", &wrapper) &&
-                !JSVAL_IS_PRIMITIVE(wrapper), "locate the registered GeometryLayer wrapper");
-        JSObject *object = JSVAL_TO_OBJECT(wrapper);
-        JSObject *prototype = JS_GetPrototype(cx, object);
-        require(prototype && JS_SetPrototype(cx, object, nullptr), "detach wrapper prototype");
-        const auto *native = js_get_native(cx, wrapper, &layer_class);
-        require(JS_SetPrototype(cx, object, prototype), "restore wrapper prototype");
-        require(native == layer_a, "GeometryLayer family is determined by its registered class");
-    }
+    check_detached_layer_prototype(*a, layer_a);
     require(layer_a->filters.begin()->proto == effect_a.get() && layer_b->filters.begin()->proto == effect_b.get(),
             "filter instances use their own engine registry");
     require(a->controllers.len() == 1 && b->controllers.len() == 1 &&
@@ -1040,6 +1094,103 @@ void callbacks() {
     std::puts("PASS callbacks: native_polls=2 order=first,second,first,second native_layer_effect=observed");
 }
 
+void show_collection() {
+    FixtureDirectory directory;
+    Context context;
+    context.poll_events = true;
+    auto *screen = attach_screen(context);
+    auto *parser = context.js;
+    require(context.parse_js_cmd(R"JS(
+        var consoleCount = 40;
+        var survivor = new TriggerController();
+        survivor.frame = function () { set_fps(++consoleCount); };
+        if (!register_controller(survivor)) throw Error("register console listener");
+    )JS") == 1, "register a surviving console callback");
+    auto *controller = context.controllers.begin();
+    require(controller && controller->listeners.len() == 1, "one console listener");
+    auto *survivor = controller->listeners.begin();
+
+    std::ofstream("collect.js") << R"JS(
+        (function () {
+            var layer = new GeometryLayer(8, 6);
+            layer.wrapperToken = "owned";
+            if (!add_layer(layer)) throw Error("register show layer");
+            var trigger = new TriggerController();
+            trigger.receiverCount = 0;
+            trigger.frame = function onFrame() {
+                var current = new Screen().layers[0];
+                if (this.frame !== onFrame || current.wrapperToken !== "owned" ||
+                    current !== new Screen().layers[0] || current.w !== 8)
+                    throw Error("callback receiver or owned layer wrapper changed");
+                current.name = "collected:" + ++this.receiverCount;
+            };
+            if (!register_controller(trigger)) throw Error("register show listener");
+            layer = trigger = null;
+        }());
+    )JS";
+    const auto show = parser->open_show("collect.js");
+    require(show && parser->runtime_count() == 3 && controller->listeners.len() == 2 &&
+            screen->layers.len() == 1, "show owns one execution, one listener and one layer");
+    collect_script_objects(*controller->listeners.end());
+    context.cafudda(0);
+    require(std::string(screen->layers.begin()->name) == "collected:1" && context.fps.fps == 41,
+            "registered callback and receiver state survive the first forced collection");
+    collect_script_objects(*controller->listeners.end());
+    context.cafudda(0);
+    require(std::string(screen->layers.begin()->name) == "collected:2" && context.fps.fps == 42,
+            "the same callback and owned wrapper retain their state through a second collection");
+
+    require(parser->unload_show(show) && parser->runtime_count() == 2 &&
+            controller->listeners.len() == 1 && controller->listeners.begin() == survivor &&
+            screen->layers.len() == 0, "retire the show listener and layer while keeping the console");
+    context.cafudda(0);
+    require(context.fps.fps == 43 &&
+            context.parse_js_cmd("if (consoleCount !== 43) throw Error('survivor changed');") == 1,
+            "only the surviving listener dispatches after the show is retired");
+    std::puts("PASS show collection: forced=2 dispatches=2 retired_bindings=1 survivor_dispatches=3");
+}
+
+void running_stop() {
+    Context target, peer;
+    require(target.parse_js_cmd(R"JS(
+        var token = 30;
+        if (!register_controller(new TriggerController())) throw Error("register console listener");
+    )JS") == 1 && peer.parse_js_cmd("var token = 70; set_fps(token);") == 1,
+            "initialize independent consoles");
+    auto *controller = target.controllers.begin();
+    require(controller && controller->listeners.len() == 1, "find the target console listener");
+    define_stop_gate(*controller->listeners.begin());
+
+    ScriptStopGate gate;
+    auto entered = gate.entered.get_future();
+    int result = -1;
+    std::thread worker([&] {
+        script_stop_gate = &gate;
+        result = target.parse_js_cmd(R"JS(
+            token = 31;
+            waitForNativeStop();
+            for (var turn = 0; turn < 100000; ++turn) {}
+            token = 32;
+        )JS");
+        script_stop_gate = nullptr;
+    });
+    const bool running = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    if (running)
+        target.js->stop();
+    // Release and join even if the script did not reach the entry gate.
+    gate.release.set_value();
+    worker.join();
+
+    require(running && gate.resumed, "native stop was issued while the target script was running");
+    require(result == 0 && target.js->runtime_count() == 2, "stop aborts the active console command");
+    require(target.parse_js_cmd("if (token !== 31) throw Error('command passed stop'); set_fps(++token);") == 1 &&
+            target.fps.fps == 32, "the interrupted console keeps completed state and accepts commands");
+    require(peer.fps.fps == 70 && peer.js->runtime_count() == 2 &&
+            peer.parse_js_cmd("if (token !== 70) throw Error('peer changed'); set_fps(++token);") == 1 &&
+            peer.fps.fps == 71, "the peer console retains its globals and can still evaluate");
+    std::puts("PASS running stop: entered=1 released=1 joined=1 aborted=1 resumed=1 peer_preserved=1");
+}
+
 int scroller(const char *filename) {
 #ifndef WITH_TEXTLAYER
     std::puts("SKIP scroller: TextLayer is not compiled");
@@ -1143,6 +1294,14 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && std::string(argv[1]) == "callbacks") {
             callbacks();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "show-collection") {
+            show_collection();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "running-stop") {
+            running_stop();
             return EXIT_SUCCESS;
         }
         if (argc == 2 && std::string(argv[1]) == "scene") {
