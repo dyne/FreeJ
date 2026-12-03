@@ -27,8 +27,10 @@ prefix=freej-$version
 assets=("$prefix.tar.gz")
 source_version=$(tar -xOzf "$packages/$prefix.tar.gz" "$prefix/VERSION")
 [[ $source_version == "$version" ]]
-for profile in compatibility static; do
-    asset="$prefix-linux-amd64-$profile.tar.gz"
+for variant in shared static; do
+    profile=$variant
+    if [[ $variant == shared ]]; then profile=compatibility; fi
+    asset="$prefix-linux-amd64-$variant.tar.gz"
     pc=$(tar -xOzf "$packages/$asset" ./lib/pkgconfig/freej.pc)
     grep -Fxq "profile=$profile" <<< "$pc"
     grep -Fxq "Version: $version" <<< "$pc"
@@ -53,7 +55,7 @@ notes=$(mktemp)
     printf '\n<details><summary>Commits since %s</summary>\n\n' "$previous"
     git log --no-merges --reverse --format='- %s (%h)' "$previous..$GITHUB_SHA"
     printf '\n</details>\n\n## Downloads\n\n'
-    echo "Choose the Linux amd64 compatibility package for external frei0r plugins or the static package for built-in effects. Verify the source and both packages with \`sha256sum -c SHA256SUMS\`."
+    echo "Choose the Linux amd64 shared package for external frei0r plugins or the static package for built-in effects. Verify the source and both packages with \`sha256sum -c SHA256SUMS\`."
     printf "\n[Build and test results](%s/%s/actions/runs/%s) for commit \`%s\`.\n" \
         "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA"
 } > "$notes"

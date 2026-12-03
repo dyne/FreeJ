@@ -34,9 +34,9 @@ prefix separate while investigating the difference.
 ### Check a staged package
 
 Build and stage each profile using the [Linux CI recipes](native-ci.md).
-The CMake source archive is `freej-2.0.0.tar.gz`. Label the two native
-stage archives `freej-2.0.0-linux-amd64-compatibility.tar.gz` and
-`freej-2.0.0-linux-amd64-static.tar.gz`.
+The source archive is `freej-<version>.tar.gz`. The compatibility profile
+ships as `freej-<version>-linux-amd64-shared.tar.gz` and the static profile
+as `freej-<version>-linux-amd64-static.tar.gz`.
 
 In the corresponding build environment, set `stage` to the staged prefix.
 For compatibility, retain the loader path for the build recipe's runtime
@@ -48,8 +48,9 @@ PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$stage/lib/pkgconfig" pkg-config --modversio
 PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$stage/lib/pkgconfig" pkg-config --variable=profile freej
 ```
 
-The CLI in both profiles reports `freej version 2.0.0`, and pkg-config reports
-`2.0.0` and `compatibility` or `static`. Use the external-effect show
+The CLI and pkg-config should report the release version. The pkg-config
+profile is `compatibility` for the shared package and `static` for the
+static package. Use the external-effect show
 replay for compatibility and the installed static stage check below for
 the built-in effects.
 
