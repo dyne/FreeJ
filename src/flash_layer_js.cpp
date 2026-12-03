@@ -40,28 +40,14 @@ JSFunctionSpec flash_layer_methods[] = {
 JS_CONSTRUCTOR("FlashLayer", flash_layer_constructor, FlashLayer);
 
 JS(flash_layer_open) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  
-  if(argc<1)
-    return JS_FALSE;
-    
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
+  JS_CHECK_ARGC(1);
   GET_LAYER(FlashLayer);
-    
-  char *file = JS_GetStringBytes(JS_ValueToString(cx,argv[0]));
-  //JS_ClearContextThread(cx);
-  JS_EndRequest(cx);
-  if(!file) {
-    error("JsParser :: invalid string in FlashLayer::open");
+  JSString *input = JS_ValueToString(cx, argv[0]);
+  std::string file;
+  if (!input || !js_get_string(cx, STRING_TO_JSVAL(input), file))
     return JS_FALSE;
-  }
-  
-  if(! lay->open(file) ) {
-    error("can't open %s in layer %s",file, lay->name);
-    return JS_FALSE;
-  }
-
+  if (!lay->open(file.c_str()))
+    JS_ERROR("could not open FlashLayer file");
   return JS_TRUE;
 }
 

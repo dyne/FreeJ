@@ -27,6 +27,7 @@
 #endif
 
 #include <string.h>
+#include <algorithm>
 
 
 #include <context.h>
@@ -37,6 +38,7 @@
 #include <errno.h>
 
 #include <callbacks_js.h>
+#include <controller.h>
 #include <jsparser.h>
 #include <jsparser_data.h> // private data header
 #include <osc_ctrl.h>
@@ -88,18 +90,34 @@ JsExecutionContext::JsExecutionContext(JsParser *jsParser)
   obj = JS_NewObject(cx, &global_class, NULL, NULL);
   if (obj && !init_class())
     obj = NULL;
+  if (obj) {
+    try {
+      std::lock_guard<std::mutex> lock(parser->contexts_mutex_);
+      parser->contexts_.push_back(cx);
+#if !defined JSOPTION_NATIVE_BRANCH_CALLBACK
+      if (parser->stop_requested_)
+        JS_TriggerOperationCallback(cx);
+#endif
+    } catch (const std::bad_alloc &) {
+      JS_ReportOutOfMemory(cx);
+      obj = nullptr;
+    }
+  }
   JS_EndRequest(cx);
   // deassociate this context from the creating thread
   // so that it can be used in other threads
   // https://developer.mozilla.org/en/SpiderMonkey/JSAPI_Reference/JS_NewContext
   JS_ClearContextThread(cx);
-  /** register SIGINT signal */
-  //   signal(SIGINT, js_sigint_handler);
 }
 
 JsExecutionContext::~JsExecutionContext()
 {
   if (cx) {
+    {
+      std::lock_guard<std::mutex> lock(parser->contexts_mutex_);
+      auto &contexts = parser->contexts_;
+      contexts.erase(std::remove(contexts.begin(), contexts.end(), cx), contexts.end());
+    }
     // A startup script can fail after starting a server. Retire its native
     // receivers while their JS context is still valid.
     while (!osc_receivers_.empty()) {
@@ -107,13 +125,12 @@ JsExecutionContext::~JsExecutionContext()
       receiver->unbind_receiver();
       receiver->env->rem_controller(receiver);
     }
+    while (!controller_listeners_.empty())
+      delete controller_listeners_.back();
     if (obj) {
-      JS_SetContextThread(cx);
-      JS_GC(cx);
-      JS_BeginRequest(cx);
-      JS_ClearScope(cx, obj);
-      JS_EndRequest(cx);
-      JS_ClearContextThread(cx);
+      JsRequestScope request(cx);
+      if (request)
+        JS_ClearScope(cx, obj);
     }
     JS_DestroyContext(cx);
   }
@@ -123,12 +140,9 @@ JsExecutionContext::~JsExecutionContext()
 
 void JsExecutionContext::gc()
 {
-  const bool attach = JS_GetContextThread(cx) == 0;
-  if (attach)
-    JS_SetContextThread(cx);
-  JS_MaybeGC(cx);
-  if (attach)
-    JS_ClearContextThread(cx);
+  JsRequestScope request(cx);
+  if (request)
+    JS_MaybeGC(cx);
 }
 
 bool JsExecutionContext::init_class() {
@@ -348,26 +362,74 @@ bool JsExecutionContext::init_class() {
 
 /////////////// JsParser ////////////////
 
-JsParser::JsParser(Context *_env) {
-  Context *previous = global_environment;
-  if(_env!=NULL)
-    global_environment=_env;
-  try {
-    if (!init())
-      throw FreejError("Could not initialize the JavaScript interpreter");
-  } catch (...) {
-    global_environment = previous;
-    throw;
-  }
+JsParser::JsParser(Context *env) : owner_(env) {
+  if (!init())
+    throw FreejError("Could not initialize the JavaScript interpreter");
+  if (owner_)
+    global_environment = owner_;
   act("javascript parser initialized");
 }
 
 JsParser::~JsParser() {
-  /** The world is over */
-  //  JS_DestroyContext(js_context);
-  JS_DestroyRuntime(js_runtime);
-  JS_ShutDown();
+  release_bindings();
+  reset();
+  delete global_runtime;
+  if (global_environment == owner_)
+    global_environment = nullptr;
   func("JsParser::close()");
+}
+
+uint32_t JsParser::next_random() {
+  random_state_ = random_state_ * 1073741789u + 32749u;
+  return random_state_;
+}
+
+Controller *JsParser::shared_controller(const char *category) {
+  auto existing = shared_controllers_.find(category);
+  if (existing != shared_controllers_.end())
+    return existing->second.get();
+  auto controller = std::unique_ptr<Controller>(Factory<Controller>::new_instance(category));
+  if (!controller || !owner_ || !controller->init(owner_))
+    return nullptr;
+  controller->javascript = true;
+  return shared_controllers_.emplace(category, std::move(controller)).first->second.get();
+}
+
+void JsParser::forget_controller(Controller *controller) {
+  auto entry = std::find_if(shared_controllers_.begin(), shared_controllers_.end(),
+      [controller](const auto &item) { return item.second.get() == controller; });
+  if (entry != shared_controllers_.end()) {
+    entry->second.release();
+    shared_controllers_.erase(entry);
+  }
+}
+
+ViewPort *JsParser::shared_screen(const char *type) {
+  auto existing = shared_screens_.find(type);
+  if (existing != shared_screens_.end())
+    return existing->second.get();
+  std::unique_ptr<ViewPort> screen(Factory<ViewPort>::new_instance("Screen", type));
+  if (!screen)
+    return nullptr;
+  return shared_screens_.emplace(type, std::move(screen)).first->second.get();
+}
+
+void JsParser::forget_screen(ViewPort *screen) {
+  auto entry = std::find_if(shared_screens_.begin(), shared_screens_.end(),
+      [screen](const auto &item) { return item.second.get() == screen; });
+  if (entry != shared_screens_.end()) {
+    entry->second.release();
+    shared_screens_.erase(entry);
+  }
+}
+
+void JsParser::release_bindings() {
+  shared_controllers_.clear();
+  for (auto &entry : shared_screens_) {
+    if (entry.second->list)
+      entry.second.release(); // The registering Context owns the screen's remaining lifetime.
+  }
+  shared_screens_.clear();
 }
 
 void JsParser::gc() {
@@ -379,9 +441,6 @@ void JsParser::gc() {
 }
 
 bool JsParser::init() {
-  //JSBool ret;
-  stop_script=false;
-
   notice("Initializing %s", JS_GetImplementationVersion());
 
   // create a global execution context (used to evaluate commands on the fly
@@ -400,8 +459,6 @@ bool JsParser::init() {
   global_context = global_runtime->cx; // XXX - for retrocompatibilty
 
   global_object = global_runtime->obj;
-  /** register SIGINT signal */
-  //   signal(SIGINT, js_sigint_handler);
   return true;
 }
 
@@ -431,17 +488,16 @@ int JsParser::include(JSContext *cx, const char* jscript) {
 
   fclose(fd);
 
-  JS_BeginRequest(cx);
+  JsRequestScope request(cx);
+  if (!request)
+    return 0;
   JSObject *gobj = JS_GetGlobalObject(cx);
   if(!gobj) {
     error("JSParser missing global object in context %p",cx);
-    JS_EndRequest(cx);
     return false;
   }
 
   res = this->open(cx, gobj, temp);
-
-  JS_EndRequest(cx);
 
   if (!res) {
     // all errors already reported,
@@ -456,22 +512,19 @@ int JsParser::include(JSContext *cx, const char* jscript) {
 
 /* return lines read, or 0 on error */
 int JsParser::open(const char* script_file) {
-
-  JsExecutionContext *new_script = new JsExecutionContext(this);
-  if (!new_script->obj) {
-    delete new_script;
+  auto new_script = std::make_unique<JsExecutionContext>(this);
+  if (!new_script->obj)
     return 0;
+  int ret;
+  {
+    JsRequestScope request(new_script->cx);
+    if (!request)
+      return 0;
+    ret = open(new_script->cx, new_script->obj, script_file);
   }
-  JS_SetContextThread(new_script->cx);
-  JS_BeginRequest(new_script->cx);
-  int ret = open(new_script->cx, new_script->obj, script_file);
-  JS_EndRequest(new_script->cx);
-  JS_ClearContextThread(new_script->cx);
   if (ret) {
     new_script->set_name(script_file);
-    runtimes.append(new_script);
-  } else {
-    delete new_script;
+    runtimes.append(new_script.release());
   }
   return ret;
 }
@@ -502,7 +555,9 @@ int JsParser::open(JSContext *cx, JSObject *obj, const char* script_file) {
     );
     return 0;
   }
-  return evaluate(cx, obj, script_file, buf, len);
+  const int result = evaluate(cx, obj, script_file, buf, len);
+  free(buf);
+  return result;
 }
 
 void js_usescript_gc(JSContext *cx, JSObject *obj);
@@ -513,63 +568,20 @@ JSClass UseScriptClass = {
 };
 
 // compile a script and root it to an object
-int JsParser::use(JSContext *cx, JSObject *obj, const char* script_file) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *scriptObject;
-  JSScript *script;
-  FILE *fd;
-  char *buf = NULL;
-  int len;
-
-  fd = fopen(script_file,"r");
-  if(!fd) {
-    JS_ReportErrorNumber(
-      cx, JSFreej_GetErrorMessage, NULL,
-      JSSMSG_FJ_WICKED, script_file, strerror(errno)
-    );
+int JsParser::use(JSContext *cx, JSObject *, const char *script_file) {
+  JsRequestScope request(cx);
+  if (!request)
+    return 0;
+  FILE *file = fopen(script_file, "r");
+  if (!file) {
+    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, nullptr,
+                         JSSMSG_FJ_WICKED, script_file, strerror(errno));
     return 0;
   }
-  buf = readFile(fd, &len);
-  fclose(fd);
-
-  if (!buf) {
-    JS_ReportErrorNumber(
-      cx, JSFreej_GetErrorMessage, NULL,
-      JSSMSG_FJ_WICKED, script_file, "No buffer for file .... out of memory?"
-    );
-    return 0;
-  }
-  JS_BeginRequest(cx);
-
-  /* TODO -- FIX
-  // use a clean obj and put freej inside
-	scriptObject = JS_NewObject(cx, &UseScriptClass, NULL, NULL);
-	init_class(cx, scriptObject);
-  */
-  notice("%s from: %p new: %p glob: %p", __PRETTY_FUNCTION__, obj, scriptObject, global_object);
-  if(!scriptObject){
-    JS_ReportError(cx, "Can't create script");
-    return JS_FALSE;
-  }
-
-  script = JS_CompileScript(cx, scriptObject, buf, len, script_file, 0);
-  if(!script){
-    JS_ReportError(cx, "Can't compile script");
-    return JS_FALSE;
-  }
-
-  jsval rval;
-  JS_ExecuteScriptPart(cx, scriptObject, script, JSEXEC_PROLOG, &rval);
-
-  /* save script as private data for the object */
-  if(!JS_SetPrivate(cx, scriptObject, (void*)script)){
-    JS_EndRequest(cx);
-    return JS_FALSE;
-  }
-
-  JS_DefineFunction(cx, scriptObject, "exec", ExecScript, 0, 0);
-  JS_EndRequest(cx);
-  return OBJECT_TO_JSVAL(scriptObject);
+  fclose(file);
+  // The legacy implementation never initialized its script object.
+  JS_ReportError(cx, "use cannot create a script object for %s", script_file);
+  return 0;
 }
 
 JS(ExecScript) {
@@ -606,8 +618,6 @@ void js_usescript_gc(JSContext *cx, JSObject *obj) {
 int JsParser::parse(const char *command) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   int eval_res;
-  jsval res;
-  JSString *str;
 
   if(!command) { /* true paranoia */
     warning("NULL command passed to javascript parser");
@@ -616,28 +626,33 @@ int JsParser::parse(const char *command) {
 
   func("JS parse: %s", command);
 
-  JsExecutionContext *new_script = new JsExecutionContext(this);
-  if (!new_script->obj) {
-    delete new_script;
+  auto new_script = std::make_unique<JsExecutionContext>(this);
+  if (!new_script->obj)
     return 0;
+  {
+    JsRequestScope request(new_script->cx);
+    if (!request)
+      return 0;
+    eval_res = evaluate(new_script->cx, new_script->obj, "parsed command", command, strlen(command));
   }
-  JS_SetContextThread(new_script->cx);
-  JS_BeginRequest(new_script->cx);
-  eval_res = evaluate(new_script->cx, new_script->obj,
-		    (const char*)"parsed command", command, strlen(command));
-  JS_EndRequest(new_script->cx);
-  JS_ClearContextThread(new_script->cx);
   if (eval_res)
-    runtimes.append(new_script);
-  else
-    delete new_script;
+    runtimes.append(new_script.release());
 
   func("JS parse result: %i", eval_res);
   return eval_res;
 }
 
 void JsParser::stop() {
-  stop_script=true;
+  std::lock_guard<std::mutex> lock(contexts_mutex_);
+  stop_requested_ = true;
+#if !defined JSOPTION_NATIVE_BRANCH_CALLBACK
+  for (auto *cx : contexts_)
+    JS_TriggerOperationCallback(cx);
+#endif
+}
+
+JSBool JsParser::branch_callback(JSContext *, JSScript *) {
+  return !stop_requested_.exchange(false);
 }
 
 char* JsParser::readFile(FILE *file, int *len){
@@ -684,160 +699,36 @@ int JsParser::reset() {
 int JsParser::evaluate(JSContext *cx, JSObject *obj,
 		     const char *name, const char *buf, unsigned int len) {
   jsval res;
-  unsigned int lineno;
   JSBool eval_res = JS_TRUE;
 
   func("JS evaluating script on object %p", __PRETTY_FUNCTION__, obj);
-  eval_res = JS_EvaluateScript(cx, obj, buf, len, name, lineno, &res);
+  eval_res = JS_EvaluateScript(cx, obj, buf, len, name, 1, &res);
   // if anything more was wrong, our ErrorReporter was called!
   func("evaluation result: %i", eval_res);
   return(eval_res);
   // TODO: error message in script evaluation, with line number report
 }
 
-void js_debug_property(JSContext *cx, jsval vp) {
-  func(" vp mem address %p", &vp);
-  int tag = JSVAL_TAG(vp);
-  func(" type tag is %i: %s",tag,
-     (tag==0x0)?"object":
-     (tag==0x1)?"integer":
-     (tag==0x2)?"double":
-     (tag==0x4)?"string":
-     (tag==0x6)?"boolean":
-     "unknown");
-
-  switch(tag) {
-  case 0x0:
-  {
-    JSObject *obj = JSVAL_TO_OBJECT(vp);
-    jsval val;
-    if( JS_IsArrayObject(cx, obj) ) {
-	jsuint len; JS_GetArrayLength(cx, obj, &len);
-	func(" object is an array of %u elements", len);
-	for(jsuint c = 0; c<len; c++) {
-	  func(" dumping element %u:",c);
-	  JS_GetElement(cx, obj, c, &val);
-	  if(val == JSVAL_VOID)
-	    func(" content is VOID");
-	  else
-	    js_debug_property(cx, val);
-	}
-    } else {
-	func(" object type is unknown to us (not an array?)");
-    }
-  }
-  break;
-  case 0x1:
-  {
-    JS_PROP_INT(num, vp);
-    func("  Sint[ %i ] Uint[ %u ]",
-	   num, num);
-  }
-  break;
-
-  case 0x2:
-  {
-    JS_PROP_DOUBLE(num, vp);
-    func("  double is %.4f",num);
-  }
-  break;
-
-  case 0x4:
-  {
-    char *cap = NULL;
-    JS_PROP_STRING(cap);
-    func("  string is \"%s\"",cap);
-  }
-  break;
-
-  case 0x6:
-  {
-    bool b = false;
-    b = JSVAL_TO_BOOLEAN(vp);
-    func("  boolean is %i",b);
-  }
-  break;
-
-  default:
-  func(" tag %u is unhandled, probably double");
-  JS_PROP_DOUBLE(num, vp);
-  func("  Double [ %.4f ] - Sint[ %i ] - Uint[ %u ]",
-	 num, num, num);
-  }
+void js_debug_property(JSContext *cx, jsval value) {
+  js_debug_argument(cx, value);
 }
 
-void js_debug_argument(JSContext *cx, jsval vp) {
-  func(" arg mem address %p", &vp);
-  int tag = JSVAL_TAG(vp);
-
-  func(" type tag is %i: %s",tag,
-     (tag==0x0)?"object":
-     (tag==0x1)?"integer":
-     (tag==0x2)?"double":
-     (tag==0x4)?"string":
-     (tag==0x6)?"boolean":
-     "unknown");
-
-  switch(tag) {
-  case 0x0:
-  {
-    JSObject *obj = JSVAL_TO_OBJECT(vp);
-    jsval val;
-    if( JS_IsArrayObject(cx, obj) ) {
-	jsuint len; JS_GetArrayLength(cx, obj, &len);
-	func(" object is an array of %u elements", len);
-	for(jsuint c = 0; c<len; c++) {
-	  func(" dumping element %u:",c);
-	  JS_GetElement(cx, obj, c, &val);
-	  if(val == JSVAL_VOID)
-	    func(" content is VOID");
-	  else
-	    js_debug_argument(cx, val);
-	}
-    } else {
-	func(" object type is unknown to us (not an array?)");
-    }
-  }
-  break;
-  case 0x1:
-  {
-    jsint num = js_get_int(vp);
-    func("  Sint[ %i ] Uint[ %u ] Double [ %.2f ]", num, num, num);
-  }
-  break;
-
-  case 0x2:
-  {
-    jsdouble num = js_get_double(vp);
-    func("  Double [ %.2f ]", num);
-  }
-  break;
-
-  case 0x4:
-  {
-    char *cap;
-    if(JSVAL_IS_STRING(vp)) {
-	cap = JS_GetStringBytes( JS_ValueToString(cx, vp) );
-	func("  string is \"%s\"",cap);
-    } else {
-	JS_ReportError(cx,"%s: argument value is not a string",__FUNCTION__);
-	::error("%s: argument value is not a string",__FUNCTION__);
-    }
-  }
-  break;
-
-  case 0x6:
-  {
-    bool b = false;
-    b = JSVAL_TO_BOOLEAN(vp);
-    func("  boolean is %i",b);
-  }
-  break;
-
-  default:
-    func(" arg %u is unhandled, probably double");
-    jsint num = js_get_double(vp);
-    func("  Double [ %.4f ] - Sint[ %i ] - Uint[ %u ]",
-	 num, num, num);
+void js_debug_argument(JSContext *cx, jsval value) {
+  if (JSVAL_IS_INT(value)) {
+    func("JavaScript integer: %d", JSVAL_TO_INT(value));
+  } else if (JSVAL_IS_DOUBLE(value)) {
+    func("JavaScript number: %g", *JSVAL_TO_DOUBLE(value));
+  } else if (JSVAL_IS_BOOLEAN(value)) {
+    func("JavaScript boolean: %s", JSVAL_TO_BOOLEAN(value) ? "true" : "false");
+  } else if (JSVAL_IS_STRING(value)) {
+    std::string text;
+    if (js_get_string(cx, value, text))
+      func("JavaScript string: %s", text.c_str());
+  } else if (JSVAL_IS_NULL(value)) {
+    func("JavaScript null");
+  } else if (JSVAL_IS_VOID(value)) {
+    func("JavaScript undefined");
+  } else {
+    func("JavaScript object");
   }
 }

@@ -48,8 +48,6 @@ JS_CONSTRUCTOR("TextLayer",txt_layer_constructor,TextLayer);
 JS(txt_layer_color) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   JS_CHECK_ARGC(1);
 
   GET_LAYER(TextLayer);
@@ -68,43 +66,36 @@ JS(txt_layer_color) {
     
   } else {
     
-    lay->set_fgcolor(JSVAL_TO_INT(argv[0]),
-                     JSVAL_TO_INT(argv[1]),
-                     JSVAL_TO_INT(argv[2]));
+    JS_CHECK_ARGC(3);
+    JS_PROP_INT(r, argv[0]);
+    JS_PROP_INT(g, argv[1]);
+    JS_PROP_INT(b, argv[2]);
+    lay->set_fgcolor(r, g, b);
     
     //    lay->color = 0x0|(r<<8)|(g<<16)|(b<<24);
   }
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 
 JS(txt_layer_print) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
   JS_CHECK_ARGC(1);
 
   GET_LAYER(TextLayer);
 
-  char *str = js_get_string(argv[0]);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
-  lay->write(str);
+  std::string text;
+  if (!js_get_string(cx, argv[0], text))
+    return JS_FALSE;
+  lay->write(text.c_str());
 
   return JS_TRUE;
 }
 JS(txt_layer_size) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  if(argc<1)
-    return JS_FALSE;
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
+  JS_CHECK_ARGC(1);
   GET_LAYER(TextLayer);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
-  jsint size = js_get_int(argv[0]);
+  JS_PROP_INT(size, argv[0]);
 
   lay->set_fontsize(size);
 
@@ -113,17 +104,14 @@ JS(txt_layer_size) {
 JS(txt_layer_font) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  if(argc<1) 
-    return JS_FALSE;
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
+  JS_CHECK_ARGC(1);
   GET_LAYER(TextLayer);
 
-  const char *font = js_get_string(argv[0]);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
+  std::string font;
+  if (!js_get_string(cx, argv[0], font))
+    return JS_FALSE;
   // try full path to .ttf file
-  if (lay->set_font(font))
+  if (lay->set_font(font.c_str()))
     *rval = JSVAL_TRUE;
   else
     *rval = JSVAL_FALSE;
@@ -134,21 +122,19 @@ JS(txt_layer_font) {
 JS(txt_layer_calculate_size) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  if(argc<1)
-    return JS_FALSE;
-  //JS_SetContextThread(cx);
-  JS_BeginRequest(cx);
+  JS_CHECK_ARGC(1);
   GET_LAYER(TextLayer);
 
   int w, h;
-  char *text;
+  std::string text;
   JSObject *arr;
   jsdouble num;
   jsval val;
 
-  text = js_get_string(argv[0]);
+  if (!js_get_string(cx, argv[0], text))
+    return JS_FALSE;
   
-  lay->calculate_string_size(text, &w, &h);
+  lay->calculate_string_size(text.data(), &w, &h);
 
   arr = JS_NewArrayObject(cx, 0, NULL); // create a void array
   if(!arr) { error("error generating array"); return JS_FALSE; }
@@ -160,8 +146,6 @@ JS(txt_layer_calculate_size) {
   JS_SetElement(cx, arr, 1, &val);
     
   *rval = OBJECT_TO_JSVAL( arr);
-  JS_EndRequest(cx);
-  //JS_ClearContextThread(cx);
   return JS_TRUE;
 }
 

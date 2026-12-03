@@ -36,18 +36,12 @@ JSFunctionSpec image_layer_methods[] = {
 
 JS_CONSTRUCTOR("ImageLayer",image_layer_constructor,ImageLayer);
 JS(image_layer_open) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-  if(argc<1) return JS_FALSE;
-
+  JS_CHECK_ARGC(1);
   GET_LAYER(ImageLayer);
-  
-  char *file = JS_GetStringBytes(JS_ValueToString(cx,argv[0]));
-  if(!file) {
-    error("JsParser :: invalid string in ImageLayer::open");
+  JSString *input = JS_ValueToString(cx, argv[0]);
+  std::string file;
+  if (!input || !js_get_string(cx, STRING_TO_JSVAL(input), file))
     return JS_FALSE;
-  }
-  lay->open(file);
-
+  lay->open(file.c_str());
   return JS_TRUE;
 }

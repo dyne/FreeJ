@@ -38,8 +38,11 @@ JSFunctionSpec generator_layer_methods[] = {
 
 JS(generator_layer_constructor) {
   func("%s",__PRETTY_FUNCTION__);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
   GeneratorLayer *layer = NULL;
-  char excp_msg[MAX_ERR_MSG + 1];                                           
+  char excp_msg[MAX_ERR_MSG + 1] = {};
   layer = (GeneratorLayer *)Factory<Layer>::new_instance( "GeneratorLayer" );
   if(!layer) {
     JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
@@ -47,16 +50,17 @@ JS(generator_layer_constructor) {
 			 "cannot create GeneratorLayer");
     return JS_FALSE;
   }
-  layer->register_generators(&global_environment->generators);
-  rval = (jsval*)layer->js_constructor(global_environment,
+  layer->register_generators(&owner->generators);
+  void *instance = layer->js_constructor(owner,
 				       cx, obj, argc, argv, excp_msg);
-  if(!rval) {
+  if(!instance) {
     delete layer;
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
+    if (!JS_IsExceptionPending(cx))
+      JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
                          JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
     return JS_FALSE;
   }
-  layer->data = (void*)rval;
+  layer->data = instance;
   return JS_TRUE;							     
 }
   

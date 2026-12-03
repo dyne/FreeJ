@@ -42,24 +42,24 @@
 /////// Javascript WiiController
 JS(js_wii_ctrl_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
   char excp_msg[MAX_ERR_MSG + 1];
   
   WiiController *wii = new WiiController();
   // initialize with javascript context
-  if(! wii->init(global_environment) ) {
+  if(! wii->init(owner) ) {
     sprintf(excp_msg, "failed initializing WiiMote controller");
     goto error;
   }
 
   // assign instance into javascript object
-  if( ! JS_SetPrivate(cx, obj, (void*)wii) ) {
+  if( !wii->bind_script_object(cx, obj) ) {
     sprintf(excp_msg, "failed assigning WiiMote controller to javascript");
     goto error;
   }
 
-  // assign the real js object
-  wii->jsobj = obj;
-  wii->javascript = true;
   
   notice("WiiMote controller attached");
 
@@ -79,8 +79,10 @@ JS(js_wii_ctrl_open) {
     if(!wii) JS_ERROR("Wii core data is NULL");
 
     if(argc>0) {
-      char *addr = js_get_string(argv[0]);
-      wii->open(addr);
+      std::string addr;
+      if (!js_get_string(cx, argv[0], addr))
+        return JS_FALSE;
+      wii->open(addr.c_str());
     } else {
       wii->open();
     }

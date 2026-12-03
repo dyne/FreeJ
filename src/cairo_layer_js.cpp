@@ -83,7 +83,8 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
 
   if(argc==1) {
 
-    g = js_get_double(argv[idx]);
+    if (!js_get_double(cx, argv[idx], g))
+      return JS_FALSE;
     func("%s gray [%.2f]", __FUNCTION__, g);
     js_debug_argument(cx, argv[idx]);
     color->set_gray(g);
@@ -91,8 +92,10 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
 
   } else if(argc==2) {
 
-    g = js_get_double(argv[idx]);
-    a = js_get_double(argv[idx+1]);
+    if (!js_get_double(cx, argv[idx], g))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+1], a))
+      return JS_FALSE;
 
     // g is a double
     // a is a signed integer
@@ -104,9 +107,12 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
     return JS_TRUE;
 
   } else if(argc==3) {
-    r = js_get_double(argv[idx]);
-    g = js_get_double(argv[idx+1]);
-    b = js_get_double(argv[idx+2]);
+    if (!js_get_double(cx, argv[idx], r))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+1], g))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+2], b))
+      return JS_FALSE;
 
     func("%s r[%.2f] g[%.2f] b[%.2f]", __FUNCTION__, r, g, b);
     //    js_debug_property(cx, &argv[idx]);
@@ -118,10 +124,14 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
 
   } else if(argc==4) {
 
-    r = js_get_double(argv[idx]);
-    g = js_get_double(argv[idx+1]);
-    b = js_get_double(argv[idx+2]);
-    a = js_get_double(argv[idx+3]);
+    if (!js_get_double(cx, argv[idx], r))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+1], g))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+2], b))
+      return JS_FALSE;
+    if (!js_get_double(cx, argv[idx+3], a))
+      return JS_FALSE;
 
     func("%s r[%.2f] g[%.2f] b[%.2f] a[%.2f]", __FUNCTION__, r, g, b, a);
     // js_debug_property(cx, &argv[idx]);
@@ -155,8 +165,10 @@ JS(vector_layer_translate) {
 
   jsint tx, ty;
   
-  tx = js_get_int(argv[0]);
-  ty = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], tx))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], ty))
+    return JS_FALSE;
 
   func("%s x[%i] y[%i]", __FUNCTION__, tx, ty);
 
@@ -171,8 +183,10 @@ JS(vector_layer_scale) {
   GET_LAYER(CairoLayer);
 
   jsdouble sx, sy;
-  sx = js_get_double(argv[0]);
-  sy = js_get_double(argv[1]);
+  if (!js_get_double(cx, argv[0], sx))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[1], sy))
+    return JS_FALSE;
 
   func("%s x[%.2f] y[%.2f]", __FUNCTION__, sx, sy );
 
@@ -187,7 +201,7 @@ JS(vector_layer_rotate) {
 
   GET_LAYER(CairoLayer);
 
-  jsdouble angle = js_get_double(argv[0]);
+  JS_PROP_DOUBLE(angle, argv[0]);
 
   func("%s angle[%.2f]", __FUNCTION__, angle);
 
@@ -215,8 +229,10 @@ JS(vector_layer_lineto) {
   GET_LAYER(CairoLayer);
 
   jsint x, y;
-  x = js_get_int(argv[0]);
-  y = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], x))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], y))
+    return JS_FALSE;
 
   func("%s x[%i] y[%i]", __FUNCTION__ , x, y );
 
@@ -243,8 +259,10 @@ JS(vector_layer_moveto) {
   GET_LAYER(CairoLayer);
 
   jsint x, y;
-  x = js_get_int(argv[0]);
-  y = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], x))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], y))
+    return JS_FALSE;
 
   func("%s x[%i] y[%i]", __FUNCTION__, x, y  );
 
@@ -259,12 +277,16 @@ JS(vector_layer_quadcurveto) {
   GET_LAYER(CairoLayer);
 
   jsint x1, y1;
-  x1 = js_get_int(argv[0]);
-  y1 = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], x1))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], y1))
+    return JS_FALSE;
 
   jsint x2, y2;
-  x2 = js_get_int(argv[2]);
-  y2 = js_get_int(argv[3]);
+  if (!js_get_int(cx, argv[2], x2))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[3], y2))
+    return JS_FALSE;
 
   
   lay->quad_curve_to( x1, y1, x2, y2) ;
@@ -279,16 +301,22 @@ JS(vector_layer_beziercurveto) {
   GET_LAYER(CairoLayer);
 
   jsint x1, y1;
-  x1 = js_get_int(argv[0]);
-  y1 = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], x1))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], y1))
+    return JS_FALSE;
 
   jsint x2, y2;
-  x2 = js_get_int(argv[2]);
-  y2 = js_get_int(argv[3]);
+  if (!js_get_int(cx, argv[2], x2))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[3], y2))
+    return JS_FALSE;
 
   jsint x3, y3;
-  x3 = js_get_int(argv[4]);
-  y3 = js_get_int(argv[5]);
+  if (!js_get_int(cx, argv[4], x3))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[5], y3))
+    return JS_FALSE;
   
   func("Vector bezier curve :: x1[%i] y1[%i] x2[%i] y2[%i] x3[%i] y3[%i]",
        x1, y1, x2, y2, x3, y3 );
@@ -304,10 +332,14 @@ JS(vector_layer_rect) {
   GET_LAYER(CairoLayer);
 
   jsdouble x1, y1, x2, y2;
-  x1 = js_get_double(argv[0]);
-  y1 = js_get_double(argv[1]);
-  x2 = js_get_double(argv[2]);
-  y2 = js_get_double(argv[3]);
+  if (!js_get_double(cx, argv[0], x1))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[1], y1))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[2], x2))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[3], y2))
+    return JS_FALSE;
 
   func("Vector rect :: x[%i] y[%i] to x[%i] y[%i]",x1, y1, x2, y2);
 
@@ -324,13 +356,18 @@ JS(vector_layer_arc) {
   GET_LAYER(CairoLayer);
 
   jsint xc, yc;
-  xc = js_get_int(argv[0]);
-  yc = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], xc))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], yc))
+    return JS_FALSE;
 
   jsdouble radius, angle1, angle2;
-  radius = js_get_double(argv[2]);
-  angle1 = js_get_double(argv[3]);
-  angle2 = js_get_double(argv[4]);
+  if (!js_get_double(cx, argv[2], radius))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[3], angle1))
+    return JS_FALSE;
+  if (!js_get_double(cx, argv[4], angle2))
+    return JS_FALSE;
 
   func("Vector arc :: x[%i] y[%i] rad[%.2f] angle1[%.2f] angle2[%.2f]",
        xc, yc, radius, angle1, angle2 );
@@ -347,12 +384,16 @@ JS(vector_layer_fillrect) {
   GET_LAYER(CairoLayer);  
 
   jsint x1, y1;
-  x1 = js_get_int(argv[0]);
-  y1 = js_get_int(argv[1]);
+  if (!js_get_int(cx, argv[0], x1))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[1], y1))
+    return JS_FALSE;
 
   jsint x2, y2;
-  x2 = js_get_int(argv[2]);
-  y2 = js_get_int(argv[3]);
+  if (!js_get_int(cx, argv[2], x2))
+    return JS_FALSE;
+  if (!js_get_int(cx, argv[3], y2))
+    return JS_FALSE;
 
   func("Vector fill_rect :: x1[%i] y1[%i] x2[%i] y2[%i]",
        x1, y1, x2, y2);

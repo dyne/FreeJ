@@ -116,9 +116,7 @@ ViMoController::~ViMoController() {
 	func("%s this=%p",__PRETTY_FUNCTION__, this);
 	rem();
 	close();
-	if (jsobj)
-		JS_SetPrivate(jsenv, jsobj, NULL);
-	jsobj = NULL;
+
 	if (filename)
 		free(filename);
 	free(vmd);
@@ -358,8 +356,10 @@ JS(js_vimo_open) {
 		return JS_NewNumberValue(cx, vmc->open(), rval);
 	}
 	if (argc == 1) {
-	  char *filename = js_get_string(argv[0]);
-	  return JS_NewNumberValue(cx, vmc->open(filename), rval);
+	  std::string filename;
+	  if (!js_get_string(cx, argv[0], filename))
+	    return JS_FALSE;
+	  return JS_NewNumberValue(cx, vmc->open(filename.data()), rval);
 	}
 	JS_ERROR("Wrong number of arguments");
 }
@@ -377,30 +377,34 @@ JS(js_vimo_close) {
 JS(js_vimo_ctrl_constructor) {
 	func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
 	ViMoController *vimo = new ViMoController();
 
 	// initialize with javascript context
-	if(! vimo->init( global_environment ) ) {
+	if(! vimo->init(owner) ) {
 		error("failed initializing ViMo controller");
 		delete vimo; return JS_FALSE;
 	}
 	if (argc == 1) {
-	  char *filename = js_get_string(argv[0]);	       
-	  if(!vimo->open(filename)) {
+	  std::string filename;
+	  if (!js_get_string(cx, argv[0], filename)) {
+	    delete vimo;
+	    return JS_FALSE;
+	  }
+	  if(!vimo->open(filename.data())) {
 	    error("failed initializing ViMo controller");
 	    delete vimo; return JS_FALSE;
 	  }
 	}
 
 	// assign instance into javascript object
-	if( ! JS_SetPrivate(cx, obj, (void*)vimo) ) {
+	if( !vimo->bind_script_object(cx, obj) ) {
 		error("failed assigning ViMo controller to javascript");
 		delete vimo; return JS_FALSE;
 	}
 
-	// assign the real js object
-	vimo->jsobj = obj;
-	vimo->javascript = true;
 
 
 	*rval = OBJECT_TO_JSVAL(obj);

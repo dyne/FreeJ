@@ -67,7 +67,9 @@ JSFunctionSpec js_mouse_ctrl_methods[] = {
 JS(js_mouse_grab) {
 	JS_CHECK_ARGC(1);
 
-	jsint state = js_get_int(argv[0]);
+	JSBool state;
+	if (!JS_ValueToBoolean(cx, argv[0], &state))
+		return JS_FALSE;
 
 	MouseController *mouse = (MouseController *) JS_GetPrivate(cx,obj);
 	if(!mouse) {
@@ -189,23 +191,5 @@ void MouseController::grab(bool state) {
 }
 
 JS(js_mouse_ctrl_constructor) {
-    func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-    MouseController *mouse = (MouseController *)Factory<Controller>::get_instance( "MouseController" );
-
-    // initialize with javascript context
-    if(! mouse->init(global_environment) ) {
-            error("failed initializing mouse controller");
-            delete mouse; return JS_FALSE;
-    }
-
-    // assign instance into javascript object
-    if( ! JS_SetPrivate(cx, obj, (void*)mouse) ) {
-            error("failed assigning mouse controller to javascript");
-            delete mouse; return JS_FALSE;
-    }
-
-    mouse->add_listener(cx, obj);
-    *rval = OBJECT_TO_JSVAL(obj);
-    return JS_TRUE;
+  return js_bind_shared_controller(cx, obj, "MouseController", rval);
 }

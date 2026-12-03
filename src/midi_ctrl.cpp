@@ -51,21 +51,21 @@ JSFunctionSpec js_midi_ctrl_methods[] = {
 
 JS(js_midi_ctrl_constructor) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
+  Context *owner = js_get_owner(cx);
+  if (!owner)
+    return JS_FALSE;
     MidiController *midi = new MidiController();
     // assign instance into javascript object
     // initialize with javascript context
-    if(! midi->init(global_environment) ) {
+    if(! midi->init(owner) ) {
         error("failed initializing midi controller");
         delete midi; return JS_FALSE;
     }
-    if( ! JS_SetPrivate(cx, obj, (void*)midi) ) {
+    if( !midi->bind_script_object(cx, obj) ) {
         error("failed assigning midi controller to javascript");
         delete midi; return JS_FALSE;
     }
 
-    // assign the real js object
-    midi->jsobj = obj;
-    midi->javascript = true;
 
     *rval = OBJECT_TO_JSVAL(obj);
     return JS_TRUE;
@@ -97,9 +97,9 @@ JS(midi_connect_from) {
 	}
 
 	// int snd_seq_connect_to(snd_seq_t * seq, int myport, int dest_client, int dest_port)
-	jsint myport = js_get_int(argv[0]);
-	jsint dest_client = js_get_int(argv[1]);
-	jsint dest_port = js_get_int(argv[2]);
+	JS_PROP_INT(myport, argv[0]);
+	JS_PROP_INT(dest_client, argv[1]);
+	JS_PROP_INT(dest_port, argv[2]);
 
 	res = midi->connect_from(int(myport), int(dest_client), int(dest_port));
 

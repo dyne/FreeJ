@@ -323,17 +323,17 @@ int main (int argc, char **argv) {
   cmdline(argc,argv);
   set_debug(debug_level);
 
-  std::unique_ptr<ViewPort> viewport(Factory<ViewPort>::get_instance("Screen", screen_name));
+  ViewPort *viewport = freej->script_screen(screen_name);
   if (!viewport) {
     error("Could not create viewport backend '%s'", screen_name);
     delete freej;
     return 1;
   }
-  if (!viewport->init(width, height, 32) || !freej->add_screen(viewport.get())) {
+  if (!viewport->init(width, height, 32) || !freej->add_screen(viewport)) {
     delete freej;
     return 1;
   }
-  screen = viewport.release();
+  screen = viewport;
 
   if(fullscreen) screen->fullscreen();
 

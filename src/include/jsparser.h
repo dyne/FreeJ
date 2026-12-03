@@ -36,10 +36,18 @@
 
 #include <linklist.h>
 #include <jsapi.h> // spidermonkey header
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 class OscController;
+class ControllerListener;
 
+// Legacy single-engine observation hook (including the native replay observer).
+// Borrowed pointer to the last initialized engine, cleared when that engine retires.
+// Script bindings resolve their owner through the active JSContext.
 extern Context *global_environment;
 
 void js_debug_property(JSContext *cx, jsval val);
@@ -50,6 +58,8 @@ void js_debug_argument(JSContext *cx, jsval val);
 class JsExecutionContext : public Entry {
     friend class JsParser;
     friend class OscController;
+    friend class Controller;
+    friend class ControllerListener;
 public:
     JsExecutionContext(JsParser *jsParser);
     ~JsExecutionContext();
@@ -62,12 +72,14 @@ private:
     JSRuntime *rt;
     JSObject  *obj; // the global object
     std::vector<OscController *> osc_receivers_;
+    std::vector<ControllerListener *> controller_listeners_;
 };
 
 class JsParser {
     public:
 	JsParser(Context *_env);
 	~JsParser();
+	Context *owner() const { return owner_; }
 	int include(JSContext *cx, const char* jscript);
 	///< include javascript libraries from known path (current or PREFIX)
 	int open(const char* script_file);
@@ -76,6 +88,13 @@ class JsParser {
 	int parse(const char *command);
 	void stop();
 	void gc();
+    uint32_t next_random();
+    void seed_random(uint32_t seed) { random_state_ = seed; }
+    Controller *shared_controller(const char *category);
+    void forget_controller(Controller *controller);
+    ViewPort *shared_screen(const char *type);
+    void forget_screen(ViewPort *screen);
+    void release_bindings();
 	char* readFile(FILE *file,int *len);
 	int reset();
 
@@ -91,6 +110,14 @@ class JsParser {
     Linklist<JsExecutionContext> runtimes;
     
  private:
+    friend class JsExecutionContext;
+    Context *const owner_;
+    uint32_t random_state_ = 0;
+    std::atomic<bool> stop_requested_{false};
+    std::mutex contexts_mutex_;
+    std::vector<JSContext *> contexts_;
+    std::map<std::string, std::unique_ptr<Controller>> shared_controllers_;
+    std::map<std::string, std::unique_ptr<ViewPort>> shared_screens_;
     bool init();
     void init_class(JSContext *cx, JSObject *obj);
     int open(JSContext *cx, JSObject *obj, const char* script_file);
