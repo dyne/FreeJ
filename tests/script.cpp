@@ -3,6 +3,7 @@
 #include <audio_collector.h>
 #endif
 #include <controller.h>
+#include <generator_layer.h>
 #include <jsparser.h>
 #include <image_layer.h>
 #include <osc_ctrl.h>
@@ -73,11 +74,11 @@ private:
 };
 
 ViewPort *attach_screen(Context &context) {
-    Factory<ViewPort>::set_default_classtype("Screen", "soft");
-    auto *screen = Factory<ViewPort>::get_instance("Screen");
+    // Reset deletes registered viewports. Each fixture needs a fresh screen.
+    std::unique_ptr<ViewPort> screen(Factory<ViewPort>::new_instance("Screen", "soft"));
     require(screen && screen->init(5, 4, 32), "initialize software screen");
-    require(context.add_screen(screen), "register software screen");
-    return screen; // Context owns the screen.
+    require(context.add_screen(screen.get()), "register software screen");
+    return screen.release(); // Context owns the screen.
 }
 
 class ScriptGreenFilter : public Filter {
@@ -522,6 +523,239 @@ void show_reload() {
                 "%d exact frames, runtime count 3/4/3 per cycle\n", cycles, cycles, cycles, 2 * cycles);
 }
 
+void show_recovery_order(bool create_a_first, bool destroy_a_first) {
+    std::unique_ptr<Context> a, b;
+    (create_a_first ? a : b) = std::make_unique<Context>();
+    (create_a_first ? b : a) = std::make_unique<Context>();
+    require(a->parse_js_cmd("var owner_token = 'a';") &&
+            b->parse_js_cmd("var owner_token = 'b';"), "initialize both owner consoles");
+    const auto peer_show = b->js->open_show("peer.js");
+    require(peer_show != 0, "load the peer callback");
+    ShowId previous = 0;
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        auto *screen = attach_screen(*a);
+        std::filesystem::remove("retry.js");
+        require(a->js->open_show("nested.js") == 0 && a->fps.fps == 43,
+                "nested failure reaches the deliberate top-level failure");
+        require(a->js->runtime_count() == 2 && a->js->runtimes.len() == 0 &&
+                screen->layers.len() == 0, "failed nested show releases its realm and layer");
+        a->cafudda(0);
+        require(!a->quit, "failed nested show callback cannot run");
+        b->cafudda(0);
+        require(b->fps.fps == 71 + cycle && b->js->runtime_count() == 3,
+                "peer callback survives the other owner's failure");
+
+        std::ofstream("retry.js") << "var retry_id = show_id();\n";
+        const auto retried = a->js->open_show("nested.js");
+        require(retried > previous && a->js->runtime_count() == 3 &&
+                a->js->runtimes.len() == 1 && screen->layers.len() == 1,
+                "retry of the same top-level file admits one fresh show");
+        previous = retried;
+        require(!b->js->unload_show(retried) && !a->js->unload_show(peer_show),
+                "owners cannot retire each other's live shows");
+        a->cafudda(0);
+        require(a->fps.fps == 58 && !a->quit && b->fps.fps == 71 + cycle,
+                "the retry gets its own callback and only its owner changes");
+        require(a->js->unload_show(retried) && !a->js->unload_show(retried) &&
+                a->js->runtime_count() == 2 && screen->layers.len() == 0,
+                "retry unload returns to the console and native realm");
+        require(a->parse_js_cmd("if (owner_token !== 'a' || typeof trace !== 'undefined')"
+                                "    throw Error('nested show changed console');"),
+                "nested includes stay out of the console");
+        a->reset();
+        require(a->js->runtime_count() == 1 && a->js->runtimes.len() == 0 &&
+                a->parse_js_cmd("if (typeof owner_token !== 'undefined') throw Error('stale console');"
+                                "var owner_token = 'a';"),
+                "each reset begins with a fresh console");
+        require(b->parse_js_cmd("if (owner_token !== 'b') throw Error('peer console changed');"),
+                "the peer console survives the other owner's reset");
+    }
+
+    attach_screen(*a);
+    const auto last_a_show = a->js->open_show("nested.js");
+    require(last_a_show > previous, "load A again before peer teardown");
+    if (destroy_a_first) {
+        a.reset();
+        b->cafudda(0);
+        require(b->fps.fps == 74 && b->js->unload_show(peer_show),
+                "B dispatches and unloads after A is destroyed");
+    } else {
+        b.reset();
+        a->fps.set(25);
+        a->cafudda(0);
+        require(a->fps.fps == 58 && a->js->unload_show(last_a_show),
+                "A dispatches and unloads after B is destroyed");
+    }
+}
+
+void show_recovery() {
+    FixtureDirectory directory;
+    std::ofstream("peer.js") << R"JS(
+        var peer = new TriggerController(), count = 0;
+        peer.frame = function () { set_fps(70 + ++count); };
+        if (!register_controller(peer)) throw Error("register peer");
+    )JS";
+    std::ofstream("syntax.js") << "var = ;\n";
+    std::ofstream("leaf.js") << R"JS(
+        trace += "L";
+        if (show_id() !== own) throw Error("leaf lost its show ID");
+        include("syntax.js");
+        trace += "S";
+        include("retry.js");
+        trace += "R";
+        throw Error("deliberate included exception");
+        trace += "unreachable";
+    )JS";
+    std::ofstream("middle.js") << R"JS(
+        trace += "M";
+        include("leaf.js");
+        trace += "l";
+    )JS";
+    std::ofstream("nested.js") << R"JS(
+        var own = show_id(), trace = "";
+        var layer = new GeometryLayer(8, 6);
+        if (!add_layer(layer)) throw Error("register nested layer");
+        var trigger = new TriggerController();
+        trigger.frame = function () { quit(); };
+        if (!register_controller(trigger)) throw Error("register nested listener");
+        include("middle.js");
+        if (!own || trace !== "MLSRl") throw Error("nested include did not resume");
+        if (typeof retry_id === "undefined") {
+            set_fps(43);
+            throw Error("deliberate top-level failure without retry file");
+        }
+        if (retry_id !== own) throw Error("retry file lost the show ID");
+        trigger.frame = function () { set_fps(58); };
+    )JS";
+    for (const bool create_a_first : {true, false})
+        for (const bool destroy_a_first : {true, false})
+            show_recovery_order(create_a_first, destroy_a_first);
+    std::puts("PASS show recovery: 4 owner orders, 12 failed shows and retries, unload/reset, peer survives");
+}
+
+void dispatch_removal() {
+    Context context;
+    require(context.parse_js_cmd(R"JS(
+        var trigger = new TriggerController(), trace = [];
+        var receiver = new OscController("0");
+        receiver.packet = function (code) { trace.push("osc:" + code); return true; };
+        receiver.add_method("/removal", "i", "packet");
+        trigger.frame = function () {
+            trace.push("trigger");
+            if (trace.length === 3) {
+                if (!rem_controller(receiver) || rem_controller(receiver))
+                    throw Error("remove the queued receiver exactly once");
+                trace.push("removed");
+                throw Error("deliberate exception after removal");
+            }
+        };
+        if (!register_controller(trigger) || !register_controller(receiver))
+            throw Error("register ordered dispatch fixtures");
+    )JS"), "register trigger before OSC receiver");
+    require(context.controllers.len() == 2, "both dispatch fixtures are admitted");
+    auto *receiver = dynamic_cast<OscController *>(context.controllers.end());
+    require(receiver != nullptr, "OSC receiver follows trigger in the poll");
+    lo_arg argument{};
+    argument.i = 17;
+    lo_arg *args[] = {&argument};
+    require(osc_command_handler("/removal", "i", args, 1, nullptr, receiver) == 0,
+            "admit a packet to the original receiver");
+    context.cafudda(0);
+    require(context.parse_js_cmd("if (trace.join(',') !== 'trigger,osc:17') throw Error('initial poll');"),
+            "the original receiver dispatches after the trigger before removal");
+    argument.i = 29;
+    require(osc_command_handler("/removal", "i", args, 1, nullptr, receiver) == 0,
+            "admit packet before the removal poll");
+    context.cafudda(0);
+    require(context.parse_js_cmd("if (trace.join(',') !== 'trigger,osc:17,trigger,removed')"
+                                 "    throw Error('removed OSC callback ran');"),
+            "remove an already-queued receiver from the current poll");
+    require(context.controllers.len() == 1, "the receiver left the controller registry");
+
+    require(context.parse_js_cmd(R"JS(
+        var replacement = new OscController("0");
+        replacement.packet = function (code) { trace.push("replacement:" + code); return true; };
+        replacement.add_method("/removal", "i", "packet");
+        if (!register_controller(replacement)) throw Error("register replacement receiver");
+    )JS"), "reuse the callback route after the removal and exception");
+    auto *replacement = dynamic_cast<OscController *>(context.controllers.end());
+    argument.i = 31;
+    require(replacement && osc_command_handler("/removal", "i", args, 1, nullptr, replacement) == 0,
+            "admit a packet to the replacement");
+    context.cafudda(0);
+    require(context.parse_js_cmd("if (trace.join(',') !== 'trigger,osc:17,trigger,removed,trigger,replacement:31')"
+                                 "    throw Error('replacement dispatch order');"),
+            "the trigger retries and the replacement receives only its own packet");
+    std::puts("PASS dispatch removal: queued receiver skipped, callback retried, replacement dispatched");
+}
+
+void effect_lifecycle() {
+    FixtureDirectory directory;
+    Context context;
+#ifdef FREEJ_STRICT_STATIC
+    const char *source_name = "onecol0r";
+    const char *filter_name = "Invert0r";
+    const std::array<unsigned char, 3> input_bytes{63, 127, 255};
+    const std::array<unsigned char, 3> output_bytes{192, 128, 0};
+#else
+    const char *source_name = "Clock source";
+    const char *filter_name = "Clock filter";
+    const std::array<unsigned char, 3> input_bytes{0x12, 0x34, 0x56};
+    const std::array<unsigned char, 3> output_bytes{0xed, 0x34, 0x56};
+#endif
+    auto *source = context.generators.search(source_name);
+    auto *filter = context.filters.search(filter_name);
+    require(source && filter, "discover the profile's frei0r source and filter");
+    std::ofstream("effect-show.js")
+        << "var layer = new GeneratorLayer(8, 6, '" << source_name << "');"
+        << "var effect = new Filter('" << filter_name << "');"
+        << "layer.add_filter(effect);"
+        << "if (!add_layer(layer)) throw Error('register generator layer');";
+
+    const auto check_effect = [&](Layer *layer) {
+        auto *generator = dynamic_cast<GeneratorLayer *>(layer);
+        require(generator && generator->generator && generator->generator->proto == source &&
+                generator->filters.len() == 1 && generator->filters.begin()->proto == filter,
+                "JS show uses the profile's source and filter instances");
+#ifdef FREEJ_STRICT_STATIC
+        double color[] = {1.0, 0.5, 0.25};
+        auto *parameter = generator->parameters->pick(1);
+        require(parameter && parameter->set(color) && generator->set_parameter(1),
+                "set the built-in generator's reference color");
+#endif
+        auto *frame = generator->generator->process(0.125, nullptr);
+        require(frame != nullptr, "frei0r source produced a frame");
+        // Pixel one is altered by the dynamic fixture and the built-in inversion.
+        auto *input = reinterpret_cast<const unsigned char *>(frame + 1);
+        require(std::equal(input_bytes.begin(), input_bytes.end(), input), "source pixel before filter");
+        const auto alpha = input[3];
+        auto *output = generator->filters.begin()->process(0.125, frame);
+        require(output != nullptr, "frei0r filter produced a frame");
+        auto *pixel = reinterpret_cast<const unsigned char *>(output + 1);
+        require(std::equal(output_bytes.begin(), output_bytes.end(), pixel) && pixel[3] == alpha,
+                "filtered pixel and preserved alpha");
+    };
+
+    auto *parser = context.js;
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        auto *screen = attach_screen(context);
+        const auto first = parser->open_show("effect-show.js");
+        const auto second = parser->open_show("effect-show.js");
+        require(first && second > first && screen->layers.len() == 2, "load both effect shows");
+        auto *survivor = screen->layers.begin();
+        check_effect(screen->layers.end());
+        check_effect(survivor);
+        require(parser->unload_show(first) && screen->layers.len() == 1 &&
+                screen->layers.begin() == survivor && parser->runtime_count() == 2,
+                "unload only the selected source and filter");
+        check_effect(survivor);
+        context.reset();
+        require(!parser->unload_show(second) && parser->runtime_count() == 1,
+                "reset releases the surviving show");
+    }
+    std::puts("PASS effect lifecycle: 3 cycles, 9 exact source/filter pixels, survivor renders after unload");
+}
+
 void ownership_order(bool create_a_first) {
     std::unique_ptr<Context> a, b;
     (create_a_first ? a : b) = std::make_unique<Context>();
@@ -881,6 +1115,18 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && std::string(argv[1]) == "show-reload") {
             show_reload();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "show-recovery") {
+            show_recovery();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "dispatch-removal") {
+            dispatch_removal();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "effect-lifecycle") {
+            effect_lifecycle();
             return EXIT_SUCCESS;
         }
         if (argc == 2 && std::string(argv[1]) == "ownership") {

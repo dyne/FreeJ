@@ -245,3 +245,43 @@ because it launches external programs. Display, capture and physical-controller
 checks retain their rig requirements; audio/recording fixtures retain their
 separate PipeWire and codec prerequisites. No full-suite or installed-replay pass
 is claimed at this boundary.
+
+## Coverage after callback ownership and show isolation
+
+The tables revisit the baseline rows above. The middle column records what
+was already exercised when L4 started at `f4b12caa`. Both Linux profiles run
+the new headless cases with their own frei0r providers.
+
+| Runtime contract | Covered through L3 | L4 evidence and remaining limits |
+| --- | --- | --- |
+| Console evaluation | L1 checked result status and recovery. L2 checked owner isolation and retry. L3 checked persistent globals, rollback of newly attached listeners, and reset. | `freej-script-show-recovery` interleaves failing and successful show loads with two live consoles and checks both after resets. |
+| CLI file loading and `include` | L1 checked relative search, a missing include, included syntax errors and CLI diagnostics. L3 checked show identity in an include and cleanup after top-level failure. | The recovery case checks two include levels, continued execution after a missing file, syntax error and throw, then top-level failure and retry of the same script. Compiled-library fallback needs a fixture installed beneath the configured prefix. |
+| Screens and layers | L1 exercised construction, properties and a stepped frame. L2 checked per-owner viewports and registries. L3 checked borrowed layer lifetime. | The recovery case checks layer retirement after failure and on explicit unload through repeated resets, then exercises each creation/destruction order. X11 or OpenGL presentation requires its display/backend. |
+| Dimensions and position | L1 checked numeric geometry, native conversion boundaries and scroller movement. L2 checked viewport selection per owner. | Existing assertions cover these paths. JS resolution and dimension readback after invalid arguments would be a small separate screen-adapter case. |
+| Filters, generators and parameters | L1 checked JS attachment of a fixture filter, dynamic parameter automation and native static instance output. L2 checked per-owner registry selection. | `freej-script-effect-lifecycle` checks source and filter instances created by a show, known pixels before and after the filter, survivor output after unloading a sibling show, and repeated reset. Compatibility checks ordered construction/destruction of traced directory modules. Static uses built-in onecol0r and Invert0r. The static color input is set by the native fixture. |
+| MovieLayer | The baseline inventories native decoder coverage. | The Linux build still lacks the JS movie factory and registration. See [the capability ledger](capabilities.md). A JS movie lifecycle test needs the backend restored. |
+| TextLayer and VectorLayer | L1 exercised finite and empty scroller inputs with a real font. | Text scroller skips without TextLayer or a usable font. Exact Cairo pixels and the Processing API need their own deterministic drawing fixtures. |
+| Trigger, keyboard and mouse controllers | L1 checked Trigger FIFO dispatch. L2 checked owner-specific callbacks, native error recovery and dispatch after peer destruction. | `freej-script-dispatch-removal` checks a Trigger callback removing a different controller with a packet already queued for the same poll. The old route works before removal, the pending packet is suppressed, and a replacement route works after the callback throws. Physical input, modifiers and fullscreen need an interactive rig. |
+| OscController | L1 checked compatibility UDP replay including self-removal. L2 added UDP loopback in both profiles. L3 tested unload in installed compatibility replay and queued-packet retirement on native reload. | The removal case exercises cross-controller registry traversal and exception recovery in both profiles. It injects packets through the registered native handler to control when they are admitted. UDP delivery is covered by the separate loopback fixture. |
+| AudioJack and VideoEncoder | L1 used synthetic PipeWire PCM and native teardown. L3 checked JS encoder registration/unload and a borrowed audio attachment. | The additions use no audio source. Physical capture, recording synchronization, latency and streaming need the audio graph, endpoint or device that supplies those signals. |
+| Reset, reload and quit | L1 exercised deferred reset and quit. L3 checked repeated unload with a survivor, exact frames, callbacks, stale IDs and bounded runtime counts. | The recovery case adds failure → retry → unload → reset with a live peer, then destroys either engine before polling and unloading the survivor. It runs three cycles in each of four creation/destruction orders. |
+| Camera and XGrab | Registration is conditional. | Pixel values, permission errors, and capture lifetime still need a V4L2 source or X11 drawable. |
+| Joystick, MIDI, ViMo, Wii and Flash | Registration depends on the selected backend. | Physical event handling needs devices or backend-specific emulators. Flash is disabled in these profiles. |
+
+| Global functions | Covered through L3 | L4 evidence and remaining limits |
+| --- | --- | --- |
+| `cafudda`, `run`, `quit`, `pause` | Native frame and CLI fixtures check stepping, paused presentation, reset from a running callback and quit. | The new removal and recovery cases use native frame ticks. JS alias return values and repeated pause toggles are outside the ownership/unload scenarios. |
+| `add_screen`, `rem_screen`, `add_layer` | L1 and L2 used registered screens and layers. L3 tested layer lifetime across an unload. | New layer-release assertions exercise attached viewports through failure, unload and reset. `rem_screen` remains a stub. Layer-removal success is exercised through `Screen.rem_layer`. |
+| Resolution, dimension, fps, clear and fullscreen functions | L2 checked valid and invalid `set_fps` arguments and owner isolation. Frame fixtures establish pixel sizes and clear behavior. | New callbacks use fps changes to observe which owner ran. A dedicated two-screen dimension and clear-toggle check remains a cheap gap. Fullscreen needs a display rig. |
+| `register_controller`, `rem_controller`, `register_encoder` | OSC self-removal and L3 encoder lifetime checks cover their registries. | The removal case verifies one accepted removal, registry size and replacement dispatch after an exception. Recording output remains a separate codec/graph check. |
+| `include`, `use`, `reset`, `gc` | L3 covers failed `use` with an existing file, console reuse and handle invalidation on reset. | Nested failure and retry are covered. Successful compiled-script reuse needs an implementation. The JS `gc` stub supplies no collection assertion. |
+| Debug, echo and filter listing | L1 observed markers, diagnostics and effect-list membership. | Formatting and trace-level coercion lack dedicated expected outputs. Provider tests use registered names and check instance identity. |
+| Random, string and file helpers | L1 checked finite/empty `file_to_strings` input. L2 checked owner-local RNG state and UTF-8/invalid argument paths for `strstr` and `include`. | New fixture dependencies are ordinary files written by the test. File-helper error and path enumeration contracts would need dedicated input/output cases. |
+| `exec` | No assertion. | Launches an external process and needs a controlled child-process contract outside this audit. |
+
+The new CTests are `freej-script-show-recovery`,
+`freej-script-dispatch-removal` and `freej-script-effect-lifecycle`.
+See `tests/CMakeLists.txt` for their timeouts and the compatibility module
+fixture invocation. Their assertions concern local engine behavior. The
+installed replays, 24-frame provider comparison, and WebAssembly probe
+exercise separate entry points.
