@@ -190,46 +190,24 @@ JSP(screen_initialized) {
 
 JSP(screen_list_layers) {
   func("%s",__PRETTY_FUNCTION__);
-  JSObject *arr;
-  JSObject *objtmp;
-  
-  Layer *lay;
-  
-  jsval val;
-  int c = 0;
   ViewPort *screen = (ViewPort*)JS_GetPrivate(cx,obj);
   if(!screen) {
     JS_ERROR("Screen core data is NULL");
     return JS_TRUE;
   }
 
-  arr = JS_NewArrayObject(cx, 0, NULL); // create void array
-  if(!arr) {
+  JSObject *array = JS_NewArrayObject(cx, 0, nullptr);
+  if (!array)
     return JS_FALSE;
+  *vp = OBJECT_TO_JSVAL(array);
+  int index = 0;
+  for (auto *layer = screen->layers.begin(); layer; layer = static_cast<Layer *>(layer->next)) {
+    JSObject *wrapper = js_layer_object(cx, layer, obj);
+    if (!wrapper)
+      return JS_FALSE;
+    jsval value = OBJECT_TO_JSVAL(wrapper);
+    if (!JS_SetElement(cx, array, index++, &value))
+      return JS_FALSE;
   }
-
-  // XXX check this carefully
-  // caedes reports some weird problems after calling list_layers
-  // looks like here might be the hairy point
-  lay = screen->layers.begin();
-  while(lay) {
-    if (lay->jsobj) {
-      func("TESTING: reusing layer jsobj %p", lay->jsobj);
-      objtmp = lay->jsobj;
-    } else {
-      func("TESTING: creating a jsobj for layer %s", lay->name);
-      objtmp = JS_NewObject(cx, lay->jsclass, NULL, obj);
-      JS_SetPrivate(cx,objtmp,(void*) lay);
-    }
-    
-    val = OBJECT_TO_JSVAL(objtmp);
-      
-    JS_SetElement(cx, arr, c, &val );
-    
-    c++;
-    lay = (Layer*)lay->next;
-  }
-  
-  *vp = OBJECT_TO_JSVAL( arr );
   return JS_TRUE;
 }

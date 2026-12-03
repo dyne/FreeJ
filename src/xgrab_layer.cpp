@@ -388,8 +388,7 @@ JS(js_xgrab_constructor) {
 		error("failed assigning xgrab controller to javascript");
 		delete xg; return JS_FALSE;
 	}
-	//*rval = OBJECT_TO_JSVAL(obj);
-	return JS_TRUE;
+	return js_own_layer(cx, obj, xg);
 }
 #endif
 JS(js_xgrab_open) {

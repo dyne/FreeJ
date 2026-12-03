@@ -64,6 +64,7 @@ public:
   float *GetAudioBuffer() { return m_AudioBuffer.data(); }
   float GetHarmonic(int h);
   bool IsConnected();
+  void share_device() { m_OwnsConnection = false; }
   int AddAnalysisInput();
   bool CapturePosition(AudioCapture::Position &position) const {
     if (!m_HasCapture) return false;

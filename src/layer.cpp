@@ -115,6 +115,12 @@ void *Layer::get_data() {
 void Layer::set_data(void *data) {
     priv_data = data;   
 }
+
+void Layer::set_audio_collector(std::shared_ptr<AudioCollector> collector) {
+    audio = collector.get();
+    audio_collector_ = std::move(collector);
+}
+
 bool Layer::init(int wdt, int hgt, int bpp) {
   
   geo.init(wdt, hgt, bpp);
@@ -472,7 +478,6 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
         return NULL;
     }
     if(JS_SetPrivate(cx,obj,(void*)this)) {
-        jsobj = obj; // save the JS instance object into the C++ instance object
         ret = (void*)OBJECT_TO_JSVAL(obj);
     } else {
         sprintf(err_msg, "%s", "JS_SetPrivate failed");

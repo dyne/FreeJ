@@ -19,6 +19,7 @@
  */
 
 #include <dirent.h>
+#include <cmath>
 
 #include <callbacks_js.h>
 #include <jsparser_data.h>
@@ -69,6 +70,9 @@ JSFunctionSpec global_functions[] = {
     {"rem_controller",  rem_controller, 1},
     {"register_encoder", register_encoder, 1},
     {"include",         include_javascript_file, 1},
+    {"open_show",      open_show_js,            1},
+    {"show_id",        show_id_js,              0},
+    {"unload_show",    unload_show_js,          1},
     {"use",		execute_javascript_command, 1},
     {"exec",            system_exec,            1},
     {"list_filters",    list_filters,           0},
@@ -538,44 +542,40 @@ JS(entry_move) {
  return JS_TRUE;
 }
 
-JS(entry_next) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  
-  Layer *res;
-  JSObject *objtmp;
-
-  GET_LAYER(Layer);
-
-  res = (Layer*)lay->next;
-  if(!res) // if last entry the cycle to the first
-    res = ((Linklist<Layer>*)lay->list)->begin();
-
-  objtmp = JS_NewObject(cx, res->jsclass, NULL, obj);
-  JS_SetPrivate(cx, objtmp, (void*) res);
-
-  *rval = OBJECT_TO_JSVAL(objtmp);
-
+static JSBool adjacent_entry(JSContext *cx, JSObject *obj, jsval *rval, bool forward) {
+  auto *current = static_cast<Entry *>(JS_GetPrivate(cx, obj));
+  if (!current || !current->list) {
+    *rval = JSVAL_FALSE;
+    return JS_TRUE;
+  }
+  Entry *neighbor = forward ? current->next : current->prev;
+  const bool screen = JS_GET_CLASS(cx, obj) == &screen_class;
+  JSObject *wrapper;
+  if (screen) {
+    auto *screens = static_cast<Linklist<ViewPort> *>(current->list);
+    auto *viewport = neighbor ? static_cast<ViewPort *>(neighbor)
+                              : (forward ? screens->begin() : screens->end());
+    wrapper = JS_NewObject(cx, &screen_class, nullptr, obj);
+    if (!wrapper || !JS_SetPrivate(cx, wrapper, viewport))
+      return JS_FALSE;
+  } else {
+    auto *layers = static_cast<Linklist<Layer> *>(current->list);
+    auto *layer = neighbor ? static_cast<Layer *>(neighbor)
+                           : (forward ? layers->begin() : layers->end());
+    wrapper = js_layer_object(cx, layer, obj);
+    if (!wrapper)
+      return JS_FALSE;
+  }
+  *rval = OBJECT_TO_JSVAL(wrapper);
   return JS_TRUE;
 }
 
+JS(entry_next) {
+  return adjacent_entry(cx, obj, rval, true);
+}
+
 JS(entry_prev) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-
-  Layer *res;
-  JSObject *objtmp;
-
-  GET_LAYER(Layer);
-  
-  res = (Layer*)lay->prev;
-  if(!res) // if first entry the cycle to the end
-    res = ((Linklist<Layer>*)lay->list)->end();
-  
-  objtmp = JS_NewObject(cx, res->jsclass, NULL, obj);
-  JS_SetPrivate(cx, objtmp, (void*) res);
-  
-  *rval = OBJECT_TO_JSVAL(objtmp);
-  
-  return JS_TRUE;
+  return adjacent_entry(cx, obj, rval, false);
 }
 
 JS(entry_select) {
@@ -617,6 +617,33 @@ JS(include_javascript_file) {
   }
   if (!js->include(cx, script.c_str()))
     error("javascript include not found: \"%s\"", script.c_str());
+  return JS_TRUE;
+}
+
+JS(open_show_js) {
+  JS_CHECK_ARGC(1);
+  JsParser *parser = js_get_parser(cx);
+  std::string path;
+  if (!parser || !js_get_string(cx, argv[0], path))
+    return JS_FALSE;
+  if (path.find('\0') != std::string::npos)
+    JS_ERROR("show path contains a NUL character");
+  return JS_NewNumberValue(cx, parser->open_show(path.c_str()), rval);
+}
+
+JS(show_id_js) {
+  JsParser *parser = js_get_parser(cx);
+  return parser && JS_NewNumberValue(cx, parser->show_id(cx), rval);
+}
+
+JS(unload_show_js) {
+  JS_CHECK_ARGC(1);
+  JsParser *parser = js_get_parser(cx);
+  double id;
+  if (!parser || !js_get_double(cx, argv[0], id))
+    return JS_FALSE;
+  const bool valid = id >= 1 && id <= JsParser::max_show_id && std::trunc(id) == id;
+  *rval = BOOLEAN_TO_JSVAL(valid && parser->unload_show(static_cast<ShowId>(id)));
   return JS_TRUE;
 }
 

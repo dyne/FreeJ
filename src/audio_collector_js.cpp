@@ -25,6 +25,7 @@
 #include <jutils.h>
 
 #include <callbacks_js.h>
+#include <jsparser.h>
 #include <jsparser_data.h>
 
 #include <audio_collector.h>
@@ -52,7 +53,6 @@ JSFunctionSpec js_audio_jack_methods[] = {
 JS(js_audio_jack_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  char excp_msg[MAX_ERR_MSG + 1];
   std::string port;
   
   JS_CHECK_ARGC(3);
@@ -64,22 +64,23 @@ JS(js_audio_jack_constructor) {
   if (sample <= 0 || rate <= 0)
     JS_ERROR("AudioJack needs a positive FFT window and sample rate");
   
-  AudioCollector *audio = new AudioCollector(port.data(), sample, rate);
-
-  if( ! JS_SetPrivate(cx, obj, (void*)audio) ) {
-    sprintf(excp_msg, "failed assigning audio collector to javascript");
-    goto error;
+  JsParser *parser = js_get_parser(cx);
+  if (!parser)
+    return JS_FALSE;
+  try {
+    auto audio = std::make_shared<AudioCollector>(port.data(), sample, rate);
+    if (!JS_SetPrivate(cx, obj, audio.get()))
+      return JS_FALSE;
+    if (!parser->own_audio_collector(cx, audio)) {
+      JS_SetPrivate(cx, obj, nullptr);
+      return JS_FALSE;
+    }
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return JS_FALSE;
   }
- 
   *rval = OBJECT_TO_JSVAL(obj);
   return JS_TRUE;
-
- error:
-  JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-		       JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
-  //  cx->newborn[GCX_OBJECT] = NULL;
-  delete audio;
-  return JS_FALSE;
 }
 
 JS(js_audio_jack_add_output) {
@@ -103,8 +104,12 @@ JS(js_audio_jack_add_output) {
     goto error;
   }
 
-  // assign the audio collector to the layer
-  lay->audio = audio;
+  {
+    JsParser *parser = js_get_parser(cx);
+    if (!parser)
+      return JS_FALSE;
+    lay->set_audio_collector(parser->audio_collector(cx, audio));
+  }
 
   return JS_TRUE;
 

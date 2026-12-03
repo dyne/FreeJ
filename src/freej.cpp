@@ -32,6 +32,9 @@
 #include <vector>
 
 #include <context.h>
+#ifdef WITH_AUDIO
+#include <audio_pipewire.h>
+#endif
 
 #include <slang_console_ctrl.h>
 #include <video_encoder.h>
@@ -364,28 +367,29 @@ int main (int argc, char **argv) {
   if( javascript[0] ) {
     freej->interactive = false;
     freej->open_script(javascript); // TODO: quit here when script failed??
-    if(freej->quit) {
-      //      freej.close();
-      // here calling close directly we double the destructor
-      // fixed omitting the explicit close() call
-      // but would be better to make the destructor reentrant
-      exit(1);
-    } else freej->interactive = true;
+    freej->interactive = true;
   }
 
   /* execute processing */
-  if( processing[0] ) {
+  if( !freej->quit && processing[0] ) {
     freej->interactive = false;
     char tmp[1024];
 
     // parse includes our extra processing.js library
     snprintf(tmp,1023,"include(\"processing.js\");script = read_file(\"%s\");Processing(script);", processing);
     freej->js->parse(tmp);
-    
-    if(freej->quit) exit(1);
-    else freej->interactive = true;
+    freej->interactive = true;
   }
-  
+
+  if (freej->quit) {
+    fflush(stdout);
+    delete con;
+    delete freej;
+#ifdef WITH_AUDIO
+    PipeWireClient::PackUpAndGoHome();
+#endif
+    return 1;
+  }
 
 
   /* initialize the On Screen Display */
@@ -448,8 +452,13 @@ int main (int argc, char **argv) {
 
 
   /* quit */
+  fflush(stdout);
   if(con) delete con;
   delete freej;
+  command_line_layers.clear();
+#ifdef WITH_AUDIO
+  PipeWireClient::PackUpAndGoHome();
+#endif
 
   return 1;
 }

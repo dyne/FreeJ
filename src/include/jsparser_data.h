@@ -273,6 +273,9 @@ JS(register_controller);
 JS(rem_controller);
 JS(register_encoder);
 JS(include_javascript_file);
+JS(open_show_js);
+JS(show_id_js);
+JS(unload_show_js);
 JS(execute_javascript_command);
 JS(ExecScript); // for the use() objects
 JS(system_exec);

@@ -57,6 +57,8 @@ JS(cam_layer_constructor) {
     delete cam;
     return JS_FALSE;
   }
+  if (!js_own_layer(cx, obj, cam))
+    return JS_FALSE;
   *rval = OBJECT_TO_JSVAL(obj);
   return JS_TRUE;
 }

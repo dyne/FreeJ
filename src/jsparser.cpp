@@ -42,26 +42,36 @@
 #include <jsparser.h>
 #include <jsparser_data.h> // private data header
 #include <osc_ctrl.h>
+#include <video_encoder.h>
+#include <audio_collector.h>
 
 #include <impl_layers.h>
 #include <linklist.h>
 
 Context *global_environment;
 
+namespace {
+// The bundled SpiderMonkey requires its first runtime and context to be
+// created serially. Each runtime subsequently has an independent lifetime.
+std::mutex runtime_creation_mutex;
+std::atomic<ShowId> next_show_id{1};
+}
+
 JsExecutionContext::JsExecutionContext(JsParser *jsParser)
   : parser(jsParser), cx(NULL), rt(NULL), obj(NULL)
 {
-  /* Create a new runtime environment. */
-  rt = JS_NewRuntime(8L * 1024L * 1024L);
+  {
+    std::lock_guard<std::mutex> lock(runtime_creation_mutex);
+    rt = JS_NewRuntime(8L * 1024L * 1024L);
+    if (rt)
+      cx = JS_NewContext(rt, STACK_CHUNK_SIZE);
+  }
   if (!rt) {
     error("JsParser :: error creating runtime");
-    return; /* XXX should return int or ptr! */
+    return;
   }
   JS_SetRuntimePrivate(rt, this);
 
-  /* Create a new context. */
-  cx = JS_NewContext(rt, STACK_CHUNK_SIZE);
-  /* if global_context does not have a value, end the program here */
   if (cx == NULL) {
     error("JsParser :: error creating context");
     return;
@@ -118,24 +128,42 @@ JsExecutionContext::~JsExecutionContext()
       auto &contexts = parser->contexts_;
       contexts.erase(std::remove(contexts.begin(), contexts.end(), cx), contexts.end());
     }
-    // A startup script can fail after starting a server. Retire its native
-    // receivers while their JS context is still valid.
-    while (!osc_receivers_.empty()) {
-      auto *receiver = osc_receivers_.back();
-      receiver->unbind_receiver();
-      receiver->env->rem_controller(receiver);
+    release_bindings_after(0);
+    while (!encoders_.empty()) {
+      auto *encoder = encoders_.begin()->first;
+      if (encoder->list)
+        encoder->screen->remove_encoder(encoder);
+      else
+        delete encoder;
     }
-    while (!controller_listeners_.empty())
-      delete controller_listeners_.back();
-    if (obj) {
+    if (!layers_.empty()) {
       JsRequestScope request(cx);
-      if (request)
-        JS_ClearScope(cx, obj);
+      if (request) {
+        for (auto &entry : layers_)
+          JS_RemoveRoot(cx, &entry.second.wrapper);
+      }
+      layers_.clear();
     }
+    audio_collectors_.clear();
+    // Destroying the runtime's last context collects its now-unrooted global.
+    if (!JS_GetContextThread(cx))
+      JS_SetContextThread(cx);
     JS_DestroyContext(cx);
   }
   if (rt)
     JS_DestroyRuntime(rt);
+}
+
+void JsExecutionContext::release_bindings_after(std::uint64_t generation)
+{
+  // Stop receivers before the callbacks they own, while the context is valid.
+  while (!osc_receivers_.empty() && osc_receivers_.back().generation > generation) {
+    auto *receiver = osc_receivers_.back().object;
+    receiver->unbind_receiver();
+    receiver->env->rem_controller(receiver);
+  }
+  while (!controller_listeners_.empty() && controller_listeners_.back().generation > generation)
+    delete controller_listeners_.back().object;
 }
 
 void JsExecutionContext::gc()
@@ -143,6 +171,37 @@ void JsExecutionContext::gc()
   JsRequestScope request(cx);
   if (request)
     JS_MaybeGC(cx);
+}
+
+bool JsExecutionContext::bind_layer(const std::shared_ptr<Layer> &layer, JSObject *wrapper)
+{
+  auto binding = layers_.emplace(layer.get(), LayerBinding{layer, wrapper}).first;
+  if (JS_AddNamedRoot(cx, &binding->second.wrapper, "FreeJ layer wrapper"))
+    return true;
+  layers_.erase(binding);
+  return false;
+}
+
+bool JsExecutionContext::bind_encoder(VideoEncoder *encoder, JSObject *wrapper)
+{
+  auto binding = encoders_.emplace(encoder, wrapper).first;
+  if (JS_AddNamedRoot(cx, &binding->second, "FreeJ video encoder wrapper")) {
+    encoder->script_owner_ = this;
+    return true;
+  }
+  encoders_.erase(binding);
+  return false;
+}
+
+void JsExecutionContext::forget_encoder(VideoEncoder *encoder)
+{
+  auto binding = encoders_.find(encoder);
+  JsRequestScope request(cx);
+  if (request) {
+    JS_SetPrivate(cx, binding->second, nullptr);
+    JS_RemoveRoot(cx, &binding->second);
+  }
+  encoders_.erase(binding);
 }
 
 bool JsExecutionContext::init_class() {
@@ -362,6 +421,18 @@ bool JsExecutionContext::init_class() {
 
 /////////////// JsParser ////////////////
 
+// A script may request reset while its native call and JS frames are live.
+class JsParser::EvaluationScope {
+public:
+  explicit EvaluationScope(JsParser &parser) : parser_(parser) {
+    ++parser_.evaluation_depth_;
+  }
+  ~EvaluationScope() { --parser_.evaluation_depth_; }
+
+private:
+  JsParser &parser_;
+};
+
 JsParser::JsParser(Context *env) : owner_(env) {
   if (!init())
     throw FreejError("Could not initialize the JavaScript interpreter");
@@ -371,9 +442,9 @@ JsParser::JsParser(Context *env) : owner_(env) {
 }
 
 JsParser::~JsParser() {
-  release_bindings();
   reset();
   delete global_runtime;
+  release_bindings();
   if (global_environment == owner_)
     global_environment = nullptr;
   func("JsParser::close()");
@@ -432,19 +503,122 @@ void JsParser::release_bindings() {
   shared_screens_.clear();
 }
 
+bool JsParser::own_layer(JSContext *cx, JSObject *object, Layer *layer) {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  try {
+    std::shared_ptr<Layer> owned(layer, [this](Layer *released) {
+      script_layers_.erase(released);
+      if (released->screen)
+        released->screen->rem_layer(released);
+      else
+        released->stop();
+      delete released;
+    });
+    script_layers_.emplace(layer, owned);
+    if (execution->bind_layer(owned, object))
+      return true;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+  }
+  JS_SetPrivate(cx, object, nullptr);
+  return false;
+}
+
+JSObject *JsParser::layer_object(JSContext *cx, Layer *layer, JSObject *parent) {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto binding = execution->layers_.find(layer);
+  if (binding != execution->layers_.end())
+    return binding->second.wrapper;
+
+  JSObject *wrapper = JS_NewObject(cx, layer->jsclass, nullptr, parent);
+  if (!wrapper || !JS_SetPrivate(cx, wrapper, layer))
+    return nullptr;
+
+  auto existing = script_layers_.find(layer);
+  if (existing != script_layers_.end()) {
+    try {
+      auto owned = existing->second.lock();
+      if (owned && !execution->bind_layer(owned, wrapper))
+        return nullptr;
+    } catch (const std::bad_alloc &) {
+      JS_ReportOutOfMemory(cx);
+      return nullptr;
+    }
+  }
+  return wrapper;
+}
+
+JSBool js_own_layer(JSContext *cx, JSObject *object, Layer *layer) {
+  JsParser *parser = js_get_parser(cx);
+  if (parser)
+    return parser->own_layer(cx, object, layer);
+  JS_SetPrivate(cx, object, nullptr);
+  delete layer;
+  return JS_FALSE;
+}
+
+JSObject *js_layer_object(JSContext *cx, Layer *layer, JSObject *parent) {
+  JsParser *parser = js_get_parser(cx);
+  return parser ? parser->layer_object(cx, layer, parent) : nullptr;
+}
+
+bool JsParser::own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder) {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  try {
+    return execution->bind_encoder(encoder, object);
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+}
+
+JSBool js_own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder) {
+  JsParser *parser = js_get_parser(cx);
+  return parser && parser->own_encoder(cx, object, encoder);
+}
+
+bool JsParser::own_audio_collector(JSContext *cx, const std::shared_ptr<AudioCollector> &collector) {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  try {
+    execution->audio_collectors_.push_back(collector);
+    // Each collector owns an input, while the PipeWire graph serves all shows.
+    collector->share_device();
+    return true;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+}
+
+std::shared_ptr<AudioCollector> JsParser::audio_collector(JSContext *cx,
+                                                        AudioCollector *collector) const {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  const auto &collectors = execution->audio_collectors_;
+  auto found = std::find_if(collectors.begin(), collectors.end(),
+      [collector](const auto &current) { return current.get() == collector; });
+  return found == collectors.end() ? nullptr : *found;
+}
+
 void JsParser::gc() {
+  if (console_)
+    console_->gc();
   JsExecutionContext *ecx = runtimes.begin();
   while (ecx) {
-    ecx->gc();
+    if (!ecx->retiring_)
+      ecx->gc();
     ecx = (JsExecutionContext *)ecx->next;
   }
+}
+
+std::size_t JsParser::runtime_count() const {
+  std::lock_guard<std::mutex> lock(contexts_mutex_);
+  return contexts_.size();
 }
 
 bool JsParser::init() {
   notice("Initializing %s", JS_GetImplementationVersion());
 
-  // create a global execution context (used to evaluate commands on the fly
-  // and for other internal operations
+  // Keep the native compatibility realm stable across engine resets.
   global_runtime = new JsExecutionContext(this);
   if (!global_runtime->obj) {
     delete global_runtime;
@@ -510,23 +684,93 @@ int JsParser::include(JSContext *cx, const char* jscript) {
   return res;
 }
 
-/* return lines read, or 0 on error */
+/* Return 1 on successful evaluation, or 0 on error. */
 int JsParser::open(const char* script_file) {
-  auto new_script = std::make_unique<JsExecutionContext>(this);
-  if (!new_script->obj)
+  ShowId id;
+  return open(script_file, id);
+}
+
+ShowId JsParser::open_show(const char *script_file) {
+  ShowId id;
+  open(script_file, id);
+  return id;
+}
+
+int JsParser::open(const char *script_file, ShowId &id) {
+  id = 0;
+  if (!script_file)
     return 0;
+  const ShowId new_id = next_show_id.fetch_add(1, std::memory_order_relaxed);
+  if (new_id > max_show_id) {
+    error("No more JavaScript show identifiers are available");
+    return 0;
+  }
   int ret;
   {
-    JsRequestScope request(new_script->cx);
-    if (!request)
+    EvaluationScope evaluation(*this);
+    auto new_script = std::make_unique<JsExecutionContext>(this);
+    if (!new_script->obj)
       return 0;
-    ret = open(new_script->cx, new_script->obj, script_file);
+    {
+      JsRequestScope request(new_script->cx);
+      if (!request)
+        return 0;
+      new_script->show_id_ = new_id;
+      new_script->set_name(script_file);
+      runtimes.append(new_script.get());
+      ret = open(new_script->cx, new_script->obj, script_file);
+    }
+    if (ret) {
+      id = new_id;
+      new_script.release();
+    }
   }
-  if (ret) {
-    new_script->set_name(script_file);
-    runtimes.append(new_script.release());
-  }
+  settle_script_changes();
   return ret;
+}
+
+ShowId JsParser::show_id(JSContext *cx) const {
+  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  return execution && execution->parser == this ? execution->show_id_ : 0;
+}
+
+bool JsParser::unload_show(ShowId id) {
+  if (!id)
+    return false;
+  for (auto *show = runtimes.begin(); show; show = static_cast<JsExecutionContext *>(show->next)) {
+    if (show->show_id_ != id)
+      continue;
+    if (show->retiring_)
+      return false;
+    show->retiring_ = true;
+    show_retirement_pending_ = true;
+    settle_script_changes();
+    return true;
+  }
+  return false;
+}
+
+void JsParser::settle_script_changes() {
+  if (owner_)
+    owner_->settle_script_changes();
+  else if (evaluation_depth_ == 0)
+    retire_shows();
+}
+
+void JsParser::retire_shows() {
+  if (!show_retirement_pending_)
+    return;
+  show_retirement_pending_ = false;
+  for (auto *show = runtimes.begin(); show;) {
+    auto *next = static_cast<JsExecutionContext *>(show->next);
+    if (show->retiring_) {
+      if (JS_IsRunning(show->cx))
+        show_retirement_pending_ = true;
+      else
+        delete show;
+    }
+    show = next;
+  }
 }
 
 int JsParser::open(JSContext *cx, JSObject *obj, const char* script_file) {
@@ -626,17 +870,25 @@ int JsParser::parse(const char *command) {
 
   func("JS parse: %s", command);
 
-  auto new_script = std::make_unique<JsExecutionContext>(this);
-  if (!new_script->obj)
-    return 0;
   {
-    JsRequestScope request(new_script->cx);
+    EvaluationScope evaluation(*this);
+    if (!console_) {
+      auto session = std::make_unique<JsExecutionContext>(this);
+      if (!session->obj)
+        return 0;
+      console_ = std::move(session);
+    }
+    JsRequestScope request(console_->cx);
     if (!request)
       return 0;
-    eval_res = evaluate(new_script->cx, new_script->obj, "parsed command", command, strlen(command));
+    const auto initial_bindings = console_->binding_generation_;
+    eval_res = evaluate(console_->cx, console_->obj, "parsed command", command, strlen(command));
+    if (!eval_res) {
+      JS_ClearPendingException(console_->cx);
+      console_->release_bindings_after(initial_bindings);
+    }
   }
-  if (eval_res)
-    runtimes.append(new_script.release());
+  settle_script_changes();
 
   func("JS parse result: %i", eval_res);
   return eval_res;
@@ -684,8 +936,8 @@ char* JsParser::readFile(FILE *file, int *len){
 }
 
 int JsParser::reset() {
-  JSContext *cx = NULL;
-  int i = 0;
+  int i = console_ ? 1 : 0;
+  console_.reset();
 
   JsExecutionContext *ecx = runtimes.begin();
   while (ecx) {
@@ -693,6 +945,8 @@ int JsParser::reset() {
     ecx = runtimes.begin();
     i++;
   }
+  reset_pending_ = false;
+  show_retirement_pending_ = false;
   return i;
 }
 

@@ -94,6 +94,9 @@ bool js_get_double(JSContext *cx, jsval value, jsdouble &result);
 bool js_get_string(JSContext *cx, jsval value, std::string &result);
 JSString *js_new_utf8_string(JSContext *cx, const char *text, size_t length);
 JSBool js_bind_shared_controller(JSContext *cx, JSObject *obj, const char *category, jsval *rval);
+JSBool js_own_layer(JSContext *cx, JSObject *object, Layer *layer);
+JSObject *js_layer_object(JSContext *cx, Layer *layer, JSObject *parent);
+JSBool js_own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder);
 void *js_get_native(JSContext *cx, jsval value, JSClass *base);
 
 class JsRequestScope {
@@ -197,8 +200,7 @@ JS(constructor_func) {                                                        \
                          JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);          \
     return JS_FALSE;                                                          \
   }                                                                           \
-  layer->data = instance;                                                     \
-  return JS_TRUE;							      \
+  return js_own_layer(cx, obj, layer);                                         \
 }
 /* this was removed from the error proccedure in the macro above:
    cx->newborn[GCX_OBJECT] = NULL;				       

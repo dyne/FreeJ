@@ -117,7 +117,7 @@ bool OscController::bind_receiver(JSContext *cx, JSObject *object) {
   if (!execution)
     return false;
   try {
-    execution->osc_receivers_.push_back(this);
+    execution->osc_receivers_.push_back({this, ++execution->binding_generation_});
   } catch (const std::bad_alloc &) {
     JS_ReportOutOfMemory(cx);
     return false;
@@ -134,7 +134,9 @@ void OscController::unbind_receiver() {
   if (!receiver_owner_)
     return;
   auto &receivers = receiver_owner_->osc_receivers_;
-  receivers.erase(std::find(receivers.begin(), receivers.end(), this));
+  receivers.erase(std::find_if(receivers.begin(), receivers.end(), [this](const auto &binding) {
+    return binding.object == this;
+  }));
   receiver_owner_ = nullptr;
   Controller::reset();
 }
@@ -234,7 +236,8 @@ int OscController::poll() {
 
 int OscController::dispatch() {
   int dispatched = 0;
-  while (dispatched < messages_per_poll && receiver_owner_ && env->can_poll_controller(*this)) {
+  while (dispatched < messages_per_poll && receiver_owner_ && !receiver_owner_->retiring_ &&
+         env->can_poll_controller(*this)) {
     Message message;
     {
       std::lock_guard<std::mutex> lock(messages_mutex_);

@@ -91,7 +91,8 @@ def fixture(args, name):
     home = directory / "home"
     plugins = home / ".freej" / "plugins"
     plugins.mkdir(parents=True)
-    shutil.copyfile(args.plugin, plugins / "brightness.so")
+    if args.plugin:
+        shutil.copyfile(args.plugin, plugins / "brightness.so")
     for script in HERE.glob("*.js"):
         shutil.copyfile(script, directory / script.name)
     png(directory / "base.png", WIDTH, HEIGHT, BASE)
@@ -244,10 +245,11 @@ def osc(args):
         osc_lifecycle(args)
 
 
-def osc_lifecycle(args):
-    for scenario in ("stop-restart", "self-removal", "reset", "quit"):
+def osc_lifecycle(args, scenarios=("stop-restart", "self-removal", "reset", "quit", "unload")):
+    for scenario in scenarios:
         directory, env = fixture(args, f"osc-{scenario}")
-        if scenario != "reset":
+        observed_frames = args.observer and scenario != "reset"
+        if observed_frames:
             observe(env, args, "video")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
             peer.settimeout(5)
@@ -283,7 +285,8 @@ def osc_lifecycle(args):
                     address = ready(route)
                     peer.sendto(osc_packet("/packet", "i", struct.pack(">i", 128)), address)
 
-            status, lines = run_freej(args, directory, env, "osc-lifecycle.js", debug=3,
+            script = "osc-unload-driver.js" if scenario == "unload" else "osc-lifecycle.js"
+            status, lines = run_freej(args, directory, env, script, debug=3,
                                        after_start=exercise)
 
         require(status == 1 and f"replay: OSC {scenario} complete" in lines,
@@ -296,11 +299,11 @@ def osc_lifecycle(args):
         if scenario == "stop-restart":
             counts = lines_at(lines, "replay: batch ")
             require(counts == ["32", "64"], f"{scenario}: wrong per-frame or stopped count: {counts}")
-        if scenario in ("self-removal", "reset"):
+        if scenario in ("self-removal", "reset", "unload"):
             require(lines_at(lines, "replay: replacement ") == ["128"],
                     f"{scenario}: receiver did not release its port and run again")
         frames = None
-        if scenario != "reset":
+        if observed_frames:
             frames = len((directory / "presentations.txt").read_text().splitlines())
             require(frames >= 6, f"{scenario}: rendering did not advance after the first callback")
         json_file(directory / "osc-check.json", {"scenario": scenario, "first_admitted": 128,
