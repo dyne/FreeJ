@@ -17,7 +17,9 @@ printf '2.0.1\n' > freej-2.0.1/VERSION
 tar czf packages/freej-2.0.1.tar.gz freej-2.0.1
 for profile in static compatibility; do
     printf 'profile=%s\nVersion: 2.0.1\n' "$profile" > stage/lib/pkgconfig/freej.pc
-    tar -C stage -czf "packages/freej-2.0.1-linux-amd64-$profile.tar.gz" .
+    variant=$profile
+    if [[ $profile == compatibility ]]; then variant=shared; fi
+    tar -C stage -czf "packages/freej-2.0.1-linux-amd64-$variant.tar.gz" .
 done
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
@@ -43,6 +45,7 @@ test -f published
 grep -Fq 'fix: preserve frames' notes
 grep -Fq 'Changes by @contributor in #42' notes
 test "$(wc -l < packages/SHA256SUMS)" -eq 3
+grep -Fq '  freej-2.0.1-linux-amd64-shared.tar.gz' packages/SHA256SUMS
 git tag v2.0.1 HEAD^
 if bash "$script" v2.0.0 2.0.1 packages; then exit 1; fi
 echo 'Passed release asset, notes, draft recovery, and conflicting tag checks.'
