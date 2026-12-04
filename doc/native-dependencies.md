@@ -1,9 +1,9 @@
 # Native Linux dependency map
 
-The Debian 13 amd64 compatibility build uses the [historical reference SDK](legacy-reference.md).
-Its feature and device observations are in the [capability ledger](capabilities.md).
-The archive SDK below supplies the same dependency families to individual
-link consumers. It lets link checks select explicit archive paths for each Linux profile.
+The [native profile recipes](native-profiles.md) select the current Linux
+SDKs. The archive recipes below also reproduce the dependency probes for
+the [historical Autoconf build](legacy-reference.md). Its feature and
+device observations are in the [capability ledger](capabilities.md).
 
 ## Active link inputs
 
@@ -23,7 +23,7 @@ Staging only rewrites absolute prefixes in Debian pkg-config files.
 | SDL3_ttf 3.2.2 | `text_layer.cpp` uses TrueType rasterization on SDL3 surfaces. | FreeType and its codec dependencies. Fonts are runtime files. | SDL_ttf release `LICENSE.txt` and FreeType package copyright |
 | S-Lang 2.3.3 and bundled slw | `console_ctrl.cpp` uses `SLangConsole`, whose implementation calls `SLang_init_tty`, `SLkp` and `SLsmg` functions. | Debian S-Lang archive with libdl/libm. The bundled slw archive also uses FreeJ's Entry, Linklist and logging objects plus the C++ runtime and pthreads. The interactive console uses a terminal and terminfo. | S-Lang package copyright and `lib/slw/COPYING` |
 | Bundled CCVT | YUV conversion entry points such as `ccvt_420p_bgr32`, with a portable C path. | The Make graph builds `libccvt.a` for the video, capture and encoding paths. | `lib/ccvt/COPYING` |
-| Bundled SpiderMonkey, JavaScript 1.8 | `jsparser.cpp` uses the older JSAPI `JS_NewRuntime`, `JS_NewContext` and `JS_EvaluateScript`. | `--enable-static-mozjs` builds the PIC archive in the reference with GCC 12. C++ runtime, libm, libdl and pthreads close the consumer link. Configure's system alternatives probe the old `mozilla-js >= 1.9` API and, where needed, its xul embedding metadata. No compatible system variant was selected. | `lib/javascript/README.html` and MPL/GPL/LGPL source banners |
+| SpiderMonkey from Firefox Release 161.0.1 | `jsparser.cpp` hosts the standalone JSAPI on its script owner thread. | The [engine lock](../tests/mozjs-probe/engine.lock) pins the source and build tools. Compatibility links the staged `libmozjs-161.so`. Strict-static groups the packaged engine, Rust and pure-virtual support archives with the pinned native closure. | Mozilla's build and source license notices are installed under `share/doc/freej/spidermonkey`. |
 | FFmpeg 7.1.5 | `src/media/movie_decoder.cpp` uses libavformat, libavcodec, libavutil, libswscale and libswresample. | The [pinned movie SDK](../tests/movie-linux-sdk.lock) builds shared or static decoder libraries. Movies are runtime assets. | FFmpeg source notices |
 | Ogg 1.3.5, Vorbis/Vorbisenc 1.3.7, Theora 1.2.0alpha1 | `theorautils.cpp` uses `ogg_stream_init`, `vorbis_encode_init` and the legacy `theora_encode_init` API. | Debian archives. Vorbisenc uses Vorbis, Ogg and libm. The legacy Theora wrapper uses Ogg and libm. This build of the Theora decoder includes Cairo telemetry references that are reached through libshout. | Xiph package copyrights |
 | libshout 2.4.6 with Speex 1.2.1 | `shouter.cpp` and encoder paths use `shout_open` and Xiph streams. | The static link uses the Xiph libraries, Speex, OpenSSL, zlib, Zstd, pthreads, libdl and libm. It also needs the Cairo closure for Theora decoder telemetry, which is missing from the `shout.pc` closure. Streaming needs a separately configured Icecast endpoint. | libshout, Xiph, Speex, OpenSSL, zlib and Zstd package copyrights |
@@ -75,7 +75,7 @@ Use the optional SDK's source notices and Debian package copyright records for
 any selection. The optional entries have no local archive recipe, patches or
 redistribution bundle unless noted above.
 
-## Reproduce the archive and compatibility checks
+## Reproduce the historical Autoconf archive checks
 
 Build-only tools on the recorded host were GCC/G++ 12.4.0-5 from the historical
 SDK, Autoconf 2.72, Automake 1.17, Libtool 2.5.4, binutils 2.44, Make 4.4.1,
@@ -97,15 +97,15 @@ python3 tests/legacy-linux-sdk.py "$work/reference"
 python3 tests/native-linux-archives.py "$work/archives" --reference-sdk "$work/reference"
 ```
 
-On the historical reference checkout, use `tests/freej-build-test.sh --enable-static-mozjs`
-to build, run CTest, and stage the compatibility binary. Take
-`compat_build` from the printed artifact directory's `build` subdirectory.
-Use the running X11 or Xvfb display for the archive checks.
+Build and stage the [historical reference recipe](legacy-reference.md) at
+commit `20409a23c250e29dd393227562a875c346bd2b87`. Set `reference_source`
+to that checkout and `compat_build` to the artifact directory's `build`
+subdirectory. Use a running X11 or Xvfb display.
 
 ```sh
 python3 tests/check-native-linux-archives.py "$work/checks" \
     --reference-sdk "$work/reference" --archive-sdk "$work/archives" \
-    --compat-build "$compat_build" --x11-display "$DISPLAY"
+    --reference-source "$reference_source" --compat-build "$compat_build" --x11-display "$DISPLAY"
 ```
 
 `checks.json` retains the pkg-config results, exact compile/link commands,

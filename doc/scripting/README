@@ -1,5 +1,9 @@
 README for jsdoc.pl
 
+For the language, host functions and Promise scheduling used by current
+shows, see ../scripting-contracts.md. The runnable scene is
+scripts/javascript/examples/modern-show.js in the FreeJ checkout.
+
 jsdoc.pl is a script that produces javadoc-style documentation from well-formed 
 JavaScript sourcefiles. At the moment, this means it supports sourcefiles where 
 all functions are mapped to a class using prototype-based inheritance. 

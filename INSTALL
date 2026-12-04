@@ -8,13 +8,15 @@ Set up the pinned compiler, SDKs and Bash environment from doc/native-profiles.m
 
 With the SDK environment configured:
 
-    cmake -S . -B build -G Ninja -DFREEJ_NATIVE_PROFILE=compatibility
+    cmake -S . -B build -G Ninja -DFREEJ_NATIVE_PROFILE=compatibility \
+        -DFREEJ_MOZJS_OBJDIR="$work/mozjs/obj"
     cmake --build build --parallel
     ctest --test-dir build --output-on-failure
     cmake --install build
 
-CMake 3.24 or newer is required. The build uses the bundled SpiderMonkey
-interpreter. Configure with -DCMAKE_INSTALL_PREFIX=/path/to/freej to choose
+CMake 3.24 or newer and a C++20 compiler are required. The build uses
+SpiderMonkey from the pinned Firefox release. Configure with
+-DCMAKE_INSTALL_PREFIX=/path/to/freej to choose
 an install prefix, and use DESTDIR to stage it. The installed freej.pc records
 the selected profile and capabilities. CMake uses ccache if available and
 respects explicitly selected compiler launchers. Disable automatic ccache
@@ -54,7 +56,7 @@ from the compatibility environment on the loader path.
     pkg-config --variable=capabilities freej
     read -r -a engine_cflags <<< "$(pkg-config --cflags freej)"
     read -r -a engine_libs <<< "$(pkg-config --libs freej)"
-    "$CXX" -DNDEBUG "${engine_cflags[@]}" -c "$repo/tests/native-profile-factory.cpp" -o "$scratch/factory.o"
+    "$CXX" -std=c++20 -DNDEBUG "${engine_cflags[@]}" -c "$repo/tests/native-profile-factory.cpp" -o "$scratch/factory.o"
     "$CXX" "$scratch/factory.o" "${engine_libs[@]}" -o "$scratch/factory"
     LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" SDL_VIDEODRIVER=dummy "$scratch/factory"
 

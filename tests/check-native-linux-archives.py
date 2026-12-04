@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the archive dependencies used by the Linux compatibility build."""
+"""Exercise the archive dependencies of the historical Autoconf Linux build."""
 
 import argparse
 from dataclasses import dataclass
@@ -347,7 +347,7 @@ def check(case, work, args, steps, env, prefixes, libdirs, bundled):
         metadata["privateModules"] = {"names": case.private_modules, "linkFlags": out.strip()}
         libs.extend(shlex.split(out))
 
-    repo = Path(__file__).resolve().parent.parent
+    repo = args.reference_source
     includes = [prefix / "include" for prefix in prefixes]
     includes += [args.archive_sdk / "debian/usr/include/x86_64-linux-gnu",
                  args.reference_sdk / "debian/usr/include/SDL",
@@ -410,12 +410,16 @@ def main():
     parser.add_argument("output", type=Path, help="new directory for probes and evidence")
     parser.add_argument("--reference-sdk", type=Path, required=True)
     parser.add_argument("--archive-sdk", type=Path, required=True)
+    parser.add_argument("--reference-source", type=Path, required=True,
+                        help="historical Autoconf source checkout from doc/legacy-reference.md")
     parser.add_argument("--compat-build", type=Path, required=True)
     parser.add_argument("--x11-display", required=True)
     parser.add_argument("--only", nargs="+", choices=[case.name for case in CONSUMERS])
     args = parser.parse_args()
-    for path in ("output", "reference_sdk", "archive_sdk", "compat_build"):
+    for path in ("output", "reference_sdk", "archive_sdk", "reference_source", "compat_build"):
         setattr(args, path, getattr(args, path).resolve())
+    if not (args.reference_source / "lib/javascript/jsapi.h").is_file():
+        parser.error("--reference-source must contain the historical SpiderMonkey headers")
     args.output.mkdir()
     prefixes = [*sorted((args.archive_sdk / "prefixes").iterdir()), args.reference_sdk / "ffmpeg",
                 args.archive_sdk / "debian/usr", args.reference_sdk / "debian/usr"]

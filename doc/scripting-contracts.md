@@ -1,9 +1,70 @@
-# Scripting contract inventory
+# FreeJ scripting contracts
+
+## Writing a show
+
+Both Linux profiles use SpiderMonkey from Firefox Release 161.0.1. Show
+files and console commands can use `let` and `const`, destructuring, arrow
+functions, template literals, optional chaining, nullish coalescing,
+`BigInt`, `Intl` and Promises. FreeJ supplies the host functions and
+objects. Browser and Node APIs such as `document`, `fetch`, `setTimeout`,
+`require` and `process` are outside the embedding. Show files are classic
+scripts; load shared definitions with `include(path)`.
+
+Use `freej -j show.js`, a positional `.js` file, or the interactive
+console. FreeJ evaluates `include` in the current realm, looking first
+from the working directory and then in its compiled script library.
+`GeometryLayer`, `ImageLayer`, `Layer` and `Screen` expose the scene.
+Configure it with `add_layer`, `set_fps`, `set_clear_all`, `run` and
+`quit`. Layer dimensions and coordinates are numeric properties. Check
+`freej -v` and the selected package's capabilities for optional effects,
+controllers, audio and capture. The two profiles select their established
+frei0r providers. [Native profiles](native-profiles.md)
+
+The [modern example](../scripts/javascript/examples/modern-show.js) draws
+and moves a panel over 24 frames, then prints `Modern show rendered 24
+frames` from its Promise reaction. Run it from a checkout using the binary from
+either profile:
+
+```bash
+SDL_VIDEODRIVER=dummy freej -c -D 1 -s 80x60 -j scripts/javascript/examples/modern-show.js
+```
+
+Set `freej` on PATH and, for the compatibility build, keep the configured
+runtime libraries on the loader path. Omit `SDL_VIDEODRIVER=dummy` to
+view the scene on a supported display. FreeJ's scripted startup quit
+returns process status 1. In a release package the same file is under
+`share/doc/freej/scripts/javascript/examples/modern-show.js`.
+
+### Promise checkpoints
+
+FreeJ takes a checkpoint after the outer script evaluation and on frame
+turns. A checkpoint dequeues up to two FIFO jobs. A reaction queued by a
+reaction joins the tail. Longer chains can continue on a later frame.
+Nested `run()` calls while a script or reaction is executing can present
+frames and dispatch native callbacks. They leave the next Promise
+checkpoint to the outer caller. FreeJ enters each reaction's own realm
+and discards jobs that belong to a retiring show. Use synchronous
+evaluation or arrange a frame turn when work needs to progress after the
+current checkpoint.
+
+### Observable differences from the bundled engine
+
+The console and each top-level show have separate global state and
+share the managed engine. The console retains definitions until reset.
+Tests exercise native and script argument handling, recovery after
+malformed files, and continued input dispatch after a callback throws.
+`use()` reports a catchable failure for script-object creation. Use
+`include()` for shared code. The JS `gc()` compatibility function
+is a stub. Direct native JSAPI clients use C++20 and the owner callback
+described in the [embedding notes](spidermonkey-port.md).
+
+## Historical baseline inventory
 
 Baseline: `df22700f1d1731a7224f61d9cb5bfaf4918e5f3f` (2026-12-03),
 bundled SpiderMonkey, Linux compatibility and static Release profiles. This
 inventory separates assertions in existing fixtures from paths that still need
-coverage. An example's presence does not establish that it runs.
+coverage. The baseline descriptions below keep their original engine and
+fixture context.
 
 The registration sources are `src/jsparser.cpp` (`init_class`),
 `src/context_js.cpp` (`global_functions`), and `src/include/jsparser_data.h`;
@@ -131,7 +192,7 @@ probe needed temporary linker output on `/tmp` because the workspace had less
 free space than its approximately 50 MiB executable; that temporary executable
 was removed after recording its digest and output. Production builds were reused.
 
-## Current focused verification
+## Historical focused verification
 
 Both cached builds point at this source checkout, use GCC 12, retain their
 pinned SDK paths and reported no build work. Run in the selected profile's

@@ -30,6 +30,8 @@ fi
 
 gcc="$work/legacy/gcc12/usr/bin/gcc-12"
 gxx="$work/legacy/gcc12/usr/bin/g++-12"
+tests/mozjs-linux-sdk.sh "$work/mozjs" "$work/legacy/gcc12" \
+    2>&1 | tee "$work/logs/mozjs-sdk.log"
 sdl_args=()
 if [[ $profile == static ]]; then
     archive_usr=$work/archives/debian/usr

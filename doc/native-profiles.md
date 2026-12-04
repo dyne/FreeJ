@@ -54,6 +54,30 @@ static package. Use the external-effect show
 replay for compatibility and the installed static stage check below for
 the built-in effects.
 
+### Native SDK transition
+
+The shared package uses the SONAME `libfreej.so.1`. Rebuild C++ clients
+against the new headers and relink them. The old `libfreej.so.0` ABI used
+different `Context` and script object layouts and exported the legacy
+SpiderMonkey API. Keep binaries linked to `libfreej.so.0` with their
+original library and SDK. Rebuild consumers of the static archive too.
+The installed `freej.h` and `freej_plugin.h` C headers and the frei0r
+plugin interface retain their existing definitions.
+
+Use C++20 with the system C++ runtime from Debian 13 amd64. The tested
+compiler is GCC/G++ 12.4.0 from the native SDK. The installed `freej.pc`
+includes the pinned JSAPI headers and `XP_UNIX`, exposes the ABI generation
+as `abi_version`, and reports the engine release as `spidermonkey_version`.
+Use the native dependency development SDKs from the corresponding profile
+when compiling against FreeJ. The static package supplies its link archives
+and emits the full grouped link with both `pkg-config --cflags --libs freej`
+and `pkg-config --static --cflags --libs freej`.
+
+Native JSAPI clients use `JsParser::with_owner` for direct access to
+SpiderMonkey and manage their roots within that callback. The embedding
+notes describe the ownership rules and synchronous entry points.
+[SpiderMonkey embedding guide](spidermonkey-port.md)
+
 ## Build selections
 
 CMake defaults to `-DFREEJ_NATIVE_PROFILE=compatibility`. This profile
@@ -90,6 +114,7 @@ python3 tests/native-linux-archives.py "$archives" --reference-sdk "$legacy" --s
 python3 tests/native-static-sdk.py "$native" --archive-sdk "$archives" --reference-sdk "$legacy"
 gcc="$legacy/gcc12/usr/bin/gcc-12"
 gxx="$legacy/gcc12/usr/bin/g++-12"
+tests/mozjs-linux-sdk.sh "$work/mozjs" "$legacy/gcc12"
 CC="$gcc" CXX="$gxx" tests/pipewire-linux-sdk.sh "$work/pipewire"
 CC="$gcc" CXX="$gxx" tests/sdl-linux-sdk.sh compatibility "$work/sdl-compat"
 archive_usr="$archives/debian/usr"
@@ -100,6 +125,21 @@ read -r _ frei0r_url < <(tail -n 1 tests/native-ci.lock)
 curl -fL "$frei0r_url" -o "$work/frei0r.tar.gz"
 tests/frei0r-linux-sdk.sh "$work/frei0r.tar.gz" "$work/effects"
 ```
+
+Both profiles use the standalone engine from Firefox Release 161.0.1. The
+engine recipe verifies the Firefox, Rust 1.95.0 and cbindgen 0.29.4 archives
+against the lock before extraction. It builds with GCC 12.4.0, GNU Make,
+Python 3, m4, LLVM objdump and zlib development headers. Set
+`FREEJ_MOZJS_DOWNLOAD_CACHE` to a directory of existing input archives to
+reuse them by checksum. The build uses ccache when available.
+
+The compatibility package installs `libmozjs-161.so` beside
+`libfreej.so.1`. FreeJ uses relative loader paths within the package
+and the compatibility profile's external runtime libraries from the SDK or
+system. The static package includes the engine, Rust and pure-virtual
+support archives with the profile's link group. The Mozilla license texts,
+source lock and patch ship under `share/doc/freej/spidermonkey`.
+[Engine lock](../tests/mozjs-probe/engine.lock)
 
 Both profiles use [FFmpeg 7.1.5](https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz)
 for movie decoding. The [movie SDK lock](../tests/movie-linux-sdk.lock)
@@ -142,6 +182,7 @@ export CC="$legacy/gcc12/usr/bin/gcc-12"
 export CXX="$legacy/gcc12/usr/bin/g++-12"
 export CFLAGS="-O2 -DNDEBUG" CXXFLAGS="-O2 -DNDEBUG"
 export CPPFLAGS="-I$debian/include" LDFLAGS="-L$debian_lib"
+export FREEJ_MOZJS_OBJDIR="$work/mozjs/obj"
 export PKG_CONFIG_PATH="$work/sdl-compat/sdk/lib/pkgconfig:$work/movie-compat/sdk/lib/pkgconfig:$work/pipewire/sdk/lib/pkgconfig:$debian_lib/pkgconfig"
 export LD_LIBRARY_PATH="$work/sdl-compat/sdk/lib:$work/movie-compat/sdk/lib:$work/pipewire/sdk/lib:$debian_lib"
 tests/freej-build-test.sh -DFREEJ_NATIVE_PROFILE=compatibility

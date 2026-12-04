@@ -3,6 +3,8 @@ libdir=@FREEJ_PC_LIBDIR@
 includedir=@FREEJ_PC_INCLUDEDIR@
 profile=@FREEJ_NATIVE_PROFILE@
 capabilities=@FREEJ_CAPABILITIES@
+abi_version=@FREEJ_LIBRARY_ABI@
+spidermonkey_version=@FREEJ_MOZJS_VERSION@
 
 Name: freej
 Description: FreeJ vision mixer library
