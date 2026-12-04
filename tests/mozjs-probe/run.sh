@@ -79,6 +79,7 @@ for shape in shared static; do
 
     "${run[@]}" "$scripts/smoke.js"
     "${run[@]}" --ownership
+    "${run[@]}" --scheduling
     "${run[@]}" --compile-only "$scripts/compile-throws.js"
     status=0
     "${run[@]}" --compile-only "$scripts/compile-invalid.js" \

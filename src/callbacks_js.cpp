@@ -22,253 +22,142 @@
  *
  */
 
-#include <signal.h>
-#include <config.h>
-#include <jutils.h>
-#include <errno.h>
-#include <math.h>
+#include <callbacks_js.h>
+#include <jsparser.h>
+#include <jsparser_data.h>
+#include <js/ErrorReport.h>
+#include <js/String.h>
+#include <js/StableStringChars.h>
+
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <limits>
 #include <new>
 
-#include <jsapi.h> // spidermonkey header
-
-// include exception messags
-#include <callbacks_js.h>
-
-#include <jsparser.h>
-#include <jsparser_data.h>
-#include <jsstr.h>
-
-JSErrorFormatString jsFreej_ErrorFormatString[JSFreejErr_Limit] = {
-#if JS_HAS_DFLT_MSG_STRINGS
-#define MSG_DEF(name, number, count, exception, format) \
-    { format, count } ,
-#else
-#define MSG_DEF(name, number, count, exception, format) \
-    { NULL, count } ,
-#endif
-#include "jsfreej.msg"
-#undef MSG_DEF
-};
-
-const JSErrorFormatString *
-JSFreej_GetErrorMessage(void *userRef, const char *locale, const uintN errorNumber)
-{
-    if ((errorNumber > 0) && (errorNumber < JSFreejErr_Limit))
-        return &jsFreej_ErrorFormatString[errorNumber];
-    else
-        return NULL;
-}
-
-// Retain the old signal entry points for native callers. Script interruption
-// is owned by JsParser::stop(), which targets the parser's execution contexts.
+const JSClassOps freej_wrapper_ops = {};
 bool stop_script;
 void js_sigint_handler(int) { stop_script = true; }
 
-#if defined JSOPTION_NATIVE_BRANCH_CALLBACK
-JSBool js_static_branch_callback(JSContext *cx, JSScript *script)
-#else
-JSBool js_static_branch_callback(JSContext *cx)
-#endif
-{
-  auto *parser = static_cast<JsParser *>(JS_GetContextPrivate(cx));
-#if defined JSOPTION_NATIVE_BRANCH_CALLBACK
-  return !parser || parser->branch_callback(cx, script);
-#else
-  return !parser || parser->branch_callback(cx, nullptr);
-#endif
-}
-
-JsRequestScope::JsRequestScope(JSContext *cx)
-    : cx_(cx), attached_(cx && JS_GetContextThread(cx) == 0) {
-  if (attached_ && JS_SetContextThread(cx_) == -1)
-    cx_ = nullptr;
-  if (cx_)
-    JS_BeginRequest(cx_);
-}
-
-JsRequestScope::~JsRequestScope() {
-  if (cx_) {
-    JS_EndRequest(cx_);
-    if (attached_)
-      JS_ClearContextThread(cx_);
-  }
+JsExecutionContext *js_execution(JSContext *cx) {
+    auto *realm = JS::GetCurrentRealmOrNull(cx);
+    return realm ? static_cast<JsExecutionContext *>(JS::GetRealmPrivate(realm)) : nullptr;
 }
 
 JsParser *js_get_parser(JSContext *cx) {
-  auto *parser = static_cast<JsParser *>(JS_GetContextPrivate(cx));
-  if (!parser)
-    JS_ReportError(cx, "FreeJ callback has no script parser");
-  return parser;
+    auto *execution = js_execution(cx);
+    if (!execution) {
+        JS_ReportErrorASCII(cx, "FreeJ callback has no owning execution");
+        return nullptr;
+    }
+    return execution->owner_parser();
 }
 
 Context *js_get_owner(JSContext *cx) {
-  JsParser *parser = js_get_parser(cx);
-  if (!parser)
-    return nullptr;
-  Context *owner = parser->owner();
-  if (!owner)
-    JS_ReportError(cx, "FreeJ callback has no owning engine");
-  return owner;
+    auto *parser = js_get_parser(cx);
+    return parser ? parser->owner() : nullptr;
 }
 
-bool js_get_int(JSContext *cx, jsval value, jsint &result) {
-  jsdouble number;
-  if (!js_get_double(cx, value, number))
-    return false;
-
-  // Match JS_ValueToInt32's rounding, checking the rounded value before casting.
-  const jsdouble rounded = floor(number + 0.5);
-  if (!(rounded >= std::numeric_limits<jsint>::min() &&
-        rounded <= std::numeric_limits<jsint>::max())) {
-    JS_ReportError(cx, "number is outside the integer range");
-    return false;
-  }
-  result = static_cast<jsint>(rounded);
-  return true;
+bool js_static_branch_callback(JSContext *cx) {
+    auto *execution = js_execution(cx);
+    return !execution || execution->owner_parser()->branch_callback(cx, nullptr);
 }
 
-bool js_get_double(JSContext *cx, jsval value, jsdouble &result) {
-  if (!JSVAL_IS_NUMBER(value)) {
-    JS_ReportError(cx, "argument is not a number");
-    return false;
-  }
-  if (!JS_ValueToNumber(cx, value, &result))
-    return false;
-  if (!std::isfinite(result)) {
-    JS_ReportError(cx, "argument must be a finite number");
-    return false;
-  }
-  return true;
+JSObject *js_new_wrapper(JSContext *cx, const JSClass *clasp) {
+    JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
+    JS::RootedValue constructor(cx), prototype(cx);
+    if (!JS_GetProperty(cx, global, clasp->name, &constructor) || !constructor.isObject())
+        return nullptr;
+    JS::RootedObject ctor(cx, &constructor.toObject());
+    if (!JS_GetProperty(cx, ctor, "prototype", &prototype) || !prototype.isObject())
+        return nullptr;
+    JS::RootedObject proto(cx, &prototype.toObject());
+    return JS_NewObjectWithGivenProto(cx, clasp, proto);
 }
 
-bool js_get_string(JSContext *cx, jsval value, std::string &result) {
-  if (!JSVAL_IS_STRING(value)) {
-    JS_ReportError(cx, "argument is not a string");
-    return false;
-  }
-  JSString *str = JSVAL_TO_STRING(value);
-  const jschar *chars = JS_UndependString(cx, str);
-  if (!chars)
-    return false;
-  const size_t length = JS_GetStringLength(str);
-
-  // Encode locally without changing how the bundled engine reads C strings.
-  try {
-    result.clear();
-    result.reserve(length);
-    for (size_t i = 0; i < length; ++i) {
-      uint32 codepoint = chars[i];
-      if (codepoint >= 0xD800 && codepoint <= 0xDFFF) {
-        if (codepoint >= 0xDC00 || i + 1 == length ||
-            chars[i + 1] < 0xDC00 || chars[i + 1] > 0xDFFF) {
-          JS_ReportError(cx, "string contains an unpaired UTF-16 surrogate");
-          return false;
-        }
-        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (chars[++i] - 0xDC00);
-      }
-      uint8 bytes[6];
-      const int count = js_OneUcs4ToUtf8Char(bytes, codepoint);
-      result.append(reinterpret_cast<const char *>(bytes), count);
+bool js_get_int(JSContext *cx, JS::Value value, int32_t &result) {
+    double number;
+    if (!js_get_double(cx, value, number))
+        return false;
+    double rounded = std::floor(number + 0.5);
+    if (rounded < std::numeric_limits<int32_t>::min() || rounded > std::numeric_limits<int32_t>::max()) {
+        JS_ReportErrorASCII(cx, "number is outside the integer range");
+        return false;
     }
-  } catch (const std::bad_alloc &) {
-    JS_ReportOutOfMemory(cx);
-    return false;
-  }
-  return true;
+    result = static_cast<int32_t>(rounded);
+    return true;
+}
+
+bool js_get_double(JSContext *cx, JS::Value value, double &result) {
+    if (!value.isNumber()) {
+        JS_ReportErrorASCII(cx, "argument is not a number");
+        return false;
+    }
+    result = value.toNumber();
+    if (!std::isfinite(result)) {
+        JS_ReportErrorASCII(cx, "argument must be a finite number");
+        return false;
+    }
+    return true;
+}
+
+bool js_get_string(JSContext *cx, JS::Value value, std::string &result) {
+    if (!value.isString()) {
+        JS_ReportErrorASCII(cx, "argument is not a string");
+        return false;
+    }
+    JS::RootedString string(cx, value.toString());
+    JS::Rooted<JSLinearString *> linear(cx, JS_EnsureLinearString(cx, string));
+    if (!linear)
+        return false;
+    JS::AutoStableStringChars chars(cx);
+    if (!chars.initTwoByte(cx, string))
+        return false;
+    const auto text = chars.twoByteRange();
+    for (size_t i = 0; i < text.length(); ++i) {
+        char16_t c = text[i];
+        if (c >= 0xd800 && c <= 0xdfff &&
+            (c >= 0xdc00 || ++i == text.length() || text[i] < 0xdc00 || text[i] > 0xdfff)) {
+            JS_ReportErrorASCII(cx, "string contains an unpaired UTF-16 surrogate");
+            return false;
+        }
+    }
+    auto bytes = JS_EncodeStringToUTF8(cx, string);
+    if (!bytes)
+        return false;
+    try {
+        result.assign(bytes.get(), JS::GetDeflatedUTF8StringLength(linear));
+        return true;
+    } catch (const std::bad_alloc &) {
+        JS_ReportOutOfMemory(cx);
+        return false;
+    }
 }
 
 JSString *js_new_utf8_string(JSContext *cx, const char *text, size_t length) {
-  if (!text || length == 0)
-    return JS_NewStringCopyN(cx, "", 0);
-  try {
-    std::vector<jschar> chars;
-    chars.reserve(length);
-    while (length) {
-      uint32_t codepoint = SDL_StepUTF8(&text, &length);
-      if (codepoint == 0) {
-        ++text;
-        --length;
-      }
-      if (codepoint > 0xFFFF) {
-        codepoint -= 0x10000;
-        chars.push_back(static_cast<jschar>(0xD800 + (codepoint >> 10)));
-        codepoint = 0xDC00 + (codepoint & 0x3FF);
-      }
-      chars.push_back(static_cast<jschar>(codepoint));
+    return JS_NewStringCopyUTF8N(cx, JS::UTF8Chars(text ? text : "", length));
+}
+
+void js_report_exception(JSContext *cx) {
+    if (!JS_IsExceptionPending(cx))
+        return;
+    JS::ExceptionStack exception(cx);
+    JS::ErrorReportBuilder report(cx);
+    if (JS::StealPendingExceptionStack(cx, &exception) &&
+        report.init(cx, exception, JS::ErrorReportBuilder::NoSideEffects))
+    {
+        const auto *error = report.report();
+        if (error->filename)
+            ::error("script error in %s:%u", error->filename.c_str(), error->lineno);
+        JS::PrintError(stderr, report, false);
     }
-    return JS_NewUCStringCopyN(cx, chars.data(), chars.size());
-  } catch (const std::bad_alloc &) {
-    JS_ReportOutOfMemory(cx);
-    return nullptr;
-  }
+    JS_ClearPendingException(cx);
 }
 
-char *js_get_string(jsval val) {
-  if (JSVAL_IS_STRING(val))
-    return JS_GetStringBytes(JSVAL_TO_STRING(val));
-  error("argument is not a string");
-  return nullptr;
-}
-
-jsint js_get_int(jsval val) {
-  if (JSVAL_IS_NUMBER(val)) {
-    jsdouble rounded = floor(js_get_double(val) + 0.5);
-    if (rounded >= std::numeric_limits<jsint>::min() &&
-        rounded <= std::numeric_limits<jsint>::max())
-      return static_cast<jsint>(rounded);
-  }
-  error("argument is not an integer");
-  return 0;
-}
-
-jsdouble js_get_double(jsval val) {
-  if (JSVAL_IS_INT(val))
-    return JSVAL_TO_INT(val);
-  if (JSVAL_IS_DOUBLE(val))
-    return *JSVAL_TO_DOUBLE(val);
-  error("argument is not a number");
-  return 0.0;
-}
-
-void js_error_reporter(JSContext* Context, const char *Message, JSErrorReport *Report) {
-::func("JS Error Reporter called");
-  if(Report->filename)
-    ::error("script error in %s:%i flag: %i",Report->filename, Report->lineno + 1, Report->flags);
-  else
-    ::error("script error %i  flags: %i while parsing", Report->errorNumber, Report->flags);
-
-  // this doesn't prints out the line reporting error :/
-  if(Report->linebuf)
-    ::error("%u: %s",(uint32_t)Report->lineno, Report->linebuf);
-
-  if(Message) ::error("JS Error Message: %s flag: %i",(char *)Message, Report->flags);
-}
-
-JSBool _js_is_instanceOf(JSContext *cx, JSClass *clasp, jsval value, const char *caller) {
-  JsRequestScope request(cx);
-  if (!request)
-    return JS_FALSE;
-  if (JSVAL_IS_PRIMITIVE(value)) {
-    JS_ReportError(cx, "%s requires an object", caller);
-    return JS_FALSE;
-  }
-  return JS_InstanceOf(cx, JSVAL_TO_OBJECT(value), clasp, nullptr);
-}
-
-void *js_get_native(JSContext *cx, jsval value, JSClass *base) {
-  if (JSVAL_IS_PRIMITIVE(value))
-    return nullptr;
-  JSObject *object = JSVAL_TO_OBJECT(value);
-  const JSClass *actual = JS_GET_CLASS(cx, object);
-  if (!(actual->flags & JSCLASS_HAS_PRIVATE))
-    return nullptr;
-  if (actual == base)
-    return JS_GetPrivate(cx, object);
-
+void *js_get_native(JSContext *, JS::Value value, const JSClass *base) {
+  if (!value.isObject()) return nullptr;
+  JSObject *object = &value.toObject();
+  const JSClass *actual = JS::GetClass(object);
+  if (actual == base) return js_private(object);
   // The actual JSClass determines the native type stored in the private slot.
   static const struct {
     const JSClass *wrapper;
@@ -310,6 +199,6 @@ void *js_get_native(JSContext *cx, jsval value, JSClass *base) {
       [actual, base](const auto &entry) {
         return entry.wrapper == actual && entry.family == base;
       });
-  return match ? JS_GetPrivate(cx, object) : nullptr;
+  return match ? js_private(object) : nullptr;
 }
 

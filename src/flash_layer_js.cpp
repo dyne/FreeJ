@@ -27,14 +27,14 @@
 
 #include <flash_layer.h>
 
-DECLARE_CLASS_GC("FlashLayer", flash_layer_class, flash_layer_constructor, js_layer_gc);
+DECLARE_CLASS("FlashLayer", flash_layer_class);
 
 /////////////////////////////////
 // Flash Layer methods
 JSFunctionSpec flash_layer_methods[] = {
-  ENTRY_METHODS ,
-  {     "open",          flash_layer_open,             1},
-  {0}
+  ENTRY_METHODS(flash_layer_class) ,
+  JS_FN("open", (js_method<flash_layer_open, &flash_layer_class>), 1, 0),
+  JS_FS_END
 };
 
 JS_CONSTRUCTOR("FlashLayer", flash_layer_constructor, FlashLayer);
@@ -42,13 +42,13 @@ JS_CONSTRUCTOR("FlashLayer", flash_layer_constructor, FlashLayer);
 JS(flash_layer_open) {
   JS_CHECK_ARGC(1);
   GET_LAYER(FlashLayer);
-  JSString *input = JS_ValueToString(cx, argv[0]);
+  JSString *input = JS::ToString(cx, argv[0]);
   std::string file;
-  if (!input || !js_get_string(cx, STRING_TO_JSVAL(input), file))
-    return JS_FALSE;
+  if (!input || !js_get_string(cx, JS::StringValue(input), file))
+    return false;
   if (!lay->open(file.c_str()))
     JS_ERROR("could not open FlashLayer file");
-  return JS_TRUE;
+  return true;
 }
 
 #endif

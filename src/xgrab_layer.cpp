@@ -355,14 +355,14 @@ void XGrabLayer::close() {
 //	}
 }
 
-DECLARE_CLASS_GC("XGrabLayer",js_xgrab_class,js_xgrab_constructor,js_layer_gc);
+DECLARE_CLASS("XGrabLayer", js_xgrab_class);
 JS_CONSTRUCTOR("XGrabLayer",js_xgrab_constructor,XGrabLayer);
 
 JSFunctionSpec js_xgrab_methods[] = {
-	ENTRY_METHODS  ,
-	{"open",      js_xgrab_open,  1},
-	{"close",     js_xgrab_close, 1},
-	{0}
+	ENTRY_METHODS(js_xgrab_class)  ,
+	JS_FN("open", (js_method<js_xgrab_open, &js_xgrab_class>), 1, 0),
+	JS_FN("close", (js_method<js_xgrab_close, &js_xgrab_class>), 1, 0),
+	JS_FS_END
 };
 #if 0
 //JS_CONSTRUCTOR("ViewPort",js_xgrab_constructor,XGrabLayer);
@@ -374,19 +374,19 @@ JS(js_xgrab_constructor) {
 	// initialize with javascript context
 	if(! xg->init(cx, obj) ) {
 		error("failed initializing xgrab");
-		delete xg; return JS_FALSE;
+		delete xg; return false;
 	}
 	if (argc == 1) {
   JS_PROP_INT(winid, argv[0]);
 	  if(!JS_NewNumberValue(cx, xg->open(winid), rval)) {
 	    error("failed initializing xgrab controller");
-	    delete xg; return JS_FALSE;
+	    delete xg; return false;
 	  }
 	}
 	// assign instance into javascript object
-	if( ! JS_SetPrivate(cx, obj, (void*)xg) ) {
+	if( ! js_set_private(obj, (void*)xg) ) {
 		error("failed assigning xgrab controller to javascript");
-		delete xg; return JS_FALSE;
+		delete xg; return false;
 	}
 	return js_own_layer(cx, obj, xg);
 }
@@ -396,19 +396,21 @@ JS(js_xgrab_open) {
 	GET_LAYER(XGrabLayer);
 
 	if (argc == 0) {
-	  return JS_NewNumberValue(cx, lay->open(), rval);
+	  rval.setNumber(lay->open());
+    return true;
 	}
 
 	if (argc == 1) {
 	  JS_PROP_INT(winid, argv[0]);
-	  return JS_NewNumberValue(cx, lay->open(winid), rval);
+	  rval.setNumber(lay->open(winid));
+    return true;
 	}
 	JS_ERROR("Wrong number of arguments");
 }
 JS(js_xgrab_close) {
 	GET_LAYER(XGrabLayer);
 	lay->close();	
-	return JS_TRUE;
+	return true;
 }
 
 

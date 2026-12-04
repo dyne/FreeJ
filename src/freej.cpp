@@ -31,6 +31,7 @@
 #include <memory>
 #include <vector>
 
+#include <jsparser.h>
 #include <context.h>
 #ifdef WITH_AUDIO
 #include <audio_pipewire.h>
@@ -47,8 +48,6 @@
 #include <impl_video_encoders.h>
 
 
-// javascript
-#include <jsparser.h>
 
 //[of]cli options parser:commandline
 #define MAX_CLI_CHARS 4096

@@ -56,7 +56,7 @@ class CairoLayer: public Layer {
   Color *color;
   Color *saved_color;
 
-  JSBool set_color(JSContext *cx, uintN argc, jsval *argv, int idx);
+  bool set_color(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv, int idx);
 
   ///////////////////////////////////////////////
   // public methods exported to language bindings

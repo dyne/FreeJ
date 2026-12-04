@@ -26,18 +26,18 @@
 #ifdef WITH_FFMPEG
 #include <video_layer.h>
 
-DECLARE_CLASS_GC("MovieLayer",video_layer_class,video_layer_constructor,js_layer_gc);
+DECLARE_CLASS("MovieLayer", video_layer_class);
 
 ////////////////////////////////
 // Video Layer methods
 JSFunctionSpec video_layer_methods[] = {
 //  LAYER_METHODS  ,
-  ENTRY_METHODS  ,
-  {	"seek",		video_layer_seek, 		1},
-  {	"mark-in",	video_layer_mark_in, 		1},
-  {	"mark-out",	video_layer_mark_out, 		1},
-  {	"pause",	video_layer_pause, 		0},
-  {0}
+  ENTRY_METHODS(video_layer_class)  ,
+  JS_FN("seek", (js_method<video_layer_seek, &video_layer_class>), 1, 0),
+  JS_FN("mark-in", (js_method<video_layer_mark_in, &video_layer_class>), 1, 0),
+  JS_FN("mark-out", (js_method<video_layer_mark_out, &video_layer_class>), 1, 0),
+  JS_FN("pause", (js_method<video_layer_pause, &video_layer_class>), 0, 0),
+  JS_FS_END
 };
 
 JS_CONSTRUCTOR("MovieLayer",video_layer_constructor,VideoLayer);
@@ -52,10 +52,10 @@ JS(video_layer_seek) {
 
   GET_LAYER(VideoLayer);
 
-  if (argc < 1 || !JS_ValueToECMAUint32(cx, argv[0], &pos))
-    return JS_FALSE;
+  if (argc < 1 || !JS::ToUint32(cx, argv[0], &pos))
+    return false;
   lay->to_seek = pos;
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -65,7 +65,7 @@ JS(video_layer_mark_in) {
   GET_LAYER(VideoLayer);
 
   lay->set_mark_in();
-  return JS_TRUE;
+  return true;
 }
 JS(video_layer_mark_out) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -73,7 +73,7 @@ JS(video_layer_mark_out) {
   GET_LAYER(VideoLayer);
 
   lay->set_mark_out();
-  return JS_TRUE;
+  return true;
 }
 JS(video_layer_pause) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -81,6 +81,6 @@ JS(video_layer_pause) {
   GET_LAYER(VideoLayer);
 
   lay->pause();
-  return JS_TRUE;
+  return true;
 }
 #endif

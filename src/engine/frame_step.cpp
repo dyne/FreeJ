@@ -41,8 +41,10 @@ public:
   void present_screen() override { host_.present(*screen_); }
 
   void collect_garbage() override {
-    if (context_.js)
+    if (context_.js) {
+      context_.js->checkpoint();
       context_.js->gc();
+    }
   }
 
   void sample_completion_time() override { completed = host_.now(); }

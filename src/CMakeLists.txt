@@ -28,7 +28,7 @@ add_library(libfreej ${engine_library_type}
     joy_ctrl.cpp midi_ctrl.cpp trigger_ctrl.cpp osc_ctrl.cpp wiimote_ctrl.cpp sdl_controller.cpp
     sdl_blits.cpp sdl_screen.cpp sdlgl_screen.cpp gl_screen.cpp soft_screen.cpp aa_screen.cpp
     context_js.cpp parameter_js.cpp layer_js.cpp filter_js.cpp screen_js.cpp
-    jsparser.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
+    jsparser.cpp script_thread.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
     text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp flash_layer_js.cpp video_layer_js.cpp
     cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
 set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej VERSION 0.0.0 SOVERSION 0)
@@ -46,7 +46,7 @@ target_link_libraries(libfreej
 if(FREEJ_STRICT_STATIC)
     target_sources(libfreej PRIVATE static_loader.cpp)
 else()
-    target_link_libraries(libfreej PRIVATE freej_mozjs Threads::Threads "${CMAKE_DL_LIBS}" m)
+    target_link_libraries(libfreej PUBLIC freej_mozjs PRIVATE Threads::Threads "${CMAKE_DL_LIBS}" m)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_options(libfreej PRIVATE "LINKER:-z,defs")
     endif()
@@ -83,9 +83,12 @@ endif()
 if(FREEJ_STRICT_STATIC)
     freej_link_static_profile(freej)
     target_link_options(freej PRIVATE "LINKER:-Map,${CMAKE_CURRENT_BINARY_DIR}/freej.map")
-    install(TARGETS freej_mozjs ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
+    install(FILES "${FREEJ_MOZJS_STATIC_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk" RENAME libmozjs-161-static.a)
+    install(FILES ${FREEJ_MOZJS_SUPPORT} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
     install(FILES ${FREEJ_STATIC_ARCHIVES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
 else()
+    install(FILES "$<TARGET_FILE:freej_mozjs>" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    set_target_properties(libfreej PROPERTIES INSTALL_RPATH "$ORIGIN")
     target_link_libraries(freej PRIVATE libfreej)
     if(APPLE)
         set(loader_dir "@loader_path")
@@ -111,11 +114,14 @@ install(TARGETS freej libfreej
 file(GLOB engine_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h")
 list(REMOVE_ITEM engine_headers "${CMAKE_CURRENT_SOURCE_DIR}/include/freej.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/freej_plugin.h")
-set(js_public_headers jsapi.h jspubtd.h jstypes.h jsotypes.h jscompat.h jsproto.tbl
-    jsutil.h jscpucfg.h jsstdint.h jsversion.h jslong.h)
-list(TRANSFORM js_public_headers PREPEND "${PROJECT_SOURCE_DIR}/lib/javascript/")
-install(FILES ${engine_headers} ${js_public_headers}
-    "${PROJECT_BINARY_DIR}/config.h"
-    "${PROJECT_BINARY_DIR}/lib/javascript/jsautocfg.h"
-    "${PROJECT_BINARY_DIR}/lib/javascript/js-config.h"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej")
+install(FILES ${engine_headers} "${PROJECT_BINARY_DIR}/config.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej")
+
+# Mozilla's exported include tree contains links into its source and object
+# directories. Install the file bytes at their public include paths.
+file(GLOB_RECURSE mozjs_headers LIST_DIRECTORIES false RELATIVE "${FREEJ_MOZJS_INCLUDE}" "${FREEJ_MOZJS_INCLUDE}/*")
+foreach(header IN LISTS mozjs_headers)
+    file(REAL_PATH "${FREEJ_MOZJS_INCLUDE}/${header}" source_header)
+    get_filename_component(header_dir "${header}" DIRECTORY)
+    get_filename_component(header_name "${header}" NAME)
+    install(FILES "${source_header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej/mozjs/${header_dir}" RENAME "${header_name}")
+endforeach()

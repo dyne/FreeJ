@@ -45,7 +45,11 @@
 
 #include <factory.h>
 #include <config.h>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 class Controller;
@@ -88,8 +92,11 @@ class Context {
   bool resetting_ = false;
   std::vector<Controller *> retired_controllers_;
 
-  pthread_t cafudda_thread;
-  bool running;
+  void frame_loop();
+  std::thread frame_worker_;
+  std::mutex worker_mutex_;
+  std::condition_variable worker_done_;
+  bool running = false;
 
   // Factories 
   //static Factory<Layer> layer_factory; // Layer Factory
@@ -118,8 +125,9 @@ class Context {
   //  void close();
   void cafudda(double secs); ///< run and pace one frame; secs is retained for compatibility
 
-  void start(); ///< start the engine and loop until quit is false
-  void start_threaded(); ///< start the engine in a thread, looping until quit is false
+  void start(); ///< start the engine and loop until quit is true
+  void start_threaded(); ///< start a background frame loop
+  void join_threaded();  ///< wait for that loop and service native window events on the SDL main thread
 
   bool register_controller(Controller *ctrl);
   bool rem_controller(Controller *ctrl);
@@ -141,7 +149,7 @@ class Context {
 
   void resize(int w, int h);
 
-  bool quit;
+  std::atomic<bool> quit;
   
   bool pause;
 

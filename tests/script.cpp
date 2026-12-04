@@ -29,6 +29,11 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <js/CompilationAndEvaluation.h>
+#include <js/CompileOptions.h>
+#include <js/GCAPI.h>
+#include <js/SourceText.h>
+#include <js/Realm.h>
 #include <type_traits>
 
 int osc_command_handler(const char *, const char *, lo_arg **, int, lo_message, void *);
@@ -47,35 +52,44 @@ void require(bool condition, const char *message) {
 
 // Exercise the stable global that native consumers can access directly.
 void evaluate(Context &context, const std::string &script, const char *name = "script contract") {
-    JSContext *cx = context.js->global_context;
-    JsRequestScope request(cx);
-    jsval result = JSVAL_VOID;
-    require(request && JS_EvaluateScript(cx, context.js->global_object, script.data(),
-                                        script.size(), name, 1, &result), name);
+    context.js->with_owner([&] {
+        JSContext *cx = context.js->global_context;
+        JsRealmScope realm(*context.js->global_runtime);
+        JS::CompileOptions options(cx);
+        options.setFileAndLine(name, 1);
+        JS::SourceText<mozilla::Utf8Unit> text;
+        JS::RootedValue result(cx);
+        bool ok = text.init(cx, script.data(), script.size(), JS::SourceOwnership::Borrowed) &&
+                  JS::Evaluate(cx, options, text, &result);
+        if (!ok) js_report_exception(cx);
+        require(ok, name);
+    });
 }
 
 void check_detached_layer_prototype(Context &context, Layer *layer) {
-    JSContext *cx = context.js->global_context;
-    JsRequestScope request(cx);
-    jsval wrapper = JSVAL_VOID;
-    require(request && JS_GetProperty(cx, context.js->global_object, "layer", &wrapper) &&
-            !JSVAL_IS_PRIMITIVE(wrapper), "locate the registered GeometryLayer wrapper");
-    JSObject *object = JSVAL_TO_OBJECT(wrapper);
-    JSObject *prototype = JS_GetPrototype(cx, object);
-    require(prototype && JS_SetPrototype(cx, object, nullptr), "detach wrapper prototype");
-    const auto *native = js_get_native(cx, wrapper, &layer_class);
-    require(JS_SetPrototype(cx, object, prototype), "restore wrapper prototype");
-    require(native == layer, "GeometryLayer family is determined by its registered class");
+    context.js->with_owner([&] {
+        JSContext *cx = context.js->global_context;
+        JsRealmScope realm(*context.js->global_runtime);
+        JS::RootedValue wrapper(cx);
+        require(JS_GetProperty(cx, context.js->global_object, "layer", &wrapper) &&
+                wrapper.isObject(), "locate the registered GeometryLayer wrapper");
+        JS::RootedObject object(cx, &wrapper.toObject()), prototype(cx);
+        require(JS_GetPrototype(cx, object, &prototype) && prototype && JS_SetPrototype(cx, object, nullptr), "detach wrapper prototype");
+        JS::PrepareForFullGC(cx);
+        JS::NonIncrementalGC(cx, JS::GCOptions::Shrink, JS::GCReason::API);
+        const auto *native = js_get_native(cx, wrapper, &layer_class);
+        require(JS_SetPrototype(cx, object, prototype), "restore wrapper prototype");
+        require(native == layer, "GeometryLayer family is determined by its registered class");
+    });
 }
 
 void collect_script_objects(ControllerListener &listener) {
     JSContext *cx = listener.context();
-    JsRequestScope request(cx);
-    require(static_cast<bool>(request), "enter the owning show for collection");
-    JSRuntime *runtime = JS_GetRuntime(cx);
-    const auto before = JS_GetGCParameter(runtime, JSGC_NUMBER);
-    JS_GC(cx);
-    require(JS_GetGCParameter(runtime, JSGC_NUMBER) > before,
+    JSAutoRealm realm(cx, listener.object());
+    const auto before = JS_GetGCParameter(cx, JSGC_NUMBER);
+    JS::PrepareForFullGC(cx);
+    JS::NonIncrementalGC(cx, JS::GCOptions::Shrink, JS::GCReason::API);
+    require(JS_GetGCParameter(cx, JSGC_NUMBER) > before,
             "forced collection ran in the owning show");
 }
 
@@ -83,24 +97,33 @@ struct ScriptStopGate {
     std::promise<void> entered;
     std::promise<void> release;
     std::future<void> released = release.get_future();
+    Context *peer = nullptr;
     bool resumed = false;
+    bool nested_peer_ran = false;
 };
 
-thread_local ScriptStopGate *script_stop_gate = nullptr;
+std::atomic<ScriptStopGate *> script_stop_gate{nullptr};
 
 JS(wait_for_native_stop) {
-    script_stop_gate->entered.set_value();
-    script_stop_gate->resumed =
-        script_stop_gate->released.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
-    *rval = JSVAL_VOID;
-    return script_stop_gate->resumed;
+    auto *gate = script_stop_gate.load();
+    if (!gate) return false;
+    gate->entered.set_value();
+    gate->resumed =
+        gate->released.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    if (gate->resumed) {
+        gate->nested_peer_ran = gate->peer->parse_js_cmd(
+            "for (var turn = 0; turn < 1000; ++turn) {} set_fps(++token);") == 1;
+    }
+    rval.setUndefined();
+    return gate->resumed && gate->nested_peer_ran;
 }
 
 void define_stop_gate(ControllerListener &listener) {
     JSContext *cx = listener.context();
-    JsRequestScope request(cx);
-    require(request && JS_DefineFunction(cx, JS_GetGlobalObject(cx), "waitForNativeStop",
-                                         wait_for_native_stop, 0, 0), "install console entry gate");
+    JSAutoRealm realm(cx, listener.object());
+    JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
+    require(JS_DefineFunction(cx, global, "waitForNativeStop",
+                                         js_method<wait_for_native_stop>, 0, 0), "install console entry gate");
 }
 
 class FixtureDirectory {
@@ -256,10 +279,10 @@ void entrypoints() {
         layer.name = title;
         if (layer.name !== title) throw Error("layer name round trip");
         set_fps(29.5);
-    )JS") == 1 && std::string(unsupported->name) == u8"\u0141\u20ac\U0001f642" &&
+    )JS") == 1 && std::string(unsupported->name) == "\u0141\u20ac\U0001f642" &&
             context.fps.fps == 30, "UTF-8 layer name and rounded frame rate reach native state");
     require(context.parse_js_cmd(R"JS(layer.name = "\ud800";)JS") == 0 &&
-            std::string(unsupported->name) == u8"\u0141\u20ac\U0001f642",
+            std::string(unsupported->name) == "\u0141\u20ac\U0001f642",
             "unpaired surrogate fails without changing the native name");
     for (const char *command : {"set_fps('30');", "set_fps(true);", "set_fps(NaN);",
                                  "set_fps(Infinity);", "set_fps(2147483648);",
@@ -274,75 +297,77 @@ void console_session() {
     FixtureDirectory directory;
     Context context;
     auto *parser = context.js;
-    auto *native_context = parser->global_context;
-    auto *native_global = parser->global_object;
-    require(parser->runtime_count() == 1, "initial runtime is the native global");
-    evaluate(context, "var native_token = 99;");
+    parser->with_owner([&] {
+        auto *native_context = parser->global_context;
+        JS::RootedObject native_global(native_context, parser->global_object);
+        require(parser->runtime_count() == 1, "initial runtime is the native global");
+        evaluate(context, "var native_token = 99;");
 
-    require(context.parse_js_cmd("var token = 0;") == 1, "create console session");
-    for (int i = 0; i < 20; ++i) {
-        require(context.parse_js_cmd("token += 1;") == 1, "repeat a successful command");
-        require(context.parse_js_cmd("var = ;") == 0, "repeat a syntax error");
-        require(context.parse_js_cmd("token += 2; throw Error('deliberate failure');") == 0,
-                "repeat an uncaught exception");
-        require(parser->runtime_count() == 2 && parser->runtimes.len() == 0,
-                "success and failure reuse one console runtime");
-    }
-    parser->gc();
-    require(context.parse_js_cmd("if (token !== 60 || typeof native_token !== 'undefined')"
-                                 "    throw Error('console state after errors');") == 1,
-            "completed mutations survive failure and collection");
+        require(context.parse_js_cmd("var token = 0;") == 1, "create console session");
+        for (int i = 0; i < 20; ++i) {
+            require(context.parse_js_cmd("token += 1;") == 1, "repeat a successful command");
+            require(context.parse_js_cmd("var = ;") == 0, "repeat a syntax error");
+            require(context.parse_js_cmd("token += 2; throw Error('deliberate failure');") == 0,
+                    "repeat an uncaught exception");
+            require(parser->runtime_count() == 2 && parser->runtimes.len() == 0,
+                    "success and failure reuse one console runtime");
+        }
+        parser->gc();
+        require(context.parse_js_cmd("if (token !== 60 || typeof native_token !== 'undefined')"
+                                     "    throw Error('console state after errors');") == 1,
+                "completed mutations survive failure and collection");
 
-    require(context.parse_js_cmd(R"JS(
-        var keep = new TriggerController();
-        var replace = new KeyboardController();
-        if (!register_controller(keep) || !register_controller(replace))
-            throw Error('register earlier console listeners');
-    )JS") == 1, "register two earlier console listeners");
-    require(context.parse_js_cmd(R"JS(
-        if (!rem_controller(replace)) throw Error('remove earlier controller');
-        var abandoned = new KeyboardController();
-        if (!register_controller(abandoned)) throw Error('register replacement');
-        throw Error('discard replacement listener');
-    )JS") == 0, "console errors after replacing an earlier controller");
-    require(context.controllers.len() == 2 &&
-            context.controllers.begin()->listeners.len() == 1 &&
-            context.controllers.end()->listeners.len() == 0,
-            "failure retires the new listener and preserves the earlier trigger listener");
+        require(context.parse_js_cmd(R"JS(
+            var keep = new TriggerController();
+            var replace = new KeyboardController();
+            if (!register_controller(keep) || !register_controller(replace))
+                throw Error('register earlier console listeners');
+        )JS") == 1, "register two earlier console listeners");
+        require(context.parse_js_cmd(R"JS(
+            if (!rem_controller(replace)) throw Error('remove earlier controller');
+            var abandoned = new KeyboardController();
+            if (!register_controller(abandoned)) throw Error('register replacement');
+            throw Error('discard replacement listener');
+        )JS") == 0, "console errors after replacing an earlier controller");
+        require(context.controllers.len() == 2 &&
+                context.controllers.begin()->listeners.len() == 1 &&
+                context.controllers.end()->listeners.len() == 0,
+                "failure retires the new listener and preserves the earlier trigger listener");
 
-    std::ofstream("helper.js") << "var included = 7;\n";
-    std::ofstream("first.js") << R"JS(
-        if (typeof token !== 'undefined') throw Error('console global leaked');
-        var token = 31;
-        include("helper.js");
-        if (included !== 7) throw Error('include did not use show global');
-        set_fps(token);
-    )JS";
-    std::ofstream("second.js") << R"JS(
-        if (typeof token !== 'undefined' || typeof included !== 'undefined')
-            throw Error('first show global leaked');
-        var token = 32;
-        var rejected = false;
-        try { use("helper.js"); } catch (error) { rejected = true; }
-        if (!rejected || typeof included !== 'undefined') throw Error('use failure changed');
-        set_fps(token);
-    )JS";
-    char first[] = "first.js";
-    require(context.open_script(first) == 1 && context.fps.fps == 31, "first isolated show");
-    require(parser->open("second.js") == 1 && context.fps.fps == 32, "second isolated show");
-    require(parser->runtime_count() == 4 && parser->runtimes.len() == 2,
-            "include and use add no top-level runtimes");
-    require(context.parse_js_cmd("if (token !== 60 || typeof included !== 'undefined')"
-                                 "    throw Error('show globals leaked to console');") == 1,
-            "shows leave console globals independent");
+        std::ofstream("helper.js") << "var included = 7;\n";
+        std::ofstream("first.js") << R"JS(
+            if (typeof token !== 'undefined') throw Error('console global leaked');
+            var token = 31;
+            include("helper.js");
+            if (included !== 7) throw Error('include did not use show global');
+            set_fps(token);
+        )JS";
+        std::ofstream("second.js") << R"JS(
+            if (typeof token !== 'undefined' || typeof included !== 'undefined')
+                throw Error('first show global leaked');
+            var token = 32;
+            var rejected = false;
+            try { use("helper.js"); } catch (error) { rejected = true; }
+            if (!rejected || typeof included !== 'undefined') throw Error('use failure changed');
+            set_fps(token);
+        )JS";
+        char first[] = "first.js";
+        require(context.open_script(first) == 1 && context.fps.fps == 31, "first isolated show");
+        require(parser->open("second.js") == 1 && context.fps.fps == 32, "second isolated show");
+        require(parser->runtime_count() == 4 && parser->runtimes.len() == 2,
+                "include and use add no top-level runtimes");
+        require(context.parse_js_cmd("if (token !== 60 || typeof included !== 'undefined')"
+                                     "    throw Error('show globals leaked to console');") == 1,
+                "shows leave console globals independent");
 
-    require(context.parse_js_cmd("if (reset() !== true) throw Error('reset return');"
-                                 "set_fps(token);") == 1 && context.fps.fps == 60,
-            "reset waits for the active console command to return");
-    require(parser->runtime_count() == 1 && parser->runtimes.len() == 0,
-            "reset retires console and shows");
-    require(parser->global_context == native_context && parser->global_object == native_global,
-            "reset keeps the native aliases valid");
+        require(context.parse_js_cmd("if (reset() !== true) throw Error('reset return');"
+                                     "set_fps(token);") == 1 && context.fps.fps == 60,
+                "reset waits for the active console command to return");
+        require(parser->runtime_count() == 1 && parser->runtimes.len() == 0,
+                "reset retires console and shows");
+        require(parser->global_context == native_context && parser->global_object == native_global,
+                "reset keeps the native aliases valid");
+    });
     evaluate(context, "if (native_token !== 99) throw Error('native global reset');");
     require(context.parse_js_cmd("if (typeof token !== 'undefined') throw Error('stale console');"
                                  "var token = 10;") == 1,
@@ -418,13 +443,15 @@ void show_unload() {
             "both duplicate shows receive their first frame");
 
     auto *shared_trigger = context.controllers.begin();
-    auto *earlier_context = shared_trigger->jsenv;
-    auto *earlier_wrapper = shared_trigger->jsobj;
-    std::ofstream("listener.js") << "var listener = new TriggerController();\n";
-    auto recent = parser->open_show("listener.js");
-    require(recent && shared_trigger->jsenv != earlier_context &&
-            parser->unload_show(recent) && shared_trigger->jsenv == earlier_context &&
-            shared_trigger->jsobj == earlier_wrapper, "unload restores surviving native controller aliases");
+    parser->with_owner([&] {
+        auto *earlier_context = shared_trigger->jsenv;
+        JS::RootedObject earlier_wrapper(shared_trigger->jsenv, shared_trigger->jsobj);
+        std::ofstream("listener.js") << "var listener = new TriggerController();\n";
+        auto recent = parser->open_show("listener.js");
+        require(recent && shared_trigger->jsenv == earlier_context && shared_trigger->jsobj != earlier_wrapper &&
+                parser->unload_show(recent) && shared_trigger->jsenv == earlier_context &&
+                shared_trigger->jsobj == earlier_wrapper, "unload restores surviving native controller aliases");
+    });
 
     require(parser->unload_show(first) && !parser->unload_show(first), "first unload and stale handle");
     require(parser->runtime_count() == 3 && parser->runtimes.len() == 1 &&
@@ -752,6 +779,25 @@ void dispatch_removal() {
     require(context.parse_js_cmd("if (trace.join(',') !== 'trigger,osc:17,trigger,removed,trigger,replacement:31')"
                                  "    throw Error('replacement dispatch order');"),
             "the trigger retries and the replacement receives only its own packet");
+    FixtureDirectory directory;
+    std::ofstream("receiver.js") << R"JS(
+        const receiver = new OscController("0");
+        receiver.packet = function (code) { set_fps(code); return true; };
+        receiver.add_method("/retire", "i", "packet");
+        if (!register_controller(receiver)) throw Error("register show receiver");
+    )JS";
+    const auto show = context.js->open_show("receiver.js");
+    auto *retired = dynamic_cast<OscController *>(context.controllers.end());
+    require(show && retired && retired != replacement, "register a show-owned receiver");
+    argument.i = 73;
+    require(osc_command_handler("/retire", "i", args, 1, nullptr, retired) == 0,
+            "admit a packet before unloading the owning show");
+    require(context.js->unload_show(show) && context.controllers.len() == 2,
+            "retire the receiver with its packet pending");
+    const auto rate = context.fps.fps;
+    context.cafudda(0);
+    require(context.fps.fps == rate && rate != 73,
+            "the retired show's pending packet did not affect the survivor");
     std::puts("PASS dispatch removal: queued receiver skipped, callback retried, replacement dispatched");
 }
 
@@ -881,7 +927,7 @@ void ownership_order(bool create_a_first) {
 
 void ownership() {
     FixtureDirectory directory;
-    std::ofstream(u8"ownership-\u0141\u6771\U0001F680.js") << "var owner_marker = 'loaded';\n";
+    std::ofstream("ownership-\u0141\u6771\U0001F680.js") << "var owner_marker = 'loaded';\n";
     ownership_order(true);
     ownership_order(false);
     std::puts("PASS ownership: two creation and teardown orders, rate isolation, argument recovery, UTF-8 round trip");
@@ -978,7 +1024,7 @@ void dispatch_ownership_order(bool destroy_first) {
 
     a->cafudda(0);
     require(!a->quit && a->fps.fps == 72 && b->fps.fps == 25 &&
-            std::string(layer_a->name) == "Aab" && std::string(layer_b->name) == u8"B\u0141",
+            std::string(layer_a->name) == "Aab" && std::string(layer_b->name) == "B\u0141",
             "owner A dispatch recovers from native error without calling B or the retired listener");
     b->cafudda(0);
     require(b->fps.fps == 76 && std::string(layer_b->name) == "Bab", "owner B dispatches its own listeners");
@@ -1044,7 +1090,7 @@ void osc_ownership() {
         const auto port = std::to_string(lo_server_thread_get_port(osc->srv));
         std::unique_ptr<std::remove_pointer_t<lo_address>, decltype(&lo_address_free)>
             address(lo_address_new("127.0.0.1", port.c_str()), lo_address_free);
-        require(address && lo_send(address.get(), "/owner", "s", u8"\u6771\U0001F680") > 0,
+        require(address && lo_send(address.get(), "/owner", "s", "\u6771\U0001F680") > 0,
                 "send UTF-8 OSC loopback payload");
     };
     const auto wait_for_rate = [](Context &engine, double rate) {
@@ -1131,11 +1177,11 @@ void show_collection() {
     const auto show = parser->open_show("collect.js");
     require(show && parser->runtime_count() == 3 && controller->listeners.len() == 2 &&
             screen->layers.len() == 1, "show owns one execution, one listener and one layer");
-    collect_script_objects(*controller->listeners.end());
+    context.js->with_owner([&] { collect_script_objects(*controller->listeners.end()); });
     context.cafudda(0);
     require(std::string(screen->layers.begin()->name) == "collected:1" && context.fps.fps == 41,
             "registered callback and receiver state survive the first forced collection");
-    collect_script_objects(*controller->listeners.end());
+    context.js->with_owner([&] { collect_script_objects(*controller->listeners.end()); });
     context.cafudda(0);
     require(std::string(screen->layers.begin()->name) == "collected:2" && context.fps.fps == 42,
             "the same callback and owned wrapper retain their state through a second collection");
@@ -1143,14 +1189,147 @@ void show_collection() {
     require(parser->unload_show(show) && parser->runtime_count() == 2 &&
             controller->listeners.len() == 1 && controller->listeners.begin() == survivor &&
             screen->layers.len() == 0, "retire the show listener and layer while keeping the console");
+    context.js->with_owner([&] { collect_script_objects(*survivor); });
     context.cafudda(0);
     require(context.fps.fps == 43 &&
             context.parse_js_cmd("if (consoleCount !== 43) throw Error('survivor changed');") == 1,
             "only the surviving listener dispatches after the show is retired");
-    std::puts("PASS show collection: forced=2 dispatches=2 retired_bindings=1 survivor_dispatches=3");
+    std::puts("PASS show collection: forced=3 dispatches=2 retired_bindings=1 survivor_dispatches=3");
 }
 
-void running_stop() {
+void scheduling() {
+    FixtureDirectory directory;
+    Context context;
+    context.poll_events = true;
+    auto *screen = context.script_screen("soft");
+    require(screen && screen->init(80, 60, 32) && context.add_screen(screen), "attach scheduling screen");
+    std::ofstream("inner.js") << R"JS(
+        const view = new Screen("soft").layers[0];
+        view.name += "i";
+        Promise.resolve().then(() => { view.name += "j"; });
+    )JS";
+    require(context.parse_js_cmd(R"JS(
+        const layer = new GeometryLayer(8, 6);
+        add_layer(layer);
+        layer.name = "a";
+        if (!open_show("inner.js") || layer.name !== "ai") throw Error("nested job ran too early");
+        layer.name += "b";
+    )JS") == 1, "return to console before inner-show job");
+    auto *layer = screen->layers.begin();
+    require(layer && std::string(layer->name) == "aibj", "run the job on outer evaluation return");
+
+    std::ofstream("retire.js") << "const v = new Screen('soft').layers[0];"
+                                 "Promise.resolve().then(() => { v.name += 'x'; });";
+    std::ofstream("survive.js") << "const v = new Screen('soft').layers[0];"
+                                  "Promise.resolve().then(() => { v.name += 's'; });";
+    require(context.parse_js_cmd("const retiring = open_show('retire.js');"
+                                 "if (!open_show('survive.js') || !unload_show(retiring)) throw Error('retire');") == 1 &&
+            std::string(layer->name) == "aibjs", "retired job dropped and peer job dispatched");
+
+    require(context.parse_js_cmd(R"JS(
+        layer.name = "";
+        const trigger = new TriggerController();
+        let frames = 0;
+        function chain(i) {
+            layer.name += String(i);
+            if (i < 6) Promise.resolve().then(() => chain(i + 1));
+        }
+        trigger.frame = function () {
+            layer.name += "F";
+            if (++frames === 1) {
+                Promise.resolve().then(() => chain(1));
+                Promise.resolve().then(() => { layer.name += "0"; });
+            }
+        };
+        if (!register_controller(trigger)) throw Error("register scheduling trigger");
+    )JS") == 1, "install frame workload");
+    for (const char *trace : {"F10", "F10F23", "F10F23F45", "F10F23F45F6"}) {
+        context.cafudda(0);
+        require(std::string(layer->name) == trace, "frame tick and bounded FIFO batch order");
+    }
+    std::puts("PASS scheduling: nested return, retired job, 7 jobs over 4 frames in FIFO order");
+}
+
+class FrameObserver final : public Controller {
+public:
+    std::promise<pthread_t> first_poll;
+    unsigned polls = 0;
+    int dispatch() override { return 0; }
+    int poll() override {
+        if (++polls == 1) first_poll.set_value(pthread_self());
+        return 1;
+    }
+};
+
+void threaded_loop(bool window) {
+    Context context;
+    if (window) {
+        auto *screen = context.script_screen("sdl");
+        require(screen && screen->init(80, 60, 32) && context.add_screen(screen), "open SDL viewport on caller");
+    }
+    auto observer = std::make_unique<FrameObserver>();
+    auto frame_thread = observer->first_poll.get_future();
+    auto *capture = observer.get();
+    require(context.register_controller(observer.get()), "register native frame observer");
+    observer.release();
+    require(context.parse_js_cmd(R"JS(
+        var token = 30;
+        var dispatch = new TriggerController();
+        dispatch.frame = function () {
+            set_fps(++token);
+            if (token === 32) quit();
+            return true;
+        };
+        if (!register_controller(dispatch)) throw Error('register');
+    )JS") == 1, "preload threaded callback");
+    context.start_threaded();
+    if (frame_thread.wait_for(std::chrono::seconds(3)) != std::future_status::ready)
+        std::_Exit(3);
+    const auto worker = frame_thread.get();
+    if (pthread_equal(pthread_self(), worker)) std::_Exit(4);
+    if (window)
+        require(context.parse_js_cmd("if (token < 31 || token > 32) throw Error('frame order');") == 1,
+                "synchronous main caller services a pending native presentation");
+    // CTest bounds the join. The main caller services window presentations.
+    context.join_threaded();
+    require(capture->polls == 2 && context.fps.fps == 32, "two ordered threaded callbacks");
+    require(context.parse_js_cmd("if (token !== 32) throw Error('state'); set_fps(++token);")
+            && context.fps.fps == 33, "caller resumes the preloaded console");
+}
+
+void threaded_frames() {
+    // Capture the synchronous nested frame before the asynchronous frame loop.
+    {
+        Context context;
+        auto observer = std::make_unique<FrameObserver>();
+        auto frame_thread = observer->first_poll.get_future();
+        require(context.register_controller(observer.get()), "register nested host observer");
+        observer.release();
+        const auto caller = std::this_thread::get_id();
+        context.js->with_owner([&] {
+            require(std::this_thread::get_id() != caller, "JS uses a persistent owner");
+            require(context.parse_js_cmd("run(0);") == 1, "nested host frame");
+        });
+        require(frame_thread.wait_for(std::chrono::seconds(1)) == std::future_status::ready &&
+                pthread_equal(pthread_self(), frame_thread.get()),
+                "nested frame polls on the original host caller");
+    }
+    threaded_loop(false);
+    threaded_loop(true);
+    {
+        Context context;
+        auto observer = std::make_unique<FrameObserver>();
+        auto entered = observer->first_poll.get_future();
+        require(context.register_controller(observer.get()), "register shutdown observer");
+        observer.release();
+        context.start_threaded();
+        require(entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready,
+                "worker started before Context teardown");
+    }
+    std::puts("PASS threaded frames: host reentry, software and SDL dispatch, joined shutdown");
+}
+
+void running_stop(bool worker_evaluates) {
     Context target, peer;
     require(target.parse_js_cmd(R"JS(
         var token = 30;
@@ -1159,35 +1338,49 @@ void running_stop() {
             "initialize independent consoles");
     auto *controller = target.controllers.begin();
     require(controller && controller->listeners.len() == 1, "find the target console listener");
-    define_stop_gate(*controller->listeners.begin());
+    target.js->with_owner([&] { define_stop_gate(*controller->listeners.begin()); });
 
     ScriptStopGate gate;
+    gate.peer = &peer;
     auto entered = gate.entered.get_future();
+    target.js->with_owner([&] {
+        require(target.js->global_context == peer.js->global_context && JsParser::physical_context_count() == 1,
+                "both parsers share one physical script-thread context");
+    });
+    bool running = false;
     int result = -1;
-    std::thread worker([&] {
-        script_stop_gate = &gate;
+    auto stop = [&] {
+        running = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+        if (running) target.js->stop();
+        gate.release.set_value();
+    };
+    auto evaluate = [&] {
         result = target.parse_js_cmd(R"JS(
             token = 31;
             waitForNativeStop();
             for (var turn = 0; turn < 100000; ++turn) {}
             token = 32;
         )JS");
-        script_stop_gate = nullptr;
-    });
-    const bool running = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
-    if (running)
-        target.js->stop();
-    // Release and join even if the script did not reach the entry gate.
-    gate.release.set_value();
-    worker.join();
+    };
+    script_stop_gate = &gate;
+    if (worker_evaluates) {
+        std::thread worker(evaluate);
+        stop();
+        worker.join();
+    } else {
+        std::thread worker(stop);
+        evaluate();
+        worker.join();
+    }
+    script_stop_gate = nullptr;
 
     require(running && gate.resumed, "native stop was issued while the target script was running");
     require(result == 0 && target.js->runtime_count() == 2, "stop aborts the active console command");
     require(target.parse_js_cmd("if (token !== 31) throw Error('command passed stop'); set_fps(++token);") == 1 &&
             target.fps.fps == 32, "the interrupted console keeps completed state and accepts commands");
-    require(peer.fps.fps == 70 && peer.js->runtime_count() == 2 &&
-            peer.parse_js_cmd("if (token !== 70) throw Error('peer changed'); set_fps(++token);") == 1 &&
-            peer.fps.fps == 71, "the peer console retains its globals and can still evaluate");
+    require(gate.nested_peer_ran && peer.fps.fps == 71 && peer.js->runtime_count() == 2 &&
+            peer.parse_js_cmd("if (token !== 71) throw Error('peer changed'); set_fps(++token);") == 1 &&
+            peer.fps.fps == 72, "the nested peer and subsequent peer evaluation survive the targeted stop");
     std::puts("PASS running stop: entered=1 released=1 joined=1 aborted=1 resumed=1 peer_preserved=1");
 }
 
@@ -1300,8 +1493,17 @@ int main(int argc, char **argv) {
             show_collection();
             return EXIT_SUCCESS;
         }
+        if (argc == 2 && std::string(argv[1]) == "scheduling") {
+            scheduling();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "threaded-frames") {
+            threaded_frames();
+            return EXIT_SUCCESS;
+        }
         if (argc == 2 && std::string(argv[1]) == "running-stop") {
-            running_stop();
+            running_stop(false);
+            running_stop(true);
             return EXIT_SUCCESS;
         }
         if (argc == 2 && std::string(argv[1]) == "scene") {

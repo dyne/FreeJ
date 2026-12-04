@@ -26,20 +26,20 @@
 #if defined WITH_TEXTLAYER
 #include <text_layer.h>
 
-DECLARE_CLASS_GC("TextLayer",txt_layer_class,txt_layer_constructor,js_layer_gc);
+DECLARE_CLASS("TextLayer", txt_layer_class);
 
 
 ////////////////////////////////
 // Txt Layer methods
 JSFunctionSpec txt_layer_methods[] = {
-  ENTRY_METHODS  ,
+  ENTRY_METHODS(txt_layer_class)  ,
   //   name            native                  nargs
-  {    "print",        txt_layer_print,        1},
-  {    "color",        txt_layer_color,        3},
-  {    "font",         txt_layer_font,         1},
-  {    "size",         txt_layer_size,         1},
-  {    "calculate_size", txt_layer_calculate_size, 1},
-  {0}
+  JS_FN("print", (js_method<txt_layer_print, &txt_layer_class>), 1, 0),
+  JS_FN("color", (js_method<txt_layer_color, &txt_layer_class>), 3, 0),
+  JS_FN("font", (js_method<txt_layer_font, &txt_layer_class>), 1, 0),
+  JS_FN("size", (js_method<txt_layer_size, &txt_layer_class>), 1, 0),
+  JS_FN("calculate_size", (js_method<txt_layer_calculate_size, &txt_layer_class>), 1, 0),
+  JS_FS_END
 };
 
 
@@ -56,10 +56,8 @@ JS(txt_layer_color) {
   // R,G,B,A or R,G,B or the whole 32bit value
   //  uint32_t r,g,b,a;
   
-  if(JSVAL_IS_DOUBLE(argv[0])) {
+  if((argv[0]).isDouble()) {
     
-    double *hex;
-    hex = JSVAL_TO_DOUBLE(argv[0]);
     
     warning("TODO: assign colors to text layer in hex form");
     //    lay->color = (uint32_t)*hex;
@@ -74,7 +72,7 @@ JS(txt_layer_color) {
     
     //    lay->color = 0x0|(r<<8)|(g<<16)|(b<<24);
   }
-  return JS_TRUE;
+  return true;
 }
 
 JS(txt_layer_print) {
@@ -85,10 +83,10 @@ JS(txt_layer_print) {
 
   std::string text;
   if (!js_get_string(cx, argv[0], text))
-    return JS_FALSE;
+    return false;
   lay->write(text.c_str());
 
-  return JS_TRUE;
+  return true;
 }
 JS(txt_layer_size) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -99,7 +97,7 @@ JS(txt_layer_size) {
 
   lay->set_fontsize(size);
 
-  return JS_TRUE;
+  return true;
 }
 JS(txt_layer_font) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -109,14 +107,14 @@ JS(txt_layer_font) {
 
   std::string font;
   if (!js_get_string(cx, argv[0], font))
-    return JS_FALSE;
+    return false;
   // try full path to .ttf file
   if (lay->set_font(font.c_str()))
-    *rval = JSVAL_TRUE;
+    rval.set(JS::BooleanValue(true));
   else
-    *rval = JSVAL_FALSE;
+    rval.set(JS::BooleanValue(false));
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(txt_layer_calculate_size) {
@@ -127,26 +125,28 @@ JS(txt_layer_calculate_size) {
 
   int w, h;
   std::string text;
-  JSObject *arr;
-  jsdouble num;
-  jsval val;
+  JS::RootedObject arr(cx);
+  double num;
+  JS::RootedValue val(cx);
 
   if (!js_get_string(cx, argv[0], text))
-    return JS_FALSE;
+    return false;
   
   lay->calculate_string_size(text.data(), &w, &h);
 
-  arr = JS_NewArrayObject(cx, 0, NULL); // create a void array
-  if(!arr) { error("error generating array"); return JS_FALSE; }
+  arr = JS::NewArrayObject(cx, 0); // create a void array
+  if(!arr) { error("error generating array"); return false; }
   
   // fill the array with [0]w [1]h
-  num = JS_NewNumberValue(cx, (double)w, &val);
-  JS_SetElement(cx, arr, 0, &val);
-  num = JS_NewNumberValue(cx, (double)h, &val);
-  JS_SetElement(cx, arr, 1, &val);
+  val.setInt32(w);
+  if (!JS_SetElement(cx, arr, 0, val))
+    return false;
+  val.setInt32(h);
+  if (!JS_SetElement(cx, arr, 1, val))
+    return false;
     
-  *rval = OBJECT_TO_JSVAL( arr);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue( arr));
+  return true;
 }
 
 #endif

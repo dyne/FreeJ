@@ -20,54 +20,49 @@
 #include <jsparser.h>
 #include <callbacks_js.h>
 #include <jsparser_data.h>
-#include <jsnum.h>
 #include <config.h>
 
 #ifdef WITH_CAIRO
 #include <cairo_layer.h>
 
 
-DECLARE_CLASS_GC("VectorLayer", vector_layer_class, vector_layer_constructor, js_layer_gc);
+DECLARE_CLASS("VectorLayer", vector_layer_class);
 
 ////////////////////////////////
 // Vector Layer methods
 // basically exposing Cairo's API
 
 JSFunctionSpec vector_layer_methods[] = {
-  ENTRY_METHODS,
-  { "set_color",        vector_layer_color,            4 },
-  { "translate",        vector_layer_translate,        2 },
-  { "scale",            vector_layer_scale,            2 },
-  { "rotate",           vector_layer_rotate,           1 },
-  { "save",             vector_layer_save,             0 },
-  { "restore",          vector_layer_restore,          0 },
-  { "lineTo",           vector_layer_lineto,           2 },
-  { "beginPath",        vector_layer_beginpath,        0 },
-  { "moveTo",           vector_layer_moveto,           2 },
-  { "quadraticCurveTo", vector_layer_quadcurveto,      4 },
-  { "bezierCurveTo",    vector_layer_beziercurveto,    6 },
-  { "arc",              vector_layer_arc,              5 },
-  { "rect",             vector_layer_rect,             4 },
-  { "closePath",        vector_layer_closepath,        0 },
-  { "fill",             vector_layer_fill,             4 },
-  { "fillRect",         vector_layer_fillrect,         4 },
-  { "stroke",           vector_layer_stroke,           4 },
-  { "push_color",       vector_layer_push_color,       0 },
-  { "pop_color",        vector_layer_pop_color,        0 },
-  {0}
+  ENTRY_METHODS(vector_layer_class),
+  JS_FN("set_color", (js_method<vector_layer_color, &vector_layer_class>), 4, 0),
+  JS_FN("translate", (js_method<vector_layer_translate, &vector_layer_class>), 2, 0),
+  JS_FN("scale", (js_method<vector_layer_scale, &vector_layer_class>), 2, 0),
+  JS_FN("rotate", (js_method<vector_layer_rotate, &vector_layer_class>), 1, 0),
+  JS_FN("save", (js_method<vector_layer_save, &vector_layer_class>), 0, 0),
+  JS_FN("restore", (js_method<vector_layer_restore, &vector_layer_class>), 0, 0),
+  JS_FN("lineTo", (js_method<vector_layer_lineto, &vector_layer_class>), 2, 0),
+  JS_FN("beginPath", (js_method<vector_layer_beginpath, &vector_layer_class>), 0, 0),
+  JS_FN("moveTo", (js_method<vector_layer_moveto, &vector_layer_class>), 2, 0),
+  JS_FN("quadraticCurveTo", (js_method<vector_layer_quadcurveto, &vector_layer_class>), 4, 0),
+  JS_FN("bezierCurveTo", (js_method<vector_layer_beziercurveto, &vector_layer_class>), 6, 0),
+  JS_FN("arc", (js_method<vector_layer_arc, &vector_layer_class>), 5, 0),
+  JS_FN("rect", (js_method<vector_layer_rect, &vector_layer_class>), 4, 0),
+  JS_FN("closePath", (js_method<vector_layer_closepath, &vector_layer_class>), 0, 0),
+  JS_FN("fill", (js_method<vector_layer_fill, &vector_layer_class>), 4, 0),
+  JS_FN("fillRect", (js_method<vector_layer_fillrect, &vector_layer_class>), 4, 0),
+  JS_FN("stroke", (js_method<vector_layer_stroke, &vector_layer_class>), 4, 0),
+  JS_FN("push_color", (js_method<vector_layer_push_color, &vector_layer_class>), 0, 0),
+  JS_FN("pop_color", (js_method<vector_layer_pop_color, &vector_layer_class>), 0, 0),
+  JS_FS_END
 };
 
 
 JSPropertySpec vector_layer_properties[] = {
-  { "fillStyle",   0, JSPROP_ENUMERATE | JSPROP_PERMANENT,
-    vector_layer_fillstyle_g, vector_layer_fillstyle_s },
-  { "strokeStyle", 1, JSPROP_ENUMERATE | JSPROP_PERMANENT,
-    vector_layer_strokestyle_g, vector_layer_strokestyle_s },
-  { "lineCap",     2, JSPROP_ENUMERATE | JSPROP_PERMANENT,
-    vector_layer_linecap_g, vector_layer_linecap_s },
-  { "lineWidth",   3, JSPROP_ENUMERATE | JSPROP_PERMANENT,
-    vector_layer_linewidth_g, vector_layer_linewidth_s },
-  {0}
+  JS_PSGS("fillStyle", (js_property<&vector_layer_class, vector_layer_fillstyle_g>), (js_property<&vector_layer_class, vector_layer_fillstyle_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("strokeStyle", (js_property<&vector_layer_class, vector_layer_strokestyle_g>), (js_property<&vector_layer_class, vector_layer_strokestyle_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("lineCap", (js_property<&vector_layer_class, vector_layer_linecap_g>), (js_property<&vector_layer_class, vector_layer_linecap_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("lineWidth", (js_property<&vector_layer_class, vector_layer_linewidth_g>), (js_property<&vector_layer_class, vector_layer_linewidth_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PS_END
 };
 
 
@@ -77,25 +72,25 @@ JS_CONSTRUCTOR("VectorLayer", vector_layer_constructor, CairoLayer);
 
 
 
-JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
+bool CairoLayer::set_color(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv, int idx) {
 
-  jsdouble r,g,b,a;
+  double r,g,b,a;
 
   if(argc==1) {
 
     if (!js_get_double(cx, argv[idx], g))
-      return JS_FALSE;
+      return false;
     func("%s gray [%.2f]", __FUNCTION__, g);
     js_debug_argument(cx, argv[idx]);
     color->set_gray(g);
-    return JS_TRUE;
+    return true;
 
   } else if(argc==2) {
 
     if (!js_get_double(cx, argv[idx], g))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+1], a))
-      return JS_FALSE;
+      return false;
 
     // g is a double
     // a is a signed integer
@@ -104,15 +99,15 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
     js_debug_property(cx, argv[idx+1]);
 
     color->set_gray_alpha(g,a);
-    return JS_TRUE;
+    return true;
 
   } else if(argc==3) {
     if (!js_get_double(cx, argv[idx], r))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+1], g))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+2], b))
-      return JS_FALSE;
+      return false;
 
     func("%s r[%.2f] g[%.2f] b[%.2f]", __FUNCTION__, r, g, b);
     //    js_debug_property(cx, &argv[idx]);
@@ -120,18 +115,18 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
     //    js_debug_property(cx, &argv[idx+2]);
 
     color->set_rgb(r, g, b);
-    return JS_TRUE;
+    return true;
 
   } else if(argc==4) {
 
     if (!js_get_double(cx, argv[idx], r))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+1], g))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+2], b))
-      return JS_FALSE;
+      return false;
     if (!js_get_double(cx, argv[idx+3], a))
-      return JS_FALSE;
+      return false;
 
     func("%s r[%.2f] g[%.2f] b[%.2f] a[%.2f]", __FUNCTION__, r, g, b, a);
     // js_debug_property(cx, &argv[idx]);
@@ -140,13 +135,13 @@ JSBool CairoLayer::set_color(JSContext *cx, uintN argc, jsval *argv, int idx) {
     // js_debug_property(cx, &argv[idx+3]);
 
     color->set_rgba(r, g, b, a);
-    return JS_TRUE;
+    return true;
     
   }
 
   error("usage of color with %u args not (yet?) supported",argc);
 
-  return JS_FALSE;
+  return false;
 }
 
 JS(vector_layer_color) {
@@ -154,7 +149,7 @@ JS(vector_layer_color) {
   GET_LAYER(CairoLayer);
 
   lay->set_color(cx, argc, argv, 0);
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_translate) {
@@ -163,18 +158,18 @@ JS(vector_layer_translate) {
 
   GET_LAYER(CairoLayer);
 
-  jsint tx, ty;
+  int32_t tx, ty;
   
   if (!js_get_int(cx, argv[0], tx))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], ty))
-    return JS_FALSE;
+    return false;
 
   func("%s x[%i] y[%i]", __FUNCTION__, tx, ty);
 
   lay->translate(tx, ty);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_scale) {
@@ -182,17 +177,17 @@ JS(vector_layer_scale) {
 
   GET_LAYER(CairoLayer);
 
-  jsdouble sx, sy;
+  double sx, sy;
   if (!js_get_double(cx, argv[0], sx))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[1], sy))
-    return JS_FALSE;
+    return false;
 
   func("%s x[%.2f] y[%.2f]", __FUNCTION__, sx, sy );
 
   lay->scale(sx, sy);
 
-  return JS_TRUE;
+  return true;
 
 }
 
@@ -207,19 +202,19 @@ JS(vector_layer_rotate) {
 
   lay->rotate(angle);
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(vector_layer_save) {
   GET_LAYER(CairoLayer);
   lay->save();
-  return JS_TRUE;
+  return true;
 }
 JS(vector_layer_restore) {
   GET_LAYER(CairoLayer);
   lay->restore();
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_lineto) {
@@ -228,28 +223,28 @@ JS(vector_layer_lineto) {
 
   GET_LAYER(CairoLayer);
 
-  jsint x, y;
+  int32_t x, y;
   if (!js_get_int(cx, argv[0], x))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], y))
-    return JS_FALSE;
+    return false;
 
   func("%s x[%i] y[%i]", __FUNCTION__ , x, y );
 
   lay->line_to(x, y);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_beginpath) {
   GET_LAYER(CairoLayer);  
   lay->new_path();
-  return JS_TRUE;
+  return true;
 }
 JS(vector_layer_closepath) {
   GET_LAYER(CairoLayer);  
   lay->close_path();
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_moveto) {
@@ -258,17 +253,17 @@ JS(vector_layer_moveto) {
 
   GET_LAYER(CairoLayer);
 
-  jsint x, y;
+  int32_t x, y;
   if (!js_get_int(cx, argv[0], x))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], y))
-    return JS_FALSE;
+    return false;
 
   func("%s x[%i] y[%i]", __FUNCTION__, x, y  );
 
   lay->move_to(x, y);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_quadcurveto) {
@@ -276,22 +271,22 @@ JS(vector_layer_quadcurveto) {
   JS_CHECK_ARGC(4);
   GET_LAYER(CairoLayer);
 
-  jsint x1, y1;
+  int32_t x1, y1;
   if (!js_get_int(cx, argv[0], x1))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], y1))
-    return JS_FALSE;
+    return false;
 
-  jsint x2, y2;
+  int32_t x2, y2;
   if (!js_get_int(cx, argv[2], x2))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[3], y2))
-    return JS_FALSE;
+    return false;
 
   
   lay->quad_curve_to( x1, y1, x2, y2) ;
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_beziercurveto) {
@@ -300,30 +295,30 @@ JS(vector_layer_beziercurveto) {
 
   GET_LAYER(CairoLayer);
 
-  jsint x1, y1;
+  int32_t x1, y1;
   if (!js_get_int(cx, argv[0], x1))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], y1))
-    return JS_FALSE;
+    return false;
 
-  jsint x2, y2;
+  int32_t x2, y2;
   if (!js_get_int(cx, argv[2], x2))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[3], y2))
-    return JS_FALSE;
+    return false;
 
-  jsint x3, y3;
+  int32_t x3, y3;
   if (!js_get_int(cx, argv[4], x3))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[5], y3))
-    return JS_FALSE;
+    return false;
   
   func("Vector bezier curve :: x1[%i] y1[%i] x2[%i] y2[%i] x3[%i] y3[%i]",
        x1, y1, x2, y2, x3, y3 );
   
   lay->curve_to(x1, y1, x2, y2, x3, y3);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_rect) {
@@ -331,21 +326,21 @@ JS(vector_layer_rect) {
 
   GET_LAYER(CairoLayer);
 
-  jsdouble x1, y1, x2, y2;
+  double x1, y1, x2, y2;
   if (!js_get_double(cx, argv[0], x1))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[1], y1))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[2], x2))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[3], y2))
-    return JS_FALSE;
+    return false;
 
   func("Vector rect :: x[%i] y[%i] to x[%i] y[%i]",x1, y1, x2, y2);
 
   lay->rect(x1, y1, x2, y2);
 
-  return JS_TRUE;
+  return true;
 
 }
 
@@ -355,26 +350,26 @@ JS(vector_layer_arc) {
 
   GET_LAYER(CairoLayer);
 
-  jsint xc, yc;
+  int32_t xc, yc;
   if (!js_get_int(cx, argv[0], xc))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], yc))
-    return JS_FALSE;
+    return false;
 
-  jsdouble radius, angle1, angle2;
+  double radius, angle1, angle2;
   if (!js_get_double(cx, argv[2], radius))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[3], angle1))
-    return JS_FALSE;
+    return false;
   if (!js_get_double(cx, argv[4], angle2))
-    return JS_FALSE;
+    return false;
 
   func("Vector arc :: x[%i] y[%i] rad[%.2f] angle1[%.2f] angle2[%.2f]",
        xc, yc, radius, angle1, angle2 );
   
   lay->arc(xc, yc, radius, angle1, angle2);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_fillrect) {
@@ -383,24 +378,24 @@ JS(vector_layer_fillrect) {
 
   GET_LAYER(CairoLayer);  
 
-  jsint x1, y1;
+  int32_t x1, y1;
   if (!js_get_int(cx, argv[0], x1))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[1], y1))
-    return JS_FALSE;
+    return false;
 
-  jsint x2, y2;
+  int32_t x2, y2;
   if (!js_get_int(cx, argv[2], x2))
-    return JS_FALSE;
+    return false;
   if (!js_get_int(cx, argv[3], y2))
-    return JS_FALSE;
+    return false;
 
   func("Vector fill_rect :: x1[%i] y1[%i] x2[%i] y2[%i]",
        x1, y1, x2, y2);
 
   lay->fill_rect(x1, y1, x2, y2);
 
-  return JS_TRUE;
+  return true;
 }
   
 JS(vector_layer_fill) {
@@ -411,7 +406,7 @@ JS(vector_layer_fill) {
     lay->set_color(cx, argc, argv, 0);
 
   lay->fill();
-  return JS_TRUE;
+  return true;
 }
 JS(vector_layer_stroke) {
   func("%s",__FUNCTION__);
@@ -422,20 +417,20 @@ JS(vector_layer_stroke) {
   }
 
   lay->stroke();
-  return JS_TRUE;
+  return true;
 }
 
 JS(vector_layer_push_color) {
   func("%s",__FUNCTION__);
   GET_LAYER(CairoLayer);  
   lay->push_color();
-  return JS_TRUE;
+  return true;
 }
 JS(vector_layer_pop_color) {
   func("%s",__FUNCTION__);
   GET_LAYER(CairoLayer);  
   lay->pop_color();
-  return JS_TRUE;
+  return true;
 }
 
 JSP(vector_layer_fillstyle_g) {
@@ -444,7 +439,7 @@ JSP(vector_layer_fillstyle_g) {
 
   //  GET_LAYER(CairoLayer);
 
-  return JS_TRUE;
+  return true;
 }
 JSP(vector_layer_fillstyle_s) {
   func("%s",__FUNCTION__);
@@ -453,25 +448,27 @@ JSP(vector_layer_fillstyle_s) {
   GET_LAYER(CairoLayer);
 
   // check if this makes sense
-  cairo_set_fill_rule(lay->cairo, (cairo_fill_rule_t)*vp);
+  int32_t rule;
+  if (!js_get_int(cx, vp, rule)) return false;
+  cairo_set_fill_rule(lay->cairo, static_cast<cairo_fill_rule_t>(rule));
 
-  // if( JSVAL_IS_NUM(*vp) )
+  // if( JSVAL_IS_NUM(vp) )
   //   func("FILLSTYLE set is NUMBER");
 
-  // if( JSVAL_IS_OBJECT(*vp) )
+  // if( (vp).isObject() )
   //   func("FILLSTYLE set is OBJECT");
 
-  // if( JS_IsArrayObject(cx, JSVAL_TO_OBJECT(*vp) ) )
+  // if( JS_IsArrayObject(cx, &(vp).toObject() ) )
   //   func("FILLSTYLE set is ARRAY");
 
-  return JS_TRUE;
+  return true;
 }
 
 JSP(vector_layer_strokestyle_g) { 
   func("%s",__FUNCTION__);
   //  js_debug_property(cx, vp);
 
-  return JS_TRUE;
+  return true;
 }
 JSP(vector_layer_strokestyle_s) { 
   func("%s",__FUNCTION__);
@@ -482,37 +479,29 @@ JSP(vector_layer_strokestyle_s) {
   //  JS_PROP_NUMBER(num, vp);
   //  func("num is %f", num);
 
-  // if( JSVAL_IS_OBJECT(*vp) )
+  // if( (vp).isObject() )
   //   func("FILLSTYLE set is OBJECT");
   
-  // if( JS_IsArrayObject(cx, JSVAL_TO_OBJECT(*vp) ) )
+  // if( JS_IsArrayObject(cx, &(vp).toObject() ) )
   //   func("FILLSTYLE set is ARRAY");
   
-  return JS_TRUE;
+  return true;
 }
 
 JSP(vector_layer_linecap_g)     {
   func("%s",__FUNCTION__);
   //  js_debug_property(cx, vp);
 
-  return JS_TRUE;
+  return true;
 }
 JSP(vector_layer_linecap_s)     {
   //  js_debug_property(cx, vp);
 
   GET_LAYER(CairoLayer);  
 
-  char *cap = NULL;
-  if(JSVAL_IS_STRING(*vp))
-    cap = JS_GetStringBytes( JS_ValueToString(cx, *vp) );
-  else {
-    JS_ReportError(cx,"%s: property value is not a string",__FUNCTION__);
-    ::error("%s: property value is not a string",__FUNCTION__);
-  }
-
-  func("Vector linecap set :: %s",cap);
-  if(!cap) return JS_TRUE; // we don't stop the flow
-
+  std::string cap;
+  if (!js_get_string(cx, vp, cap)) return false;
+  if (cap.empty()) return true;
   switch(cap[0]) { // we parse fast, using only first letter
     // [b]utt, [r]ound, [s]quare
   case 'b':
@@ -525,11 +514,11 @@ JSP(vector_layer_linecap_s)     {
     cairo_set_line_cap(lay->cairo, CAIRO_LINE_CAP_SQUARE);
     break;
   default:
-    error("VectorLayer line cap not supported: %s", cap);
+    error("VectorLayer line cap not supported: %s", cap.c_str());
     error("use: butt, round or square");
     break;
   }
-  return JS_TRUE;
+  return true;
 }
 
 JSP(vector_layer_linewidth_g)   { 
@@ -538,9 +527,9 @@ JSP(vector_layer_linewidth_g)   {
 
   GET_LAYER(CairoLayer);  
 
-  func("vp is %p : %f",vp, *vp);
+  vp.setNumber(cairo_get_line_width(lay->cairo));
 
-  return JS_TRUE; }
+  return true; }
 
 JSP(vector_layer_linewidth_s)   {
   func("%s",__FUNCTION__);
@@ -548,11 +537,11 @@ JSP(vector_layer_linewidth_s)   {
 
   GET_LAYER(CairoLayer);  
 
-  JS_PROP_DOUBLE(wid, *vp);
+  JS_PROP_DOUBLE(wid, vp);
 
   lay->set_line_width(wid);
 
-  return JS_TRUE;
+  return true;
 }
 
 #endif

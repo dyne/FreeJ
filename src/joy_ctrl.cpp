@@ -36,14 +36,14 @@
 /////// Javascript JoystickController
 JS(js_joy_ctrl_constructor);
 
-DECLARE_CLASS_GC("JoystickController",js_joy_ctrl_class, js_joy_ctrl_constructor,js_ctrl_gc);
+DECLARE_CLASS("JoystickController", js_joy_ctrl_class);
 
 JSFunctionSpec js_joy_ctrl_methods[] = {
 #ifdef HAVE_LINUX
-  {"init_rumble",    js_joy_init_rumble,     1},
-  {"rumble",         js_joy_rumble,          1},
+  JS_FN("init_rumble", (js_method<js_joy_init_rumble, &js_joy_ctrl_class>), 1, 0),
+  JS_FN("rumble", (js_method<js_joy_rumble, &js_joy_ctrl_class>), 1, 0),
 #endif
-  {0}
+  JS_FS_END
 };
 
 
@@ -95,12 +95,7 @@ bool JoyController::init(Context *freej) {
   SDL_SetJoystickEventsEnabled(true);
 
   func("%s",__PRETTY_FUNCTION__);
-  env = freej;
-  jsenv = freej->js->global_context;
-  jsobj = freej->js->global_object;
-  
-  initialized = true;
-  return(true);
+  return Controller::init(freej);
   
 }
 
@@ -371,7 +366,7 @@ JS(js_joy_ctrl_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   char excp_msg[MAX_ERR_MSG + 1];
 
   JoyController *joy = new JoyController();
@@ -389,15 +384,14 @@ JS(js_joy_ctrl_constructor) {
   }
 
 
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 
 error:
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-              JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
+    JS_ReportErrorUTF8(cx, "can't create %s: %s", __func__, excp_msg);
     //    cx->newborn[GCX_OBJECT] = NULL;
     // same omissis as in callbacks_js.h
-    delete joy; return JS_FALSE;
+    delete joy; return false;
 }
 
 #ifdef HAVE_LINUX
@@ -406,35 +400,36 @@ error:
 JS(js_joy_init_rumble) {
   func("%s",__PRETTY_FUNCTION__);
 
-  JoyController *joy = (JoyController*) JS_GetPrivate(cx, obj);
+  JoyController *joy = (JoyController*) js_private(obj);
   if(!joy) JS_ERROR("JOY code data is NULL");
   
   JS_CHECK_ARGC(1);
 
   std::string devfile;
   if (!js_get_string(cx, argv[0], devfile))
-    return JS_FALSE;
+    return false;
 
   if( joy->init_rumble(devfile.data()) )
   act("Joystick controller opened rumble device %s", devfile.c_str());
   
-  return JS_TRUE;
+  return true;
 }
 
 JS(js_joy_rumble) {
   func("%s", __PRETTY_FUNCTION__);
 
-  JoyController *joy = (JoyController*) JS_GetPrivate(cx, obj);
+  JoyController *joy = (JoyController*) js_private(obj);
   if(!joy) JS_ERROR("JOY code data is NULL");
 
   JS_CHECK_ARGC(1);
 
   uint16_t val;
-  JS_ValueToUint16(cx, argv[0], &val);
+  if (!JS::ToUint16(cx, argv[0], &val))
+    return false;
   
   joy->rumble(val);
 
-  return JS_TRUE;
+  return true;
 }
 
 #endif

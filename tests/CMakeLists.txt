@@ -27,6 +27,8 @@ add_test(NAME freej-script-dispatch-ownership COMMAND freej-script-test dispatch
 add_test(NAME freej-script-osc-ownership COMMAND freej-script-test osc-ownership)
 add_test(NAME freej-script-callbacks COMMAND freej-script-test callbacks)
 add_test(NAME freej-script-show-collection COMMAND freej-script-test show-collection)
+add_test(NAME freej-script-scheduling COMMAND freej-script-test scheduling)
+add_test(NAME freej-script-threaded-frames COMMAND freej-script-test threaded-frames)
 add_test(NAME freej-script-running-stop COMMAND freej-script-test running-stop)
 add_test(NAME freej-script-cli COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-script-entrypoints.py" "$<TARGET_FILE:freej>")
@@ -36,7 +38,7 @@ add_test(NAME freej-script-scroller COMMAND freej-script-test scroller
 set_tests_properties(freej-script-scene freej-script-scroller
     freej-script-entrypoints freej-script-show-unload freej-script-show-reload
     freej-script-show-recovery freej-script-dispatch-removal
-    freej-script-ownership freej-script-callbacks freej-script-show-collection freej-script-running-stop
+    freej-script-ownership freej-script-callbacks freej-script-show-collection freej-script-running-stop freej-script-threaded-frames freej-script-scheduling
     freej-script-dispatch-ownership freej-script-osc-ownership PROPERTIES TIMEOUT 20
     ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 set_tests_properties(freej-script-scroller PROPERTIES SKIP_RETURN_CODE 77)

@@ -18,6 +18,7 @@
  *
  */
 
+#include "script_thread.h"
 #include <dirent.h>
 #include <cmath>
 
@@ -29,89 +30,83 @@
 //#include <fps.h>
 
 // global environment class
-JSClass global_class = {
-  "Freej", JSCLASS_NEW_RESOLVE | JSCLASS_GLOBAL_FLAGS | JSCLASS_GLOBAL_FLAGS,
-  JS_PropertyStub,  JS_PropertyStub,
-  JS_PropertyStub,  JS_PropertyStub,
-  JS_EnumerateStub, JS_ResolveStub,
-  JS_ConvertStub,   JS_FinalizeStub
-};
+JSClass global_class = {"Freej", JSCLASS_GLOBAL_FLAGS, &JS::DefaultGlobalClassOps};
 
 JSFunctionSpec global_functions[] = {
     /*    name          native			nargs    */
-    {"cafudda",         cafudda,                1},
-    {"run",             cafudda,                1},
-    {"quit",            quit,                   0},
-    {"add_screen",	add_screen,		1},
-    {"rem_screen",	rem_screen,		1},
-    {"add_layer",       ctx_add_layer,          1},
-    //    {"selected_layer",  selected_screen,        0},
-    {"debug",           debug,                  1},
-    {"set_debug",       js_set_debug,           0},
-    {"rand",            rand,                   0},
-    {"srand",           srand,                  1},
-    {"pause",           pause,                  0},
-    {"fullscreen",      fullscreen,             0},
-    {"set_clear_all",   set_clear_all,          0},
-    {"unset_clear_all", unset_clear_all,        0},
-    {"set_fps",         set_fps,                1},
-    {"get_width",       get_width,              0},
-    {"get_height",      get_height,             0},      
-    {"set_resolution",  set_resolution,         2},
-    {"scandir",         freej_scandir,          1},
-    {"echo",            freej_echo,             1},
-    {"echo_func",       freej_echo_func,        1},
-    {"strstr",          freej_strstr,           2},
-    //    {"stream_start",    stream_start,           0},
-    //    {"stream_stop",     stream_stop,            0},
-    {"read_file", read_file, 1},
-    {"file_to_strings", file_to_strings,        1},
-    {"register_controller", register_controller, 1},
-    {"rem_controller",  rem_controller, 1},
-    {"register_encoder", register_encoder, 1},
-    {"include",         include_javascript_file, 1},
-    {"open_show",      open_show_js,            1},
-    {"show_id",        show_id_js,              0},
-    {"unload_show",    unload_show_js,          1},
-    {"use",		execute_javascript_command, 1},
-    {"exec",            system_exec,            1},
-    {"list_filters",    list_filters,           0},
-    {"gc",		js_gc,			0},
-    {"reset",		reset_js,		0},
-    {0}
+    JS_FN("cafudda", js_method<cafudda>, 1, 0),
+    JS_FN("run", js_method<cafudda>, 1, 0),
+    JS_FN("quit", js_method<quit>, 0, 0),
+    JS_FN("add_screen", js_method<add_screen>, 1, 0),
+    JS_FN("rem_screen", js_method<rem_screen>, 1, 0),
+    JS_FN("add_layer", js_method<ctx_add_layer>, 1, 0),
+    //    JS_FN("selected_layer", js_method<selected_screen>, 0, 0),
+    JS_FN("debug", js_method<debug>, 1, 0),
+    JS_FN("set_debug", js_method<js_set_debug>, 0, 0),
+    JS_FN("rand", js_method<rand>, 0, 0),
+    JS_FN("srand", js_method<srand>, 1, 0),
+    JS_FN("pause", js_method<pause>, 0, 0),
+    JS_FN("fullscreen", js_method<fullscreen>, 0, 0),
+    JS_FN("set_clear_all", js_method<set_clear_all>, 0, 0),
+    JS_FN("unset_clear_all", js_method<unset_clear_all>, 0, 0),
+    JS_FN("set_fps", js_method<set_fps>, 1, 0),
+    JS_FN("get_width", js_method<get_width>, 0, 0),
+    JS_FN("get_height", js_method<get_height>, 0, 0),
+    JS_FN("set_resolution", js_method<set_resolution>, 2, 0),
+    JS_FN("scandir", js_method<freej_scandir>, 1, 0),
+    JS_FN("echo", js_method<freej_echo>, 1, 0),
+    JS_FN("echo_func", js_method<freej_echo_func>, 1, 0),
+    JS_FN("strstr", js_method<freej_strstr>, 2, 0),
+    //    JS_FN("stream_start", js_method<stream_start>, 0, 0),
+    //    JS_FN("stream_stop", js_method<stream_stop>, 0, 0),
+    JS_FN("read_file", js_method<read_file>, 1, 0),
+    JS_FN("file_to_strings", js_method<file_to_strings>, 1, 0),
+    JS_FN("register_controller", js_method<register_controller>, 1, 0),
+    JS_FN("rem_controller", js_method<rem_controller>, 1, 0),
+    JS_FN("register_encoder", js_method<register_encoder>, 1, 0),
+    JS_FN("include", js_method<include_javascript_file>, 1, 0),
+    JS_FN("open_show", js_method<open_show_js>, 1, 0),
+    JS_FN("show_id", js_method<show_id_js>, 0, 0),
+    JS_FN("unload_show", js_method<unload_show_js>, 1, 0),
+    JS_FN("use", js_method<execute_javascript_command>, 1, 0),
+    JS_FN("exec", js_method<system_exec>, 1, 0),
+    JS_FN("list_filters", js_method<list_filters>, 0, 0),
+    JS_FN("gc", js_method<js_gc>, 0, 0),
+    JS_FN("reset", js_method<reset_js>, 0, 0),
+    JS_FS_END
 };
 
 JS(js_gc) {
 	//JS_GC(cx);
-	return JS_TRUE;
+	return true;
     //    env->js->gc();
 }
 
 JS(cafudda) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  jsdouble seconds = 0;
+    return false;
+  double seconds = 0;
   if (argc && !js_get_double(cx, argv[0], seconds))
-    return JS_FALSE;
+    return false;
   owner->cafudda(seconds);
-  return JS_TRUE;
+  return true;
 }
 
 JS(pause) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   owner->pause = !owner->pause;
-  return JS_TRUE;
+  return true;
 }
 
 JS(quit) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   owner->quit = true;
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -121,7 +116,7 @@ JS(rem_screen) {
   if (!screen)
     JS_ERROR("argument is not an initialized Screen");
   warning("Context::rem_screen TODO");
-  return JS_TRUE;
+  return true;
 }
 
 JS(add_screen) {
@@ -131,9 +126,9 @@ JS(add_screen) {
     JS_ERROR("argument is not an initialized Screen");
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = BOOLEAN_TO_JSVAL(owner->add_screen(screen));
-  return JS_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(owner->add_screen(screen)));
+  return true;
 }
 
 JS(ctx_add_layer) {
@@ -143,29 +138,29 @@ JS(ctx_add_layer) {
     JS_ERROR("argument is not a Layer");
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = BOOLEAN_TO_JSVAL(owner->add_layer(layer));
-  return JS_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(owner->add_layer(layer)));
+  return true;
 }
 
 JS(list_filters) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  JSObject *array = JS_NewArrayObject(cx, 0, nullptr);
+    return false;
+  JS::RootedObject array(cx, JS::NewArrayObject(cx, 0));
   if (!array)
-    return JS_FALSE;
+    return false;
   int i = 0;
   for (auto *filter = owner->filters.begin(); filter; filter = static_cast<Filter *>(filter->next)) {
     JSString *name = js_new_utf8_string(cx, filter->name, strlen(filter->name));
     if (!name)
-      return JS_FALSE;
-    jsval value = STRING_TO_JSVAL(name);
-    if (!JS_SetElement(cx, array, i++, &value))
-      return JS_FALSE;
+      return false;
+    JS::RootedValue value(cx, JS::StringValue(name));
+    if (!JS_SetElement(cx, array, i++, value))
+      return false;
   }
-  *rval = OBJECT_TO_JSVAL(array);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(array));
+  return true;
 }
 
 JS(register_controller) {
@@ -175,9 +170,9 @@ JS(register_controller) {
     JS_ERROR("argument is not a Controller");
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = BOOLEAN_TO_JSVAL(owner->register_controller(controller));
-  return JS_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(owner->register_controller(controller)));
+  return true;
 }
 
 JS(rem_controller) {
@@ -187,9 +182,9 @@ JS(rem_controller) {
     JS_ERROR("argument is not a Controller");
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = BOOLEAN_TO_JSVAL(owner->rem_controller(controller));
-  return JS_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(owner->rem_controller(controller)));
+  return true;
 }
 
 #ifdef WITH_OGGTHEORA
@@ -200,54 +195,54 @@ JS(register_encoder) {
     JS_ERROR("argument is not a VideoEncoder");
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = BOOLEAN_TO_JSVAL(owner->add_encoder(encoder));
-  return JS_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(owner->add_encoder(encoder)));
+  return true;
 }
 #endif
 
 JS(fullscreen) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   auto *screen = owner->screens.selected();
   if (!screen)
     JS_ERROR("no screen registered");
-  screen->fullscreen();
-  return JS_TRUE;
+  script_thread::on_host([&] { screen->fullscreen(); });
+  return true;
 }
 
 JS(set_clear_all) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   owner->clear_all = true;
-  return JS_TRUE;
+  return true;
 }
 
 JS(unset_clear_all) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   owner->clear_all = false;
-  return JS_TRUE;
+  return true;
 }
 
 JS(set_fps) {
   if (argc < 1) {
-    JS_ReportError(cx, "set_fps requires a rate");
-    return JS_FALSE;
+    JS_ReportErrorUTF8(cx, "set_fps requires a rate");
+    return false;
   }
   Context *owner = js_get_owner(cx);
-  jsint fps;
+  int32_t fps;
   if (!owner || !js_get_int(cx, argv[0], fps))
-    return JS_FALSE;
+    return false;
   if (fps <= 0) {
-    JS_ReportError(cx, "set_fps requires a positive rate");
-    return JS_FALSE;
+    JS_ReportErrorUTF8(cx, "set_fps requires a positive rate");
+    return false;
   }
   owner->fps.set(fps);
-  return JS_TRUE;
+  return true;
 }
 
 JS(js_set_debug) {
@@ -256,46 +251,47 @@ JS(js_set_debug) {
     JS_PROP_INT(level, argv[0]);
     set_debug(level);
   }
-  return JS_NewNumberValue(cx, previous, rval);
+  rval.setNumber(previous);
+    return true;
 }
 
 JS(get_width) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   auto *screen = owner->screens.begin();
   if (!screen)
     JS_ERROR("no screen registered");
-  *rval = INT_TO_JSVAL(screen->geo.w);
-  return JS_TRUE;
+  rval.set(JS::Int32Value(screen->geo.w));
+  return true;
 }
 
 JS(get_height) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   auto *screen = owner->screens.begin();
   if (!screen)
     JS_ERROR("no screen registered");
-  *rval = INT_TO_JSVAL(screen->geo.h);
-  return JS_TRUE;
+  rval.set(JS::Int32Value(screen->geo.h));
+  return true;
 }
 
 JS(set_resolution) {
   JS_CHECK_ARGC(2);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   auto *screen = owner->screens.selected();
   if (!screen)
     JS_ERROR("no screen registered");
-  jsint width, height;
+  int32_t width, height;
   if (!js_get_int(cx, argv[0], width) || !js_get_int(cx, argv[1], height))
-    return JS_FALSE;
+    return false;
   if (width <= 0 || height <= 0)
     JS_ERROR("set_resolution requires positive dimensions");
-  screen->resize(width, height);
-  return JS_TRUE;
+  script_thread::on_host([&] { screen->resize(width, height); });
+  return true;
 }
 
 
@@ -310,9 +306,9 @@ static int dir_selector(const struct dirent *dir)
 }
 JS(freej_scandir) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *arr;
+  JS::RootedObject arr(cx);
   JSString *str;
-  jsval val;
+  JS::RootedValue val(cx);
 #if defined (HAVE_DARWIN) || defined (HAVE_FREEBSD)
   struct dirent **filelist;
 #else
@@ -324,20 +320,20 @@ JS(freej_scandir) {
   JS_CHECK_ARGC(1);
   std::string dir;
   if (!js_get_string(cx, argv[0], dir))
-    return JS_FALSE;
+    return false;
   
   found = scandir(dir.c_str(),&filelist,dir_selector,alphasort);
   if(found<0) {
     error("scandir error: %s",strerror(errno));
-    return JS_TRUE; // fatal error
+    return true; // fatal error
   }
 
-  arr = JS_NewArrayObject(cx, 0, NULL); // create void array
+  arr = JS::NewArrayObject(cx, 0); // create void array
   if (!arr) {
     for (int i = 0; i < found; ++i)
       free(filelist[i]);
     free(filelist);
-    return JS_FALSE;
+    return false;
   }
 
   // now fill up the array  
@@ -346,61 +342,60 @@ JS(freej_scandir) {
     snprintf(tmp,512,"%s/%s",dir.c_str(), filelist[found]->d_name);
     free(filelist[found]);
     str = js_new_utf8_string(cx, tmp, strlen(tmp));
-    if (!str) {
+    if (str) val.setString(str);
+    if (!str || !JS_SetElement(cx, arr, c++, val)) {
       while (found--)
         free(filelist[found]);
       free(filelist);
-      return JS_FALSE;
+      return false;
     }
-    val = STRING_TO_JSVAL(str);    
-    JS_SetElement(cx, arr, c, &val );
-    c++;
   }
   free(filelist);
 
-  *rval = OBJECT_TO_JSVAL( arr );
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue( arr ));
+  return true;
 }
 
 JS(freej_echo) {
   JS_CHECK_ARGC(1);
   std::string message;
   if (!js_get_string(cx, argv[0], message))
-    return JS_FALSE;
+    return false;
   fprintf(stdout, "%s\n", message.c_str());
-  return JS_TRUE;
+  return true;
 }
 
 JS(freej_echo_func) {
   JS_CHECK_ARGC(1);
   std::string message;
   if (!js_get_string(cx, argv[0], message))
-    return JS_FALSE;
+    return false;
   func("%s", message.c_str());
-  return JS_TRUE;
+  return true;
 }
 
 JS(freej_strstr) {
   if (argc < 2) {
-    JS_ReportError(cx, "strstr requires two strings");
-    return JS_FALSE;
+    JS_ReportErrorUTF8(cx, "strstr requires two strings");
+    return false;
   }
   std::string haystack, needle;
   if (!js_get_string(cx, argv[0], haystack) || !js_get_string(cx, argv[1], needle))
-    return JS_FALSE;
-  return JS_NewNumberValue(cx, strstr(haystack.c_str(), needle.c_str()) != nullptr, rval);
+    return false;
+  rval.setNumber(strstr(haystack.c_str(), needle.c_str()) != nullptr);
+    return true;
 }
   
 JS(read_file) {
   JS_CHECK_ARGC(1);
   std::string file;
   if (!js_get_string(cx, argv[0], file))
-    return JS_FALSE;
+    return false;
   FILE *fd = fopen(file.c_str(), "rb");
   if (!fd) {
     error("read_file failed for %s: %s", file.c_str(), strerror(errno));
-    *rval = JSVAL_NULL;
-    return JS_TRUE;
+    rval.set(JS::NullValue());
+    return true;
   }
 
   fseek(fd, 0, SEEK_END);
@@ -410,10 +405,10 @@ JS(read_file) {
   if (!bytes) {
     fclose(fd);
     if (length < 0)
-      JS_ReportError(cx, "could not measure file %s", file.c_str());
+      JS_ReportErrorUTF8(cx, "could not measure file %s", file.c_str());
     else
       JS_ReportOutOfMemory(cx);
-    return JS_FALSE;
+    return false;
   }
   const size_t count = fread(bytes, 1, length, fd);
   const bool failed = ferror(fd);
@@ -421,12 +416,12 @@ JS(read_file) {
   JSString *text = failed ? nullptr : JS_NewStringCopyN(cx, bytes, count);
   free(bytes);
   if (failed)
-    JS_ReportError(cx, "could not read file %s", file.c_str());
+    JS_ReportErrorUTF8(cx, "could not read file %s", file.c_str());
   if (!text)
-    return JS_FALSE;
-  *rval = STRING_TO_JSVAL(text);
+    return false;
+  rval.set(JS::StringValue(text));
   act("file loaded: %s", file.c_str());
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -435,16 +430,16 @@ JS(file_to_strings) {
   JS_CHECK_ARGC(1);
   std::string file;
   if (!js_get_string(cx, argv[0], file))
-    return JS_FALSE;
+    return false;
   std::unique_ptr<FILE, decltype(&fclose)> fd(fopen(file.c_str(), "rb"), fclose);
   if (!fd) {
     error("file_to_strings failed for %s: %s", file.c_str(), strerror(errno));
-    *rval = JSVAL_NULL;
-    return JS_TRUE;
+    rval.set(JS::NullValue());
+    return true;
   }
-  JSObject *array = JS_NewArrayObject(cx, 0, nullptr);
+  JS::RootedObject array(cx, JS::NewArrayObject(cx, 0));
   if (!array)
-    return JS_FALSE;
+    return false;
 
   std::string word;
   int index = 0;
@@ -455,10 +450,10 @@ JS(file_to_strings) {
       } else if (!word.empty()) {
         JSString *text = js_new_utf8_string(cx, word.data(), word.size());
         if (!text)
-          return JS_FALSE;
-        jsval value = STRING_TO_JSVAL(text);
-        if (!JS_SetElement(cx, array, index++, &value))
-          return JS_FALSE;
+          return false;
+        JS::RootedValue value(cx, JS::StringValue(text));
+        if (!JS_SetElement(cx, array, index++, value))
+          return false;
         word.clear();
       }
       if (c == EOF)
@@ -466,12 +461,12 @@ JS(file_to_strings) {
     }
   } catch (const std::bad_alloc &) {
     JS_ReportOutOfMemory(cx);
-    return JS_FALSE;
+    return false;
   }
   if (ferror(fd.get()))
     JS_ERROR("could not read word list");
-  *rval = OBJECT_TO_JSVAL(array);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(array));
+  return true;
 }
 
 // debugging commodity
@@ -480,28 +475,30 @@ JS(debug) {
   JS_CHECK_ARGC(1);
   std::string message;
   if (!js_get_string(cx, argv[0], message))
-    return JS_FALSE;
+    return false;
   func("%s", message.c_str());
-  return JS_TRUE;
+  return true;
 }
 
 
 JS(rand) {
   JsParser *parser = js_get_parser(cx);
-  return parser && JS_NewNumberValue(cx, parser->next_random(), rval);
+  if (!parser) return false;
+  rval.setNumber(parser->next_random());
+  return true;
 }
 
 JS(srand) {
   JsParser *parser = js_get_parser(cx);
   if (!parser)
-    return JS_FALSE;
-  jsint seed;
+    return false;
+  int32_t seed;
   if (argc == 0)
-    seed = static_cast<jsint>(time(nullptr));
+    seed = static_cast<int32_t>(time(nullptr));
   else if (!js_get_int(cx, argv[0], seed))
-    return JS_FALSE;
+    return false;
   parser->seed_random(seed);
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -516,7 +513,7 @@ JS(entry_down) {
  if(! lay->down() )
    warning("cannot move %s down", lay->name);
  
- return JS_TRUE;
+ return true;
 }
 JS(entry_up) {
  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -526,7 +523,7 @@ JS(entry_up) {
  if(! lay->up() )
    warning("cannot move %s up", lay->name);
 
- return JS_TRUE;
+ return true;
 }
 
 JS(entry_move) {
@@ -539,35 +536,35 @@ JS(entry_move) {
  if( ! lay->move(pos) )
    warning("cannot move %s to position %u", lay->name, pos);
 
- return JS_TRUE;
+ return true;
 }
 
-static JSBool adjacent_entry(JSContext *cx, JSObject *obj, jsval *rval, bool forward) {
-  auto *current = static_cast<Entry *>(JS_GetPrivate(cx, obj));
+static bool adjacent_entry(JSContext *cx, JS::HandleObject obj, JS::MutableHandleValue rval, bool forward) {
+  auto *current = static_cast<Entry *>(js_private(obj));
   if (!current || !current->list) {
-    *rval = JSVAL_FALSE;
-    return JS_TRUE;
+    rval.set(JS::BooleanValue(false));
+    return true;
   }
   Entry *neighbor = forward ? current->next : current->prev;
-  const bool screen = JS_GET_CLASS(cx, obj) == &screen_class;
-  JSObject *wrapper;
+  const bool screen = JS::GetClass(obj) == &screen_class;
+  JS::RootedObject wrapper(cx);
   if (screen) {
     auto *screens = static_cast<Linklist<ViewPort> *>(current->list);
     auto *viewport = neighbor ? static_cast<ViewPort *>(neighbor)
                               : (forward ? screens->begin() : screens->end());
-    wrapper = JS_NewObject(cx, &screen_class, nullptr, obj);
-    if (!wrapper || !JS_SetPrivate(cx, wrapper, viewport))
-      return JS_FALSE;
+    wrapper = js_new_wrapper(cx, &screen_class);
+    if (!wrapper || !js_set_private(wrapper, viewport))
+      return false;
   } else {
     auto *layers = static_cast<Linklist<Layer> *>(current->list);
     auto *layer = neighbor ? static_cast<Layer *>(neighbor)
                            : (forward ? layers->begin() : layers->end());
     wrapper = js_layer_object(cx, layer, obj);
     if (!wrapper)
-      return JS_FALSE;
+      return false;
   }
-  *rval = OBJECT_TO_JSVAL(wrapper);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(wrapper));
+  return true;
 }
 
 JS(entry_next) {
@@ -600,7 +597,7 @@ JS(entry_select) {
     tmp = tmp->next;
   }
   
-  return JS_TRUE;
+  return true;
 }
 
 JS(include_javascript_file) {
@@ -610,14 +607,14 @@ JS(include_javascript_file) {
   JsParser *js = js_get_parser(cx);
   std::string script;
   if (!js || !js_get_string(cx, argv[0], script))
-    return JS_FALSE;
+    return false;
   if (script.find('\0') != std::string::npos) {
-    JS_ReportError(cx, "include path contains a NUL character");
-    return JS_FALSE;
+    JS_ReportErrorUTF8(cx, "include path contains a NUL character");
+    return false;
   }
   if (!js->include(cx, script.c_str()))
     error("javascript include not found: \"%s\"", script.c_str());
-  return JS_TRUE;
+  return true;
 }
 
 JS(open_show_js) {
@@ -625,15 +622,18 @@ JS(open_show_js) {
   JsParser *parser = js_get_parser(cx);
   std::string path;
   if (!parser || !js_get_string(cx, argv[0], path))
-    return JS_FALSE;
+    return false;
   if (path.find('\0') != std::string::npos)
     JS_ERROR("show path contains a NUL character");
-  return JS_NewNumberValue(cx, parser->open_show(path.c_str()), rval);
+  rval.setNumber(parser->open_show(path.c_str()));
+    return true;
 }
 
 JS(show_id_js) {
   JsParser *parser = js_get_parser(cx);
-  return parser && JS_NewNumberValue(cx, parser->show_id(cx), rval);
+  if (!parser) return false;
+  rval.setNumber(parser->show_id(cx));
+  return true;
 }
 
 JS(unload_show_js) {
@@ -641,10 +641,10 @@ JS(unload_show_js) {
   JsParser *parser = js_get_parser(cx);
   double id;
   if (!parser || !js_get_double(cx, argv[0], id))
-    return JS_FALSE;
+    return false;
   const bool valid = id >= 1 && id <= JsParser::max_show_id && std::trunc(id) == id;
-  *rval = BOOLEAN_TO_JSVAL(valid && parser->unload_show(static_cast<ShowId>(id)));
-  return JS_TRUE;
+  rval.set(JS::BooleanValue(valid && parser->unload_show(static_cast<ShowId>(id))));
+  return true;
 }
 
 JS(execute_javascript_command) {
@@ -652,14 +652,14 @@ JS(execute_javascript_command) {
   JsParser *parser = js_get_parser(cx);
   std::string script;
   if (!parser || !js_get_string(cx, argv[0], script))
-    return JS_FALSE;
+    return false;
   const int result = parser->use(cx, obj, script.c_str());
   if (!result) {
     error("JS include('%s') failed", script.c_str());
-    return JS_FALSE;
+    return false;
   }
-  *rval = result;
-  return JS_TRUE;
+  rval.setInt32(result);
+  return true;
 }
 
 // XXX - are we sure that we really want to expose such a function? :/
@@ -668,9 +668,9 @@ JS(system_exec) {
   try {
     std::vector<std::string> arguments(argc);
     std::vector<char *> command(argc + 1, nullptr);
-    for (uintN i = 0; i < argc; ++i) {
+    for (unsigned i = 0; i < argc; ++i) {
       if (!js_get_string(cx, argv[i], arguments[i]))
-        return JS_FALSE;
+        return false;
       command[i] = arguments[i].data();
     }
     const pid_t child = fork();
@@ -679,22 +679,22 @@ JS(system_exec) {
       _exit(127);
     }
     if (child < 0) {
-      JS_ReportError(cx, "could not start process: %s", strerror(errno));
-      return JS_FALSE;
+      JS_ReportErrorUTF8(cx, "could not start process: %s", strerror(errno));
+      return false;
     }
   } catch (const std::bad_alloc &) {
     JS_ReportOutOfMemory(cx);
-    return JS_FALSE;
+    return false;
   }
-  return JS_TRUE;
+  return true;
 }
 
 JS(reset_js) {
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
-  *rval = JSVAL_TRUE;
+    return false;
+  rval.set(JS::BooleanValue(true));
   owner->reset();
-  return JS_TRUE;
+  return true;
 }
 

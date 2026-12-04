@@ -35,6 +35,7 @@
 
 #include <jutils.h>
 #include "sdl_pixels.h"
+#include "sdl_video_thread.h"
 #include "engine/frame_storage.h"
 
 // our objects are allowed to be created trough the factory engine
@@ -46,35 +47,41 @@ SdlScreen::SdlScreen()
 }
 
 SdlScreen::~SdlScreen() {
-  SDL_DestroySurface(sdl_screen);
-  if (window) {
-    SDL_DestroyWindow(window);
-    SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
-  }
+  on_sdl_video_thread([&] {
+    SDL_DestroySurface(sdl_screen);
+    if (window) {
+      SDL_DestroyWindow(window);
+      SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
+    }
+  });
 }
 
 bool SdlScreen::_init() {
-  SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
-  if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK)) {
-    error("Can't initialize SDL viewport '%s' (%ux%u): %s", name, geo.w, geo.h, SDL_GetError());
-    return false;
-  }
+  bool initialized_window = false;
+  on_sdl_video_thread([&] {
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK)) {
+      error("Can't initialize SDL viewport '%s' (%ux%u): %s", name, geo.w, geo.h, SDL_GetError());
+      return;
+    }
 
-  sdl_screen = SDL_CreateSurface(geo.w, geo.h, freej_pixel_format());
-  if (sdl_screen)
-    window = SDL_CreateWindow(PACKAGE " " VERSION, geo.w, geo.h, 0);
-  if (!window) {
-    error("Can't create SDL viewport '%s' (%ux%u): %s", name, geo.w, geo.h, SDL_GetError());
-    SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
-    return false;
-  }
+    sdl_screen = SDL_CreateSurface(geo.w, geo.h, freej_pixel_format());
+    if (sdl_screen)
+      window = SDL_CreateWindow(PACKAGE " " VERSION, geo.w, geo.h, 0);
+    if (!window) {
+      error("Can't create SDL viewport '%s' (%ux%u): %s", name, geo.w, geo.h, SDL_GetError());
+      SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
+      return;
+    }
 
-  SDL_SetSurfaceBlendMode(sdl_screen, SDL_BLENDMODE_NONE);
-  notice("SDL Viewport is %s %ix%i %ibpp", SDL_GetCurrentVideoDriver(),
-         geo.w, geo.h, geo.bpp);
-  if (SDL_imageFilterMMXdetect())
-    act("SDL using MMX accelerated blit");
-  return true;
+    SDL_SetSurfaceBlendMode(sdl_screen, SDL_BLENDMODE_NONE);
+    notice("SDL Viewport is %s %ix%i %ibpp", SDL_GetCurrentVideoDriver(),
+           geo.w, geo.h, geo.bpp);
+    if (SDL_imageFilterMMXdetect())
+      act("SDL using MMX accelerated blit");
+    initialized_window = true;
+  });
+  return initialized_window;
 }
 
 void SdlScreen::setup_blits(Layer *lay) {
@@ -179,17 +186,19 @@ void SdlScreen::blit(Layer *layer) {
 }
 
 void SdlScreen::resize(int resize_w, int resize_h) {
-  auto *surface = SDL_CreateSurface(resize_w, resize_h, freej_pixel_format());
-  if (!surface || !SDL_SetWindowSize(window, resize_w, resize_h)) {
-    error("Unable to resize viewport '%s' from %ux%u to %dx%d: %s",
-          name, geo.w, geo.h, resize_w, resize_h, SDL_GetError());
-    SDL_DestroySurface(surface);
-    return;
-  }
-  SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
-  SDL_DestroySurface(sdl_screen);
-  sdl_screen = surface;
-  geo.init(resize_w, resize_h, 32);
+  on_sdl_video_thread([&] {
+    auto *surface = SDL_CreateSurface(resize_w, resize_h, freej_pixel_format());
+    if (!surface || !SDL_SetWindowSize(window, resize_w, resize_h)) {
+      error("Unable to resize viewport '%s' from %ux%u to %dx%d: %s",
+            name, geo.w, geo.h, resize_w, resize_h, SDL_GetError());
+      SDL_DestroySurface(surface);
+      return;
+    }
+    SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
+    SDL_DestroySurface(sdl_screen);
+    sdl_screen = surface;
+    geo.init(resize_w, resize_h, 32);
+  });
 }
 
 void *SdlScreen::coords(int x, int y) {
@@ -200,22 +209,24 @@ void *SdlScreen::coords(int x, int y) {
 }
 
 void SdlScreen::show() {
-  if (switch_fullscreen) {
-    const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-    if (!SDL_SetWindowFullscreen(window, !full))
-      error("unable to switch fullscreen: %s", SDL_GetError());
-    switch_fullscreen = false;
-  }
+  on_sdl_video_thread([&] {
+    if (switch_fullscreen) {
+      const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+      if (!SDL_SetWindowFullscreen(window, !full))
+        error("unable to switch fullscreen: %s", SDL_GetError());
+      switch_fullscreen = false;
+    }
 
-  auto *target = SDL_GetWindowSurface(window);
-  if (!target)
-    viewport_error(present_failure_, "get window surface");
-  else if (!SDL_BlitSurfaceScaled(sdl_screen, nullptr, target, nullptr, SDL_SCALEMODE_NEAREST))
-    viewport_error(present_failure_, "copy frame to window");
-  else if (!SDL_UpdateWindowSurface(window))
-    viewport_error(present_failure_, "update window surface");
-  else
-    present_failure_.recovered("Presenting viewport", name);
+    auto *target = SDL_GetWindowSurface(window);
+    if (!target)
+      viewport_error(present_failure_, "get window surface");
+    else if (!SDL_BlitSurfaceScaled(sdl_screen, nullptr, target, nullptr, SDL_SCALEMODE_NEAREST))
+      viewport_error(present_failure_, "copy frame to window");
+    else if (!SDL_UpdateWindowSurface(window))
+      viewport_error(present_failure_, "update window surface");
+    else
+      present_failure_.recovered("Presenting viewport", name);
+  });
 }
 
 void SdlScreen::viewport_error(FailureEpisode &episode, const char *operation) {

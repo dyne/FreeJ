@@ -28,21 +28,21 @@ $Id: $
 #include <filter.h>
 
 
-DECLARE_CLASS("Filter",filter_class,filter_constructor);
+DECLARE_CLASS("Filter", filter_class);
 
 JSFunctionSpec filter_methods[] = {
-  {"set_parameter",           filter_set_parameter,             4},
-  {"activate",                filter_activate,                  1},
-  ENTRY_METHODS   ,
-  {0}
+  JS_FN("set_parameter", (js_method<filter_set_parameter, &filter_class>), 4, 0),
+  JS_FN("activate", (js_method<filter_activate, &filter_class>), 1, 0),
+  ENTRY_METHODS(filter_class)   ,
+  JS_FS_END
 };
 
 JSPropertySpec filter_properties[] = {
   // ro
-  { "parameters", 0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, filter_list_parameters, NULL },
-  { "description", 0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, filter_get_description, NULL },
-  { "author", 0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, filter_get_author, NULL },
-  {0}
+  JS_PSG("parameters", (js_property<&filter_class, filter_list_parameters>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("description", (js_property<&filter_class, filter_get_description>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("author", (js_property<&filter_class, filter_get_author>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PS_END
 };
 
 JS(filter_constructor) {
@@ -56,47 +56,44 @@ JS(filter_constructor) {
 
   Context *owner = js_get_owner(cx);
   if (!owner || !js_get_string(cx, argv[0], name))
-    return JS_FALSE;
+    return false;
 
   Filter *filter = owner->filters.search(name.c_str(), &idx);
   
   if(!filter) {
     error("filter not found: %s",name.c_str());
-    *rval = JSVAL_FALSE;
-    return JS_TRUE;
+    rval.set(JS::BooleanValue(false));
+    return true;
   } else {
     filter_instance = filter->new_instance();
     // fill with class description
     filter_instance->jsclass = &filter_class;
   }
 
-  if(!JS_SetPrivate(cx, obj, (void*)filter_instance))
+  if(!js_set_private(obj, (void*)filter_instance))
     JS_ERROR("internal error setting private value");
-  else
-    filter_instance->jsobj = obj;
 
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 }
 
 JS(filter_activate) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  FilterInstance *filter_instance = (FilterInstance *) JS_GetPrivate(cx, obj);
+  FilterInstance *filter_instance = (FilterInstance *) js_private(obj);
   if(!filter_instance) {
     error("%u:%s:%s :: Filter core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
   std::lock_guard<Linklist<Parameter>> lock(filter_instance->parameters);
-  *rval = BOOLEAN_TO_JSVAL(filter_instance->active);
+  rval.set(JS::BooleanValue(filter_instance->active));
   if (argc == 1) {
-    JSBool value;
-    if (!JS_ValueToBoolean(cx, argv[0], &value))
-      return JS_FALSE;
+    bool value;
+    value = JS::ToBoolean(argv[0]);
     filter_instance->active = value;
   }
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -105,34 +102,34 @@ JS(filter_set_parameter) {
   int idx;
   std::string name = "(index)";
   Parameter *param;
-  jsdouble val[3];
+  double val[3];
 
   
   if(argc < 2)
     JS_ERROR("missing arguments: name, values");
 
 
-  FilterInstance *filter_instance = (FilterInstance*)JS_GetPrivate(cx, obj);
+  FilterInstance *filter_instance = (FilterInstance*)js_private(obj);
   if(!filter_instance) {
     error("%u:%s:%s :: Filter core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
   
   std::lock_guard<Linklist<Parameter>> lock(filter_instance->parameters);
-  if (JSVAL_IS_NUMBER(argv[0])) {
+  if ((argv[0]).isNumber()) {
     if (!js_get_int(cx, argv[0], idx))
-      return JS_FALSE;
+      return false;
     param = filter_instance->parameters.pick(idx);
   } else {
     if (!js_get_string(cx, argv[0], name))
-      return JS_FALSE;
+      return false;
     param = filter_instance->parameters.search(name.c_str(), &idx);
   }
 
   if(!param) { 
     error("parameter %s not found in filter %s", name.c_str(), filter_instance->proto->name);
-    return JS_TRUE;
+    return true;
   }
   
   switch(param->type) {
@@ -140,7 +137,7 @@ JS(filter_set_parameter) {
   case Parameter::BOOL:
   case Parameter::NUMBER:
     {
-      if(!JS_ValueToNumber(cx, argv[1], &val[0])) {
+      if(!JS::ToNumber(cx, argv[1], &val[0])) {
         error("set parameter called with an invalid value for filter %s",
 	      filter_instance->proto->name);
         break;
@@ -159,12 +156,12 @@ JS(filter_set_parameter) {
     }
   case Parameter::POSITION:
     JS_CHECK_ARGC(3);
-    if(!JS_ValueToNumber(cx, argv[1], &val[0])) {
+    if(!JS::ToNumber(cx, argv[1], &val[0])) {
       error("set parameter called with an invalid value for filter %s",
 	    filter_instance->proto->name);
       break;
     }
-    if(!JS_ValueToNumber(cx, argv[2], &val[1])) {
+    if(!JS::ToNumber(cx, argv[2], &val[1])) {
       error("set parameter called with an invalid value for filter %s",
 	    filter_instance->proto->name);
       break;
@@ -180,44 +177,45 @@ JS(filter_set_parameter) {
     error("parameter of unknown type: %s->%s", filter_instance->proto->name, param->name);
     break;
   }
-  return JS_TRUE;
+  return true;
 
 }
 
 JSP(filter_list_parameters) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *arr, *otmp;
+  JS::RootedObject arr(cx), otmp(cx);
   JSString *str;
-  jsval val;
+  JS::RootedValue val(cx);
 
-  arr = JS_NewArrayObject(cx, 0, NULL); //create void array
+  arr = JS::NewArrayObject(cx, 0); //create void array
   if(!arr) {
-    return JS_FALSE;
+    return false;
   }
 
-  FilterInstance *filter_instance = (FilterInstance*)JS_GetPrivate(cx, obj);
+  FilterInstance *filter_instance = (FilterInstance*)js_private(obj);
   if(!filter_instance) {
     error("%u:%s:%s :: Layer core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   // take the prototype (descriptive) and create an array
   Parameter *parm = (Parameter *)filter_instance->parameters.begin();
   int c = 0;
   while(parm) {
-    otmp = JS_NewObject(cx, &parameter_class, NULL, obj);
-    JS_SetPrivate(cx,otmp, (void*)parm);
+    otmp = js_new_wrapper(cx, &parameter_class);
+    if (!otmp || !js_set_private(otmp, parm))
+      return false;
     parm->jsclass = &parameter_class;
-    parm->jsobj = otmp;
-    val = OBJECT_TO_JSVAL(otmp);
-    JS_SetElement(cx, arr, c, &val);
+    val = JS::ObjectOrNullValue(otmp);
+    if (!JS_SetElement(cx, arr, c, val))
+      return false;
     c++;
     parm = (Parameter*)parm->next;
   }
 
-  *vp = OBJECT_TO_JSVAL( arr );
-  return JS_TRUE;
+  vp.set(JS::ObjectOrNullValue( arr ));
+  return true;
 }
 
 JSP(filter_get_description) {
@@ -226,16 +224,17 @@ JSP(filter_get_description) {
   JSString *str;
 
 
-  FilterInstance *instance = (FilterInstance *)JS_GetPrivate(cx, obj);
+  FilterInstance *instance = (FilterInstance *)js_private(obj);
   if(!instance) {
     error("%u:%s:%s :: Filter core data is NULL", __LINE__, __FILE__, __FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   str = JS_NewStringCopyZ(cx, instance->proto->description());
-  *vp = STRING_TO_JSVAL(str);
+  if (!str) return false;
+  vp.set(JS::StringValue(str));
   
-  return JS_TRUE;
+  return true;
 }
 
 JSP(filter_get_author) {
@@ -244,16 +243,17 @@ JSP(filter_get_author) {
   JSString *str;
 
 
-  FilterInstance *instance = (FilterInstance *)JS_GetPrivate(cx, obj);
+  FilterInstance *instance = (FilterInstance *)js_private(obj);
   if(!instance) {
     error("%u:%s:%s :: Filter core data is NULL", __LINE__, __FILE__, __FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   str = JS_NewStringCopyZ(cx, instance->proto->author());
-  *vp = STRING_TO_JSVAL(str);
+  if (!str) return false;
+  vp.set(JS::StringValue(str));
   
-  return JS_TRUE;
+  return true;
 }
 
 ////////////////////////////////////

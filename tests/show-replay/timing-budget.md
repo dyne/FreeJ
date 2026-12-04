@@ -5,10 +5,10 @@ Brightness plugin and the pulse client. Build a separate timing observer
 against the same out-of-tree build:
 
 ```sh
-ccache "$sdk/gcc12/usr/bin/g++-12" -std=c++11 -O2 -Wall -Wextra -Werror -fPIC -shared \
-    -isystem src/include -isystem "$build" -isystem lib/javascript \
-    -isystem "$build/lib/javascript" -isystem "$sdk/debian/usr/include" \
-    -DJS_GCMETER $(pkg-config --cflags sdl3 libpipewire-0.3) tests/show-replay/timing-observer.cpp \
+ccache "$sdk/gcc12/usr/bin/g++-12" -std=c++20 -DXP_UNIX -O2 -Wall -Wextra -Werror -fPIC -shared \
+    -isystem src/include -isystem "$build" -isystem "$FREEJ_MOZJS_OBJDIR/dist/include" \
+    -isystem "$sdk/debian/usr/include" \
+    $(pkg-config --cflags sdl3 libpipewire-0.3) tests/show-replay/timing-observer.cpp \
     -o "$scratch/timing-observer.so" -ldl
 ```
 
