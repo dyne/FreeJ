@@ -17,6 +17,7 @@
  *
  */
 
+#include "script_thread.h"
 #include <config.h>
 #ifdef WITH_AUDIO
 #include <audio_pipewire.h>
@@ -95,13 +96,7 @@ static void init_factory() {
     Factory<FilterInstance>::set_default_classtype("FilterInstance", "core");
 }
 
-void * run_context(void * data){
-	Context * context = (Context *)data;
-	context->start();
-	pthread_exit(NULL);
-}
-
-Context::Context() : initialized(false), running(false) {
+Context::Context() : initialized(false) {
 
   //audio           = NULL;
 
@@ -165,6 +160,8 @@ Context::Context() : initialized(false), running(false) {
 }
 
 Context::~Context() {
+  quit = true;
+  join_threaded();
   reset();
 
 #ifdef WITH_JAVASCRIPT
@@ -250,21 +247,71 @@ bool Context::init() {
 }
 
 
+void Context::frame_loop() {
+  std::exception_ptr failure;
+  try {
+    while (!quit) cafudda(0.0);
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  {
+    std::lock_guard lock(worker_mutex_);
+    running = false;
+    worker_done_.notify_all();
+  }
+  if (failure) std::rethrow_exception(failure);
+}
+
 void Context::start() {
-	quit = false;
-	running = true;
-	while(!quit) {
-		cafudda(0.0);
-	}
-	running = false;
+  {
+    std::lock_guard lock(worker_mutex_);
+    if (running) return;
+    quit = false;
+    running = true;
+  }
+  frame_loop();
 }
 
-void Context::start_threaded(){
-	if(!running)
-		pthread_create(&cafudda_thread, 0, run_context, this);
+void Context::start_threaded() {
+  std::lock_guard lock(worker_mutex_);
+  if (running) return;
+  if (frame_worker_.joinable()) frame_worker_.join();
+  quit = false;
+  running = true;
+  try {
+    frame_worker_ = std::thread([this] {
+      try { frame_loop(); }
+      catch (const std::exception &failure) { error("Frame worker stopped: %s", failure.what()); }
+      catch (...) { error("Frame worker stopped with a native exception"); }
+      SDL_CleanupTLS();
+    });
+  } catch (const std::system_error &failure) {
+    running = false;
+    error("Could not start frame worker: %s", failure.what());
+  }
 }
 
-void Context::cafudda(double /*secs*/) {
+void Context::join_threaded() {
+  std::unique_lock lock(worker_mutex_);
+  if (!frame_worker_.joinable() || frame_worker_.get_id() == std::this_thread::get_id()) return;
+  // A background viewport can be waiting on an SDL main-thread presentation.
+  while (running && SDL_WasInit(SDL_INIT_EVENTS) && SDL_IsMainThread()) {
+    lock.unlock();
+    SDL_PumpEvents();
+    lock.lock();
+    worker_done_.wait_for(lock, std::chrono::milliseconds(2), [&] { return !running; });
+  }
+  worker_done_.wait(lock, [&] { return !running; });
+  if (frame_worker_.joinable()) frame_worker_.join();
+}
+
+void Context::cafudda(double secs) {
+  // Reserve the JS owner for this frame. Input, polling and presentation stay
+  // on the native caller, including a frame requested from a script callback.
+  if (js && !script_thread::servicing_host()) {
+    script_thread::on_owner([&] { script_thread::on_host([&] { cafudda(secs); }); });
+    return;
+  }
   freej_engine::FrameHost host{
     {},
     [](ViewPort &screen) {
@@ -279,7 +326,7 @@ void Context::cafudda(double /*secs*/) {
   };
   if (poll_events) {
     event.type = SDL_EVENT_FIRST;
-    SDL_PumpEvents();
+    if (SDL_IsMainThread()) SDL_PumpEvents();
     host.dispatch_input = [this] { handle_controllers(); };
   }
   fps.calc_at(freej_engine::step_frame(*this, host));
@@ -361,6 +408,8 @@ bool Context::can_poll_controller(const Controller &ctrl) {
 }
 
 bool Context::register_controller(Controller *ctrl) {
+  if (js && !script_thread::is_owner())
+    return script_thread::from_owner([&] { return register_controller(ctrl); });
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
   if(!ctrl) {
@@ -375,7 +424,7 @@ bool Context::register_controller(Controller *ctrl) {
   if(! ctrl->initialized ) {
     func("initialising controller %s (%p)",ctrl->name, ctrl);
 
-    ctrl->init(this);
+    script_thread::on_host([&] { ctrl->init(this); });
 
   } else if(ctrl->env != this) {
 
@@ -396,6 +445,8 @@ bool Context::register_controller(Controller *ctrl) {
 }
 
 bool Context::rem_controller(Controller *ctrl) {
+  if (js && !script_thread::is_owner())
+    return script_thread::from_owner([&] { return rem_controller(ctrl); });
   func("%s",__PRETTY_FUNCTION__);
   if(!ctrl) {
     error("%s called on a NULL object", __PRETTY_FUNCTION__);
@@ -419,7 +470,7 @@ bool Context::rem_controller(Controller *ctrl) {
     act("removed controller %s", ctrl->name);
   }
   if (!defer)
-    delete ctrl;
+    script_thread::on_host([&] { delete ctrl; });
   return true;
 }
 
@@ -480,6 +531,8 @@ int Context::parse_js_cmd(const char *cmd) {
 }
 
 void Context::settle_script_changes(bool after_poll) {
+  if (js && !script_thread::is_owner())
+    return js->with_owner([&] { settle_script_changes(after_poll); });
   bool pending_reset;
   {
     std::lock_guard<BaseLinklist> registry(controllers);
@@ -499,6 +552,8 @@ int Context::reset() {
 }
 
 int Context::reset_at_boundary(bool after_poll) {
+  if (js && !script_thread::is_owner())
+    return script_thread::from_owner([&] { return reset_at_boundary(after_poll); });
   func("%s",__PRETTY_FUNCTION__);
 
   bool evaluating;
@@ -534,7 +589,7 @@ int Context::reset_at_boundary(bool after_poll) {
   notice("FreeJ engine reset");
 
   for (auto *ctrl : removed)
-    delete ctrl;
+    script_thread::on_host([&] { delete ctrl; });
 
   if (evaluating) {
     // A caller of run() may still be on the JS stack. The completed poll
@@ -544,14 +599,14 @@ int Context::reset_at_boundary(bool after_poll) {
     func("deleting %u screens", screens.len() );
     ViewPort *scr = screens.begin();
     while(scr) {
-      scr->reset();
+      script_thread::on_host([&] { scr->reset(); });
       if (scr->indestructible) {
           scr = (ViewPort *)scr->next;
       } else {
           if (js)
               js->forget_screen(scr);
           scr->rem();
-          delete(scr);
+          script_thread::on_host([&] { delete scr; });
           scr = screens.begin();
       }
     }

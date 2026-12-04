@@ -4,7 +4,7 @@
 // send your patches to dyne.org hackers
 
 // define what's the type of each letter
-#define CHAR char
+typedef char CHAR;
 #define EOL    0x0  // '\0'
 #define EOT    0x0  // '\0'
 

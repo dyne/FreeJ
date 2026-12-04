@@ -22,12 +22,17 @@
  *
  */
 
-#ifndef PREFIX
-#define PREFIX "/usr"
-#endif
-
+#include "script_thread.h"
 #include <string.h>
 #include <algorithm>
+#include <jsfriendapi.h>
+#include <js/CompilationAndEvaluation.h>
+#include <js/CompileOptions.h>
+#include <js/GCAPI.h>
+#include <js/Initialization.h>
+#include <js/Interrupt.h>
+#include <js/SourceText.h>
+#include <js/friend/MicroTask.h>
 
 
 #include <context.h>
@@ -51,107 +56,96 @@
 Context *global_environment;
 
 namespace {
-// The bundled SpiderMonkey requires its first runtime and context to be
-// created serially. Each runtime subsequently has an independent lifetime.
-std::mutex runtime_creation_mutex;
 std::atomic<ShowId> next_show_id{1};
+std::atomic<size_t> physical_contexts{0};
+thread_local std::weak_ptr<JSContext> thread_context;
+
+
+std::shared_ptr<JSContext> acquire_context() {
+  if (auto existing = thread_context.lock())
+    return existing;
+  if (!JS_IsInitialized() || strcmp(JS_GetImplementationVersion(), "JavaScript-C161.0.1") != 0)
+    return {};
+  JSContext *cx = JS_NewContext(32 * 1024 * 1024);
+  if (!cx)
+    return {};
+  ++physical_contexts;
+  std::shared_ptr<JSContext> result(cx, [](JSContext *context) {
+    JS_DestroyContext(context);
+    --physical_contexts;
+  });
+  if (!js::UseInternalJobQueues(cx) || !JS::InitSelfHostedCode(cx) ||
+      !JS_AddInterruptCallback(cx, js_static_branch_callback))
+    return {};
+  thread_context = result;
+  return result;
+}
+}
+
+JsRealmScope::JsRealmScope(JsExecutionContext &execution)
+  : execution_(execution), previous_(js_execution(execution.cx)), realm_(execution.cx, execution.obj) {
+  ++execution_.active_entries_;
+  ++execution_.parser->evaluation_depth_;
+  auto &parser = *execution_.parser;
+  std::lock_guard<std::mutex> lock(parser.interrupt_mutex_);
+  previous_target_ = parser.interrupt_target_;
+  parser.interrupt_target_ = &execution_;
+  if (parser.stop_next_) {
+    execution_.stop_requested_ = true;
+    parser.stop_next_ = false;
+  }
+  if (execution_.stop_requested_)
+    JS_RequestInterruptCallback(execution_.cx);
+}
+
+JsRealmScope::~JsRealmScope() {
+  --execution_.active_entries_;
+  --execution_.parser->evaluation_depth_;
+  {
+    auto &parser = *execution_.parser;
+    std::lock_guard<std::mutex> lock(parser.interrupt_mutex_);
+    parser.interrupt_target_ = previous_target_;
+  }
+  if (previous_ && previous_->stop_requested_)
+    JS_RequestInterruptCallback(execution_.cx);
 }
 
 JsExecutionContext::JsExecutionContext(JsParser *jsParser)
-  : parser(jsParser), cx(NULL), rt(NULL), obj(NULL)
-{
-  {
-    std::lock_guard<std::mutex> lock(runtime_creation_mutex);
-    rt = JS_NewRuntime(8L * 1024L * 1024L);
-    if (rt)
-      cx = JS_NewContext(rt, STACK_CHUNK_SIZE);
-  }
-  if (!rt) {
-    error("JsParser :: error creating runtime");
+  : parser(jsParser), cx(parser->physical_.get()), obj(cx) {
+  JS::RealmOptions options;
+  obj = JS_NewGlobalObject(cx, &global_class, nullptr, JS::FireOnNewGlobalHook, options);
+  if (!obj)
+    return;
+  JsRealmScope realm(*this);
+  JS::SetRealmPrivate(JS::GetCurrentRealmOrNull(cx), this);
+  if (!init_class()) {
+    js_report_exception(cx);
+    JS::SetRealmPrivate(JS::GetCurrentRealmOrNull(cx), nullptr);
+    obj = nullptr;
     return;
   }
-  JS_SetRuntimePrivate(rt, this);
-
-  if (cx == NULL) {
-    error("JsParser :: error creating context");
-    return;
-  }
-
-  JS_BeginRequest(cx);
-  // Store a reference to ourselves in the context ...
-  JS_SetContextPrivate(cx, parser);
-
-  /* Set a more strict error checking */
-  JS_SetOptions(cx, JSOPTION_VAROBJFIX); // | JSOPTION_STRICT);
-
-  /* Set the branch callback */
-#if defined JSOPTION_NATIVE_BRANCH_CALLBACK
-  JS_SetBranchCallback(cx, js_static_branch_callback);
-#else
-  JS_SetOperationCallback(cx, js_static_branch_callback);
-#endif
-
-  /* Set the error reporter */
-  JS_SetErrorReporter(cx, js_error_reporter);
-
-  /* Create the global object here */
-  //  JS_SetGlobalObject(global_context, global_object);
-  //  this is done in init_class / JS_InitStandardClasses.
-  obj = JS_NewObject(cx, &global_class, NULL, NULL);
-  if (obj && !init_class())
-    obj = NULL;
-  if (obj) {
-    try {
-      std::lock_guard<std::mutex> lock(parser->contexts_mutex_);
-      parser->contexts_.push_back(cx);
-#if !defined JSOPTION_NATIVE_BRANCH_CALLBACK
-      if (parser->stop_requested_)
-        JS_TriggerOperationCallback(cx);
-#endif
-    } catch (const std::bad_alloc &) {
-      JS_ReportOutOfMemory(cx);
-      obj = nullptr;
-    }
-  }
-  JS_EndRequest(cx);
-  // deassociate this context from the creating thread
-  // so that it can be used in other threads
-  // https://developer.mozilla.org/en/SpiderMonkey/JSAPI_Reference/JS_NewContext
-  JS_ClearContextThread(cx);
+  ++parser->executions_;
+  counted_ = true;
 }
 
-JsExecutionContext::~JsExecutionContext()
-{
-  if (cx) {
-    {
-      std::lock_guard<std::mutex> lock(parser->contexts_mutex_);
-      auto &contexts = parser->contexts_;
-      contexts.erase(std::remove(contexts.begin(), contexts.end(), cx), contexts.end());
-    }
-    release_bindings_after(0);
-    while (!encoders_.empty()) {
-      auto *encoder = encoders_.begin()->first;
-      if (encoder->list)
-        encoder->screen->remove_encoder(encoder);
-      else
-        delete encoder;
-    }
-    if (!layers_.empty()) {
-      JsRequestScope request(cx);
-      if (request) {
-        for (auto &entry : layers_)
-          JS_RemoveRoot(cx, &entry.second.wrapper);
-      }
-      layers_.clear();
-    }
-    audio_collectors_.clear();
-    // Destroying the runtime's last context collects its now-unrooted global.
-    if (!JS_GetContextThread(cx))
-      JS_SetContextThread(cx);
-    JS_DestroyContext(cx);
+JsExecutionContext::~JsExecutionContext() {
+  if (!obj)
+    return;
+  JSAutoRealm realm(cx, obj);
+  JS::SetRealmPrivate(JS::GetCurrentRealmOrNull(cx), nullptr);
+  release_bindings_after(0);
+  while (!encoders_.empty()) {
+    auto *encoder = encoders_.begin()->first;
+    if (encoder->list)
+      encoder->screen->remove_encoder(encoder);
+    else
+      delete encoder;
   }
-  if (rt)
-    JS_DestroyRuntime(rt);
+  for (auto &entry : layers_)
+    js_set_private(entry.second.wrapper, nullptr);
+  layers_.clear();
+  audio_collectors_.clear();
+  if (counted_) --parser->executions_;
 }
 
 void JsExecutionContext::release_bindings_after(std::uint64_t generation)
@@ -166,50 +160,28 @@ void JsExecutionContext::release_bindings_after(std::uint64_t generation)
     delete controller_listeners_.back().object;
 }
 
-void JsExecutionContext::gc()
-{
-  JsRequestScope request(cx);
-  if (request)
-    JS_MaybeGC(cx);
+bool JsExecutionContext::bind_layer(const std::shared_ptr<Layer> &layer, JSObject *wrapper) {
+  layers_.try_emplace(layer.get(), cx, layer, wrapper);
+  return true;
 }
 
-bool JsExecutionContext::bind_layer(const std::shared_ptr<Layer> &layer, JSObject *wrapper)
-{
-  auto binding = layers_.emplace(layer.get(), LayerBinding{layer, wrapper}).first;
-  if (JS_AddNamedRoot(cx, &binding->second.wrapper, "FreeJ layer wrapper"))
-    return true;
-  layers_.erase(binding);
-  return false;
+bool JsExecutionContext::bind_encoder(VideoEncoder *encoder, JSObject *wrapper) {
+  encoders_.try_emplace(encoder, cx, wrapper);
+  encoder->script_owner_ = this;
+  return true;
 }
 
-bool JsExecutionContext::bind_encoder(VideoEncoder *encoder, JSObject *wrapper)
-{
-  auto binding = encoders_.emplace(encoder, wrapper).first;
-  if (JS_AddNamedRoot(cx, &binding->second, "FreeJ video encoder wrapper")) {
-    encoder->script_owner_ = this;
-    return true;
-  }
-  encoders_.erase(binding);
-  return false;
-}
-
-void JsExecutionContext::forget_encoder(VideoEncoder *encoder)
-{
+void JsExecutionContext::forget_encoder(VideoEncoder *encoder) {
+  if (!script_thread::is_owner())
+    return parser->with_owner([&] { forget_encoder(encoder); });
   auto binding = encoders_.find(encoder);
-  JsRequestScope request(cx);
-  if (request) {
-    JS_SetPrivate(cx, binding->second, nullptr);
-    JS_RemoveRoot(cx, &binding->second);
-  }
+  js_set_private(binding->second, nullptr);
   encoders_.erase(binding);
 }
 
 bool JsExecutionContext::init_class() {
 
-  /* Initialize the built-in JS objects and the global object
-   * As a side effect, JS_InitStandardClasses establishes obj as
-   * the global object for cx, if one is not already established. */
-  if (!JS_InitStandardClasses(cx, obj))
+  if (!JS::InitRealmStandardClasses(cx))
     return false;
 
   /* Declare shell functions */
@@ -221,49 +193,49 @@ bool JsExecutionContext::init_class() {
   ///////////////////////////////////////////////////////////
   // Initialize classes
 
-  JSObject *object_proto; // reminder for inher.
-  JSObject *layer_object; // used in REGISTER_CLASS macro
+  JS::RootedObject object_proto(cx); // reminder for inher.
+  JS::RootedObject layer_object(cx); // used in REGISTER_CLASS macro
   // Screen (in C++ ViewPort) has only one class type
   // all implementations are masked behind the factory
   REGISTER_CLASS("Screen",
     screen_class,
-    screen_constructor,
+    (js_construct<&screen_class, screen_constructor>),
     screen_properties,
     screen_methods,
-    NULL);
+    nullptr);
 
   REGISTER_CLASS("Parameter",
     parameter_class,
-    parameter_constructor,
+    (js_construct<&parameter_class, parameter_constructor>),
     parameter_properties,
     parameter_methods,
-    NULL);
+    nullptr);
 
   REGISTER_CLASS("Layer",
     layer_class,
-    layer_constructor,
+    (js_construct<&layer_class, layer_constructor>),
     layer_properties,
     layer_methods,
-    NULL);
+    nullptr);
   object_proto = layer_object; // following registrations inherit from parent class Layer
 
   REGISTER_CLASS("GeometryLayer",
     geometry_layer_class,
-    geometry_layer_constructor,
+    (js_construct<&geometry_layer_class, geometry_layer_constructor>),
     NULL,
     geometry_layer_methods,
     object_proto);
 
   REGISTER_CLASS("GeneratorLayer",
     generator_layer_class,
-    generator_layer_constructor,
+    (js_construct<&generator_layer_class, generator_layer_constructor>),
     NULL,
     generator_layer_methods,
     object_proto);
 
   REGISTER_CLASS("ImageLayer",
     image_layer_class,
-    image_layer_constructor,
+    (js_construct<&image_layer_class, image_layer_constructor>),
     NULL,
     image_layer_methods,
     object_proto);
@@ -271,7 +243,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_FLASH
   REGISTER_CLASS("FlashLayer",
     flash_layer_class,
-    flash_layer_constructor,
+    (js_construct<&flash_layer_class, flash_layer_constructor>),
     NULL,
     flash_layer_methods,
     object_proto);
@@ -280,7 +252,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_AUDIO
   REGISTER_CLASS("AudioJack",
     js_audio_jack_class,
-    js_audio_jack_constructor,
+    (js_construct<&js_audio_jack_class, js_audio_jack_constructor>),
     NULL, // properties
     js_audio_jack_methods,
     object_proto);
@@ -288,7 +260,7 @@ bool JsExecutionContext::init_class() {
 
   REGISTER_CLASS("CamLayer",
     cam_layer_class,
-    cam_layer_constructor,
+    (js_construct<&cam_layer_class, cam_layer_constructor>),
     cam_layer_properties,
     cam_layer_methods,
     object_proto);
@@ -296,7 +268,7 @@ bool JsExecutionContext::init_class() {
 #if defined WITH_FFMPEG
   REGISTER_CLASS("MovieLayer",
     video_layer_class,
-    video_layer_constructor,
+    (js_construct<&video_layer_class, video_layer_constructor>),
     NULL, // properties
     video_layer_methods,
     object_proto);
@@ -305,7 +277,7 @@ bool JsExecutionContext::init_class() {
 #if defined WITH_TEXTLAYER
   REGISTER_CLASS("TextLayer",
     txt_layer_class,
-    txt_layer_constructor,
+    (js_construct<&txt_layer_class, txt_layer_constructor>),
     NULL, // properties
     txt_layer_methods,
     object_proto);
@@ -314,7 +286,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_XGRAB
   REGISTER_CLASS("XGrabLayer",
     js_xgrab_class,
-    js_xgrab_constructor,
+    (js_construct<&js_xgrab_class, js_xgrab_constructor>),
     NULL, // properties
     js_xgrab_methods,
     object_proto);
@@ -323,7 +295,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_CAIRO
   REGISTER_CLASS("VectorLayer",
     vector_layer_class,
-    vector_layer_constructor,
+    (js_construct<&vector_layer_class, vector_layer_constructor>),
     vector_layer_properties,
     vector_layer_methods,
     object_proto);
@@ -331,51 +303,51 @@ bool JsExecutionContext::init_class() {
 
   REGISTER_CLASS("Filter",
     filter_class,
-    filter_constructor,
+    (js_construct<&filter_class, filter_constructor>),
     filter_properties,
     filter_methods,
-    NULL);
+    nullptr);
 
 // controller classes
   REGISTER_CLASS("Controller",
     js_ctrl_class,
-    NULL,
+    nullptr,
     NULL, // properties
     js_ctrl_methods,
-    NULL);
+    nullptr);
   object_proto = layer_object;
 
   REGISTER_CLASS("KeyboardController",
     js_kbd_ctrl_class,
-    js_kbd_ctrl_constructor,
+    (js_construct<&js_kbd_ctrl_class, js_kbd_ctrl_constructor>),
     NULL, // properties
     js_kbd_ctrl_methods,
     object_proto);
 
   REGISTER_CLASS("MouseController",
     js_mouse_ctrl_class,
-    js_mouse_ctrl_constructor,
+    (js_construct<&js_mouse_ctrl_class, js_mouse_ctrl_constructor>),
     NULL, // properties
     js_mouse_ctrl_methods,
     object_proto);
 
   REGISTER_CLASS("JoystickController",
     js_joy_ctrl_class,
-    js_joy_ctrl_constructor,
+    (js_construct<&js_joy_ctrl_class, js_joy_ctrl_constructor>),
     NULL, // properties
     js_joy_ctrl_methods,
     object_proto);
 
   REGISTER_CLASS("TriggerController",
     js_trigger_ctrl_class,
-    js_trigger_ctrl_constructor,
+    (js_construct<&js_trigger_ctrl_class, js_trigger_ctrl_constructor>),
     NULL, // properties
     js_trigger_ctrl_methods,
     object_proto);
 
   REGISTER_CLASS("ViMoController",
     js_vimo_ctrl_class,
-    js_vimo_ctrl_constructor,
+    (js_construct<&js_vimo_ctrl_class, js_vimo_ctrl_constructor>),
     NULL, // properties
     js_vimo_ctrl_methods,
     object_proto);
@@ -383,7 +355,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_MIDI
   REGISTER_CLASS("MidiController",
     js_midi_ctrl_class,
-    js_midi_ctrl_constructor,
+    (js_construct<&js_midi_ctrl_class, js_midi_ctrl_constructor>),
     NULL, // properties
     js_midi_ctrl_methods,
     object_proto);
@@ -391,7 +363,7 @@ bool JsExecutionContext::init_class() {
 
   REGISTER_CLASS("OscController",
     js_osc_ctrl_class,
-    js_osc_ctrl_constructor,
+    (js_construct<&js_osc_ctrl_class, js_osc_ctrl_constructor>),
     NULL, // properties
     js_osc_ctrl_methods,
     object_proto);
@@ -399,7 +371,7 @@ bool JsExecutionContext::init_class() {
 #ifdef WITH_CWIID
   REGISTER_CLASS("WiiController",
     js_wii_ctrl_class,
-    js_wii_ctrl_constructor,
+    (js_construct<&js_wii_ctrl_class, js_wii_ctrl_constructor>),
     NULL, // properties
     js_wii_ctrl_methods,
     object_proto);
@@ -409,10 +381,10 @@ bool JsExecutionContext::init_class() {
 // encoder class
   REGISTER_CLASS("VideoEncoder",
     js_vid_enc_class,
-    js_vid_enc_constructor,
+    (js_construct<&js_vid_enc_class, js_vid_enc_constructor>),
     NULL, // properties
     js_vid_enc_methods,
-    NULL);
+    nullptr);
 #endif
 
   //JS_DefineProperties(global_context, layer_object, layer_properties);
@@ -433,21 +405,31 @@ private:
   JsParser &parser_;
 };
 
+void JsParser::with_owner(const std::function<void()> &work) const {
+  script_thread::on_owner(work);
+}
+
 JsParser::JsParser(Context *env) : owner_(env) {
-  if (!init())
-    throw FreejError("Could not initialize the JavaScript interpreter");
-  if (owner_)
-    global_environment = owner_;
+  with_owner([&] {
+    physical_ = acquire_context();
+    if (!physical_ || !init()) {
+      physical_.reset();
+      throw FreejError("Could not initialize the JavaScript interpreter");
+    }
+    if (owner_) global_environment = owner_;
+  });
   act("javascript parser initialized");
 }
 
 JsParser::~JsParser() {
-  reset();
-  delete global_runtime;
-  release_bindings();
-  if (global_environment == owner_)
-    global_environment = nullptr;
-  func("JsParser::close()");
+  with_owner([&] {
+    reset();
+    release_bindings();
+    global_object.reset();
+    delete global_runtime;
+    if (global_environment == owner_) global_environment = nullptr;
+    physical_.reset();
+  });
 }
 
 uint32_t JsParser::next_random() {
@@ -460,7 +442,10 @@ Controller *JsParser::shared_controller(const char *category) {
   if (existing != shared_controllers_.end())
     return existing->second.get();
   auto controller = std::unique_ptr<Controller>(Factory<Controller>::new_instance(category));
-  if (!controller || !owner_ || !controller->init(owner_))
+  bool initialized = false;
+  if (controller && owner_)
+    script_thread::on_host([&] { initialized = controller->init(owner_); });
+  if (!initialized)
     return nullptr;
   controller->javascript = true;
   return shared_controllers_.emplace(category, std::move(controller)).first->second.get();
@@ -476,6 +461,8 @@ void JsParser::forget_controller(Controller *controller) {
 }
 
 ViewPort *JsParser::shared_screen(const char *type) {
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return shared_screen(type); });
   auto existing = shared_screens_.find(type);
   if (existing != shared_screens_.end())
     return existing->second.get();
@@ -495,16 +482,16 @@ void JsParser::forget_screen(ViewPort *screen) {
 }
 
 void JsParser::release_bindings() {
-  shared_controllers_.clear();
+  script_thread::on_host([&] { shared_controllers_.clear(); });
   for (auto &entry : shared_screens_) {
     if (entry.second->list)
       entry.second.release(); // The registering Context owns the screen's remaining lifetime.
   }
-  shared_screens_.clear();
+  script_thread::on_host([&] { shared_screens_.clear(); });
 }
 
-bool JsParser::own_layer(JSContext *cx, JSObject *object, Layer *layer) {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+bool JsParser::own_layer(JSContext *cx, JS::HandleObject object, Layer *layer) {
+  auto *execution = js_execution(cx);
   try {
     std::shared_ptr<Layer> owned(layer, [this](Layer *released) {
       script_layers_.erase(released);
@@ -520,18 +507,18 @@ bool JsParser::own_layer(JSContext *cx, JSObject *object, Layer *layer) {
   } catch (const std::bad_alloc &) {
     JS_ReportOutOfMemory(cx);
   }
-  JS_SetPrivate(cx, object, nullptr);
+  js_set_private(object, nullptr);
   return false;
 }
 
 JSObject *JsParser::layer_object(JSContext *cx, Layer *layer, JSObject *parent) {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto *execution = js_execution(cx);
   auto binding = execution->layers_.find(layer);
   if (binding != execution->layers_.end())
     return binding->second.wrapper;
 
-  JSObject *wrapper = JS_NewObject(cx, layer->jsclass, nullptr, parent);
-  if (!wrapper || !JS_SetPrivate(cx, wrapper, layer))
+  JS::RootedObject wrapper(cx, js_new_wrapper(cx, layer->jsclass));
+  if (!wrapper || !js_set_private(wrapper, layer))
     return nullptr;
 
   auto existing = script_layers_.find(layer);
@@ -548,13 +535,13 @@ JSObject *JsParser::layer_object(JSContext *cx, Layer *layer, JSObject *parent) 
   return wrapper;
 }
 
-JSBool js_own_layer(JSContext *cx, JSObject *object, Layer *layer) {
+bool js_own_layer(JSContext *cx, JS::HandleObject object, Layer *layer) {
   JsParser *parser = js_get_parser(cx);
   if (parser)
     return parser->own_layer(cx, object, layer);
-  JS_SetPrivate(cx, object, nullptr);
+  js_set_private(object, nullptr);
   delete layer;
-  return JS_FALSE;
+  return false;
 }
 
 JSObject *js_layer_object(JSContext *cx, Layer *layer, JSObject *parent) {
@@ -563,7 +550,7 @@ JSObject *js_layer_object(JSContext *cx, Layer *layer, JSObject *parent) {
 }
 
 bool JsParser::own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder) {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto *execution = js_execution(cx);
   try {
     return execution->bind_encoder(encoder, object);
   } catch (const std::bad_alloc &) {
@@ -572,13 +559,13 @@ bool JsParser::own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encode
   }
 }
 
-JSBool js_own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder) {
+bool js_own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder) {
   JsParser *parser = js_get_parser(cx);
   return parser && parser->own_encoder(cx, object, encoder);
 }
 
 bool JsParser::own_audio_collector(JSContext *cx, const std::shared_ptr<AudioCollector> &collector) {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto *execution = js_execution(cx);
   try {
     execution->audio_collectors_.push_back(collector);
     // Each collector owns an input, while the PipeWire graph serves all shows.
@@ -592,7 +579,7 @@ bool JsParser::own_audio_collector(JSContext *cx, const std::shared_ptr<AudioCol
 
 std::shared_ptr<AudioCollector> JsParser::audio_collector(JSContext *cx,
                                                         AudioCollector *collector) const {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto *execution = js_execution(cx);
   const auto &collectors = execution->audio_collectors_;
   auto found = std::find_if(collectors.begin(), collectors.end(),
       [collector](const auto &current) { return current.get() == collector; });
@@ -600,19 +587,16 @@ std::shared_ptr<AudioCollector> JsParser::audio_collector(JSContext *cx,
 }
 
 void JsParser::gc() {
-  if (console_)
-    console_->gc();
-  JsExecutionContext *ecx = runtimes.begin();
-  while (ecx) {
-    if (!ecx->retiring_)
-      ecx->gc();
-    ecx = (JsExecutionContext *)ecx->next;
-  }
+  if (!script_thread::is_owner())
+    return script_thread::on_owner([&] { gc(); });
+  if (physical_)
+    JS_MaybeGC(physical_.get());
 }
 
 std::size_t JsParser::runtime_count() const {
-  std::lock_guard<std::mutex> lock(contexts_mutex_);
-  return contexts_.size();
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return runtime_count(); });
+  return executions_;
 }
 
 bool JsParser::init() {
@@ -627,12 +611,12 @@ bool JsParser::init() {
   }
 
   /* Create a new runtime environment. */
-  js_runtime = global_runtime->rt; // XXX - for retrocompatibilty
+  js_runtime = JS_GetRuntime(physical_.get()); // XXX - for retrocompatibilty
 
   /* Create a new context. */
   global_context = global_runtime->cx; // XXX - for retrocompatibilty
 
-  global_object = global_runtime->obj;
+  global_object.init(global_context, global_runtime->obj);
   return true;
 }
 
@@ -662,10 +646,7 @@ int JsParser::include(JSContext *cx, const char* jscript) {
 
   fclose(fd);
 
-  JsRequestScope request(cx);
-  if (!request)
-    return 0;
-  JSObject *gobj = JS_GetGlobalObject(cx);
+  JSObject *gobj = JS::CurrentGlobalOrNull(cx);
   if(!gobj) {
     error("JSParser missing global object in context %p",cx);
     return false;
@@ -697,6 +678,8 @@ ShowId JsParser::open_show(const char *script_file) {
 }
 
 int JsParser::open(const char *script_file, ShowId &id) {
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return open(script_file, id); });
   id = 0;
   if (!script_file)
     return 0;
@@ -712,9 +695,7 @@ int JsParser::open(const char *script_file, ShowId &id) {
     if (!new_script->obj)
       return 0;
     {
-      JsRequestScope request(new_script->cx);
-      if (!request)
-        return 0;
+      JsRealmScope realm(*new_script);
       new_script->show_id_ = new_id;
       new_script->set_name(script_file);
       runtimes.append(new_script.get());
@@ -726,15 +707,18 @@ int JsParser::open(const char *script_file, ShowId &id) {
     }
   }
   settle_script_changes();
+  checkpoint();
   return ret;
 }
 
 ShowId JsParser::show_id(JSContext *cx) const {
-  auto *execution = static_cast<JsExecutionContext *>(JS_GetRuntimePrivate(JS_GetRuntime(cx)));
+  auto *execution = js_execution(cx);
   return execution && execution->parser == this ? execution->show_id_ : 0;
 }
 
 bool JsParser::unload_show(ShowId id) {
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return unload_show(id); });
   if (!id)
     return false;
   for (auto *show = runtimes.begin(); show; show = static_cast<JsExecutionContext *>(show->next)) {
@@ -764,7 +748,7 @@ void JsParser::retire_shows() {
   for (auto *show = runtimes.begin(); show;) {
     auto *next = static_cast<JsExecutionContext *>(show->next);
     if (show->retiring_) {
-      if (JS_IsRunning(show->cx))
+      if (show->active_entries_)
         show_retirement_pending_ = true;
       else
         delete show;
@@ -775,8 +759,8 @@ void JsParser::retire_shows() {
 
 int JsParser::open(JSContext *cx, JSObject *obj, const char* script_file) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  jsval res;
-  JSBool eval_res = JS_TRUE;
+  JS::Value res;
+  bool eval_res = true;
   FILE *fd;
   char *buf = NULL;
   int len;
@@ -784,82 +768,39 @@ int JsParser::open(JSContext *cx, JSObject *obj, const char* script_file) {
   fd = fopen(script_file,"r");
   if(!fd) {
     //error("%s: %s : %s",__func__,script_file,strerror(errno));
-    JS_ReportErrorNumber(
-      cx, JSFreej_GetErrorMessage, NULL,
-      JSSMSG_FJ_WICKED, script_file, strerror(errno)
+    JS_ReportErrorUTF8(cx, "in function '%s': '%s'", script_file, strerror(errno)
     );
     return 0;
   }
   buf = readFile(fd, &len);
   fclose(fd);
   if (!buf) {
-    JS_ReportErrorNumber(
-      cx, JSFreej_GetErrorMessage, NULL,
-      JSSMSG_FJ_WICKED, script_file, "No buffer for file .... out of memory?"
+    JS_ReportErrorUTF8(cx, "in function '%s': '%s'", script_file, "No buffer for file .... out of memory?"
     );
     return 0;
   }
-  const int result = evaluate(cx, obj, script_file, buf, len);
+  JS::RootedObject global(cx, obj);
+  const int result = evaluate(cx, global, script_file, buf, len);
   free(buf);
   return result;
 }
 
-void js_usescript_gc(JSContext *cx, JSObject *obj);
-JSClass UseScriptClass = {
-  "UseScript", JSCLASS_HAS_PRIVATE,
-  JS_PropertyStub,  JS_PropertyStub, JS_PropertyStub, JS_PropertyStub,
-  JS_EnumerateStub, JS_ResolveStub, JS_ConvertStub,  js_usescript_gc
-};
-
 // compile a script and root it to an object
 int JsParser::use(JSContext *cx, JSObject *, const char *script_file) {
-  JsRequestScope request(cx);
-  if (!request)
-    return 0;
   FILE *file = fopen(script_file, "r");
   if (!file) {
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, nullptr,
-                         JSSMSG_FJ_WICKED, script_file, strerror(errno));
+    JS_ReportErrorUTF8(cx, "in function '%s': '%s'", script_file, strerror(errno));
     return 0;
   }
   fclose(file);
   // The legacy implementation never initialized its script object.
-  JS_ReportError(cx, "use cannot create a script object for %s", script_file);
+  JS_ReportErrorUTF8(cx, "use cannot create a script object for %s", script_file);
   return 0;
 }
 
-JS(ExecScript) {
-  void *p = JS_GetInstancePrivate(cx, obj, &UseScriptClass, NULL);
-  JSScript *script;
-  *rval = JSVAL_FALSE;
-
-  if(!p)
-    return JS_TRUE;
-
-  script = (JSScript*)p;
-  notice("%s : obj:%p  sc:%p", __PRETTY_FUNCTION__, obj, script);
-  if (JS_ExecuteScriptPart(cx, obj, script, JSEXEC_MAIN, rval))
-    *rval = JSVAL_TRUE;
-
-  //JS_SetPrivate(cx, obj, NULL);
-  return JS_TRUE;
-}
-
-void js_usescript_gc(JSContext *cx, JSObject *obj) {
-  func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSScript *script;
-  void *p = JS_GetInstancePrivate(cx, obj, &UseScriptClass, NULL);
-  if(!p)
-    return;
-
-  script = (JSScript*)p;
-  notice("destroy script %p of %p", script, obj);
-  JS_SetPrivate(cx, obj, NULL);
-  JS_ClearScope(cx, obj);
-  JS_DestroyScript(cx, script);
-}
-
 int JsParser::parse(const char *command) {
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return parse(command); });
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   int eval_res;
 
@@ -878,9 +819,7 @@ int JsParser::parse(const char *command) {
         return 0;
       console_ = std::move(session);
     }
-    JsRequestScope request(console_->cx);
-    if (!request)
-      return 0;
+    JsRealmScope realm(*console_);
     const auto initial_bindings = console_->binding_generation_;
     eval_res = evaluate(console_->cx, console_->obj, "parsed command", command, strlen(command));
     if (!eval_res) {
@@ -889,22 +828,24 @@ int JsParser::parse(const char *command) {
     }
   }
   settle_script_changes();
+  checkpoint();
 
   func("JS parse result: %i", eval_res);
   return eval_res;
 }
 
 void JsParser::stop() {
-  std::lock_guard<std::mutex> lock(contexts_mutex_);
-  stop_requested_ = true;
-#if !defined JSOPTION_NATIVE_BRANCH_CALLBACK
-  for (auto *cx : contexts_)
-    JS_TriggerOperationCallback(cx);
-#endif
+  std::lock_guard<std::mutex> lock(interrupt_mutex_);
+  if (interrupt_target_)
+    interrupt_target_->stop_requested_ = true;
+  else
+    stop_next_ = true;
+  JS_RequestInterruptCallback(physical_.get());
 }
 
-JSBool JsParser::branch_callback(JSContext *, JSScript *) {
-  return !stop_requested_.exchange(false);
+bool JsParser::branch_callback(JSContext *cx, JSScript *) {
+  auto *execution = js_execution(cx);
+  return !execution || !execution->stop_requested_.exchange(false);
 }
 
 char* JsParser::readFile(FILE *file, int *len){
@@ -936,6 +877,8 @@ char* JsParser::readFile(FILE *file, int *len){
 }
 
 int JsParser::reset() {
+  if (!script_thread::is_owner())
+    return script_thread::from_owner([&] { return reset(); });
   int i = console_ ? 1 : 0;
   console_.reset();
 
@@ -950,37 +893,63 @@ int JsParser::reset() {
   return i;
 }
 
-int JsParser::evaluate(JSContext *cx, JSObject *obj,
-		     const char *name, const char *buf, unsigned int len) {
-  jsval res;
-  JSBool eval_res = JS_TRUE;
+size_t JsParser::physical_context_count() { return physical_contexts.load(); }
 
-  func("JS evaluating script on object %p", __PRETTY_FUNCTION__, obj);
-  eval_res = JS_EvaluateScript(cx, obj, buf, len, name, 1, &res);
-  // if anything more was wrong, our ErrorReporter was called!
-  func("evaluation result: %i", eval_res);
-  return(eval_res);
-  // TODO: error message in script evaluation, with line number report
+void JsParser::checkpoint() {
+  if (!script_thread::is_owner())
+    return script_thread::on_owner([&] { checkpoint(); });
+  JSContext *cx = physical_.get();
+  if (JS::GetCurrentRealmOrNull(cx))
+    return;
+  constexpr unsigned jobs_per_turn = 2;
+  for (unsigned i = 0; i < jobs_per_turn; ++i) {
+    JS::Rooted<mozilla::Maybe<JS::MicroTask>> job(cx, JS::DequeueNextRegularMicroTask(cx));
+    if (job.isNothing()) break;
+    if (!job->isJS()) continue;
+    JS::RootedObject global(cx, job->asJS().executionGlobal());
+    if (!global) continue;
+    auto *execution = static_cast<JsExecutionContext *>(JS::GetRealmPrivate(JS::GetObjectRealmOrNull(global)));
+    if (!execution || execution->retiring_) continue;
+    {
+      JsRealmScope realm(*execution);
+      if (!JS::RunJSMicroTask(cx, job))
+        js_report_exception(cx);
+    }
+    execution->parser->settle_script_changes();
+  }
 }
 
-void js_debug_property(JSContext *cx, jsval value) {
+int JsParser::evaluate(JSContext *cx, JS::HandleObject, const char *name,
+                       const char *buf, unsigned int len) {
+  JS::CompileOptions options(cx);
+  options.setFileAndLine(name, 1);
+  JS::SourceText<mozilla::Utf8Unit> text;
+  JS::RootedValue result(cx);
+  if (text.init(cx, buf, len, JS::SourceOwnership::Borrowed) &&
+      JS::Evaluate(cx, options, text, &result))
+    return 1;
+  js_report_exception(cx);
+  return 0;
+}
+
+void js_debug_property(JSContext *cx, JS::Value value) {
   js_debug_argument(cx, value);
 }
 
-void js_debug_argument(JSContext *cx, jsval value) {
-  if (JSVAL_IS_INT(value)) {
-    func("JavaScript integer: %d", JSVAL_TO_INT(value));
-  } else if (JSVAL_IS_DOUBLE(value)) {
-    func("JavaScript number: %g", *JSVAL_TO_DOUBLE(value));
-  } else if (JSVAL_IS_BOOLEAN(value)) {
-    func("JavaScript boolean: %s", JSVAL_TO_BOOLEAN(value) ? "true" : "false");
-  } else if (JSVAL_IS_STRING(value)) {
+void js_debug_argument(JSContext *cx, JS::Value value) {
+  if ((value).isInt32()) {
+    func("JavaScript integer: %d", (value).toInt32());
+  } else if ((value).isDouble()) {
+    func("JavaScript number: %g", value.toDouble());
+  } else if ((value).isBoolean()) {
+    func("JavaScript boolean: %s", (value).toBoolean() ? "true" : "false");
+  } else if ((value).isString()) {
     std::string text;
     if (js_get_string(cx, value, text))
       func("JavaScript string: %s", text.c_str());
-  } else if (JSVAL_IS_NULL(value)) {
+  } else if ((value).isNull()) {
     func("JavaScript null");
-  } else if (JSVAL_IS_VOID(value)) {
+  } else if ((value).isUndefined()) {
     func("JavaScript undefined");
   } else {
     func("JavaScript object");

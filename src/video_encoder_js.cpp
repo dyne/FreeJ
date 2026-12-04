@@ -28,28 +28,28 @@
 #include <video_encoder.h>
 #include <oggtheora_encoder.h>
 
-DECLARE_CLASS("VideoEncoder", js_vid_enc_class, js_vid_enc_constructor);
+DECLARE_CLASS("VideoEncoder", js_vid_enc_class);
 
 ////////////////////////////////
 // Video Encoder methods
 JSFunctionSpec js_vid_enc_methods[] = {
-  { "start_filesave", vid_enc_start_filesave, 1},
-  { "stop_filesave",  vid_enc_stop_filesave,  0},
-  { "start_stream", start_stream, 0},
-  { "stop_stream", stop_stream, 0},
+  JS_FN("start_filesave", (js_method<vid_enc_start_filesave, &js_vid_enc_class>), 1, 0),
+  JS_FN("stop_filesave", (js_method<vid_enc_stop_filesave, &js_vid_enc_class>), 0, 0),
+  JS_FN("start_stream", (js_method<start_stream, &js_vid_enc_class>), 0, 0),
+  JS_FN("stop_stream", (js_method<stop_stream, &js_vid_enc_class>), 0, 0),
 
-  { "add_audio", vid_enc_add_audio, 1 }, 
+  JS_FN("add_audio", (js_method<vid_enc_add_audio, &js_vid_enc_class>), 1, 0),
   
-  { "stream_host",   stream_host,  1},
-  { "stream_port",   stream_port,  1},
-  { "stream_mountpoint",  stream_mount, 1},
-  { "stream_title",   stream_title, 1},
-  { "stream_username", stream_username, 1},
-  { "stream_password", stream_password, 1},
-  { "stream_homepage", stream_homepage, 1},
-  { "stream_description", stream_description, 1},
+  JS_FN("stream_host", (js_method<stream_host, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_port", (js_method<stream_port, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_mountpoint", (js_method<stream_mount, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_title", (js_method<stream_title, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_username", (js_method<stream_username, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_password", (js_method<stream_password, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_homepage", (js_method<stream_homepage, &js_vid_enc_class>), 1, 0),
+  JS_FN("stream_description", (js_method<stream_description, &js_vid_enc_class>), 1, 0),
 
-  {0}
+  JS_FS_END
 };
 
 JS(js_vid_enc_constructor) {
@@ -61,39 +61,39 @@ JS(js_vid_enc_constructor) {
 
   if(!enc) {
     error("JS::VideoEncoder : error constructing ogg theora video encoder");
-    return JS_FALSE;
+    return false;
   }
 
   if(argc >= 1)
 
-    enc->video_quality = JSVAL_TO_INT(argv[0]);
+    enc->video_quality = (argv[0]).toInt32();
 
   if(argc >= 2)
 
-    enc->video_bitrate = JSVAL_TO_INT(argv[1]);
+    enc->video_bitrate = (argv[1]).toInt32();
 
   if(argc >= 3)
 
-    enc->audio_quality = JSVAL_TO_INT(argv[2]);
+    enc->audio_quality = (argv[2]).toInt32();
 
   if(argc >= 4)
 
-    enc->audio_bitrate = JSVAL_TO_INT(argv[3]);
+    enc->audio_bitrate = (argv[3]).toInt32();
 
 
   // initialization is done with audio
 
-  if(!JS_SetPrivate(cx,obj,(void*)enc)) {
+  if(!js_set_private(obj,(void*)enc)) {
     error("JS::VideoEncoder : can't set the private value");
-    delete enc; return JS_FALSE;
+    delete enc; return false;
   }
   if (!js_own_encoder(cx, obj, enc)) {
-    JS_SetPrivate(cx, obj, nullptr);
+    js_set_private(obj, nullptr);
     delete enc;
-    return JS_FALSE;
+    return false;
   }
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 }
 
 JS(vid_enc_add_audio) {
@@ -106,46 +106,46 @@ JS(vid_enc_add_audio) {
 
   JSObject *jsaudio;
 
-  jsaudio = JSVAL_TO_OBJECT(argv[0]);
+  jsaudio = &(argv[0]).toObject();
   AudioCollector *audio =
-    (AudioCollector*) JS_GetPrivate(cx, jsaudio);
+    (AudioCollector*) js_private(jsaudio);
   
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   enc->use_audio = true;
   enc->audio = audio;
 
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(vid_enc_start_filesave) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
   
   JS_CHECK_ARGC(1);
   std::string file;
   if (!js_get_string(cx, argv[0], file))
-    return JS_FALSE;
+    return false;
 
   if(!enc->is_running()) enc->start();
 
   enc->set_filedump(file.c_str());
 
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -153,26 +153,26 @@ JS(vid_enc_stop_filesave) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   enc->set_filedump(NULL);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(start_stream) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
 
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
 
@@ -197,17 +197,17 @@ JS(start_stream) {
 
   }
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(stop_stream) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   enc->write_to_stream = false;
@@ -217,38 +217,38 @@ JS(stop_stream) {
 
   //  shout_sync(enc->ice);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(stream_host) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
   std::string hostname;
   if (!js_get_string(cx, argv[0], hostname))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_host(enc->ice, hostname.c_str()))
     error("shout_set_host: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(stream_port) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
@@ -257,141 +257,141 @@ JS(stream_port) {
   if(shout_set_port(enc->ice, port))
     error("shout_set_port: %s", shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
   
 }
 
 JS(stream_mount) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
   std::string mount;
   if (!js_get_string(cx, argv[0], mount))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_mount(enc->ice, mount.c_str()))
     error("shout_set_mount: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(stream_title) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
 
   JS_CHECK_ARGC(1);
   std::string title;
   if (!js_get_string(cx, argv[0], title))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_name(enc->ice, title.c_str()))
     error("shout_set_title: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(stream_username) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
 
   JS_CHECK_ARGC(1);
   std::string user;
   if (!js_get_string(cx, argv[0], user))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_user(enc->ice, user.c_str()))
     error("shout_set_user: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(stream_password) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
   std::string pass;
   if (!js_get_string(cx, argv[0], pass))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_password(enc->ice, pass.c_str()))
     error("shout_set_pass: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(stream_homepage) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
   std::string url;
   if (!js_get_string(cx, argv[0], url))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_url(enc->ice, url.c_str()))
     error("shout_set_url: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
 
 JS(stream_description) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   
-  VideoEncoder *enc = (VideoEncoder*)JS_GetPrivate(cx, obj);
+  VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {
     error("%u:%s:%s :: VideoEncoder core data is NULL",
 	  __LINE__,__FILE__,__FUNCTION__);
-    return JS_FALSE;
+    return false;
   }
 
   JS_CHECK_ARGC(1);
   std::string desc;
   if (!js_get_string(cx, argv[0], desc))
-    return JS_FALSE;
+    return false;
 
   if(shout_set_description(enc->ice, desc.c_str()))
     error("shout_set_descrition: %s",shout_get_error(enc->ice));
 
-  return JS_TRUE;
+  return true;
 
 }
   

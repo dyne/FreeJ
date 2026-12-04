@@ -39,43 +39,43 @@
 
 JS(js_midi_ctrl_constructor);
 
-DECLARE_CLASS_GC("MidiController", js_midi_ctrl_class, js_midi_ctrl_constructor,js_ctrl_gc);
+DECLARE_CLASS("MidiController", js_midi_ctrl_class);
 
 JS(midi_connect);
 JS(midi_connect_from);
 JSFunctionSpec js_midi_ctrl_methods[] = { 
-  {"connect_from", midi_connect_from, 3},
-  //    {"connect", midi_connect, 4 },
-  {0} 
+  JS_FN("connect_from", (js_method<midi_connect_from, &js_midi_ctrl_class>), 3, 0),
+  //    JS_FN("connect", (js_method<midi_connect, &js_midi_ctrl_class>), 4, 0),
+  JS_FS_END
 };
 
 JS(js_midi_ctrl_constructor) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
     MidiController *midi = new MidiController();
     // assign instance into javascript object
     // initialize with javascript context
     if(! midi->init(owner) ) {
         error("failed initializing midi controller");
-        delete midi; return JS_FALSE;
+        delete midi; return false;
     }
     if( !midi->bind_script_object(cx, obj) ) {
         error("failed assigning midi controller to javascript");
-        delete midi; return JS_FALSE;
+        delete midi; return false;
     }
 
 
-    *rval = OBJECT_TO_JSVAL(obj);
-    return JS_TRUE;
+    rval.set(JS::ObjectOrNullValue(obj));
+    return true;
 }
 
 MidiController::MidiController():SdlController() {
     set_name("Midi Controller");
     seq_handle = NULL;
     jsenv = NULL;
-    jsobj = NULL;
+
 }
 
 MidiController::~MidiController() {
@@ -89,11 +89,11 @@ JS(midi_connect_from) {
 	JS_CHECK_ARGC(3);
 	int res = 0;
 
-	MidiController *midi = (MidiController *) JS_GetPrivate(cx,obj);
+	MidiController *midi = (MidiController *) js_private(obj);
 	if(!midi) {
 		error("%u:%s:%s :: Midi core data is NULL",
 		__LINE__,__FILE__,__FUNCTION__);
-		return JS_FALSE;
+		return false;
 	}
 
 	// int snd_seq_connect_to(snd_seq_t * seq, int myport, int dest_client, int dest_port)
@@ -103,7 +103,8 @@ JS(midi_connect_from) {
 
 	res = midi->connect_from(int(myport), int(dest_client), int(dest_port));
 
-	return JS_NewNumberValue(cx, res, rval);
+	rval.setNumber(res);
+    return true;
 }
 
 int MidiController::connect_from(int myport, int dest_client, int dest_port) {
@@ -166,7 +167,7 @@ int MidiController::event_ctrl(int channel, int param, int value) {
 		error("Midi handle action: jsobj is null");
 		return(0);
 	}
-	jsval js_data[] = { channel, param, value };
+	JS::Value js_data[] = { JS::Int32Value(channel), JS::Int32Value(param), JS::Int32Value(value) };
 	JSCall("event_ctrl", 3, js_data);
 	return(1);
 }
@@ -177,7 +178,7 @@ int MidiController::event_pitch(int channel, int param, int value) {
 		error("Midi handle action: jsobj is null");
 		return(0);
 	}
-	jsval js_data[] = { channel, param, value };
+	JS::Value js_data[] = { JS::Int32Value(channel), JS::Int32Value(param), JS::Int32Value(value) };
 	JSCall("event_pitch", 3, js_data);
 	return(1);
 }
@@ -188,7 +189,7 @@ int MidiController::event_noteon(int channel, int note, int velocity) {
 		error("Midi handle action: jsobj is null");
 		return(0);
 	}
-	jsval js_data[] = { channel, note, velocity };
+	JS::Value js_data[] = { JS::Int32Value(channel), JS::Int32Value(note), JS::Int32Value(velocity) };
 	JSCall("event_noteon", 3, js_data);
 	return(1);
 }
@@ -201,7 +202,7 @@ int MidiController::event_noteoff(int channel, int note, int velocity) {
 		return(0);
 	}
 
-	jsval js_data[] = { channel, note, velocity };
+	JS::Value js_data[] = { JS::Int32Value(channel), JS::Int32Value(note), JS::Int32Value(velocity) };
 	JSCall("event_noteoff", 3, js_data);
 	return(1);
 }
@@ -212,7 +213,7 @@ int MidiController::event_pgmchange(int channel, int param, int value) {
 		error("Midi handle action: jsobj is null");
 		return(0);
 	}
-	jsval js_data[] = { channel, param, value };
+	JS::Value js_data[] = { JS::Int32Value(channel), JS::Int32Value(param), JS::Int32Value(value) };
 	JSCall("event_pgmchange", 3, js_data);
 	return(1);
 }
@@ -264,12 +265,7 @@ bool MidiController::init(Context *freej) {
     notice("opened ALSA MIDI sequencer client-id:port #%i:%i", seq_client_id, portid);
 
     // default assignments
-    env = freej;
-    jsenv = freej->js->global_context;
-    jsobj = freej->js->global_object;
-
-    initialized = true;
-    return(true);
+    return Controller::init(freej);
 }
 
 int MidiController::poll() {

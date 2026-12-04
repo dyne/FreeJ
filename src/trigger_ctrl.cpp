@@ -37,10 +37,10 @@
 
 JS(js_trigger_ctrl_constructor);
 
-DECLARE_CLASS("TriggerController",js_trigger_ctrl_class, js_trigger_ctrl_constructor);
+DECLARE_CLASS("TriggerController", js_trigger_ctrl_class);
 
 JSFunctionSpec js_trigger_ctrl_methods[] = {
-  {0}
+  JS_FS_END
 };
 
 FACTORY_REGISTER_INSTANTIATOR(Controller, TriggerController, TriggerController, core);
@@ -61,13 +61,10 @@ TriggerController::~TriggerController() {
 int TriggerController::poll() {
 
   if(javascript) {
-    jsval ret = JSVAL_VOID;
-    JSBool res;
-    ControllerListener *listener = listeners.begin();
-    while (listener) {
-      listener->frame();
-      listener = (ControllerListener *)listener->next;
-    }
+    env->js->with_owner([&] {
+      for (auto *listener = listeners.begin(); listener; listener = static_cast<ControllerListener *>(listener->next))
+        listener->frame();
+    });
   }
   return dispatch();
 }
@@ -78,7 +75,7 @@ int TriggerController::dispatch() {
   // should be overridden by other binded languages
 
 /*
-    if (res == JS_FALSE) {
+    if (res == false) {
       error("trigger call frame() failed, deactivate ctrl");
       active = false;
     }

@@ -419,17 +419,13 @@ void Layer::fit(bool maintain_aspect_ratio) {
 
 #ifdef WITH_JAVASCRIPT
 void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
-                            int argc, void *aargv, char *err_msg) {
+                            int argc, const JS::HandleValueArray &argv, char *err_msg) {
     
     std::string filename;
     void *ret = NULL;
     uint16_t width  = geo.w;
     uint16_t height = geo.h;
     
-    jsval *argv = (jsval*)aargv;
-    JsRequestScope request(cx);
-    if (!request)
-        return nullptr;
     if(argc==0) {
         if(!init()) {
             sprintf(err_msg, "Layer constructor failed initialization");
@@ -448,7 +444,7 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
             return NULL;    }
         
     } else if(argc==2) {
-        if (!JS_ValueToUint16(cx, argv[0], &width) || !JS_ValueToUint16(cx, argv[1], &height))
+        if (!JS::ToUint16(cx, argv[0], &width) || !JS::ToUint16(cx, argv[1], &height))
             return nullptr;
         if(!init(width, height, 32)) {
             snprintf(err_msg, MAX_ERR_MSG,
@@ -457,7 +453,7 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
         }
         
     } else if(argc==3) {
-        if (!JS_ValueToUint16(cx, argv[0], &width) || !JS_ValueToUint16(cx, argv[1], &height))
+        if (!JS::ToUint16(cx, argv[0], &width) || !JS::ToUint16(cx, argv[1], &height))
             return nullptr;
         if (!js_get_string(cx, argv[2], filename))
             return nullptr;
@@ -477,8 +473,8 @@ void *Layer::js_constructor(Context *env, JSContext *cx, JSObject *obj,
                 "Wrong numbers of arguments\n use (\"filename\") or (width, height, \"filename\") or ()");
         return NULL;
     }
-    if(JS_SetPrivate(cx,obj,(void*)this)) {
-        ret = (void*)OBJECT_TO_JSVAL(obj);
+    if(js_set_private(obj,(void*)this)) {
+        ret = this;
     } else {
         sprintf(err_msg, "%s", "JS_SetPrivate failed");
     }

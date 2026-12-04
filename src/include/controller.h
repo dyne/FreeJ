@@ -29,7 +29,8 @@
 
 #include <config.h>
 #include <cstdarg> // va_list
-#include <jsapi.h> // spidermonkey header
+#include <js/RootingAPI.h>
+#include <js/Value.h>
 
 #include <linklist.h>
 
@@ -46,7 +47,7 @@ public:
     ~ControllerListener();
     bool frame();
     // TODO: eliminate runtime resolution -> C++ overhead alert!
-    bool call(const char *funcname, int argc, jsval *argv);
+    bool call(const char *funcname, int argc, JS::Value *argv);
     bool call(const char *funcname, int argc, const char *format, ...);
     JSContext *context();
     JSObject  *object();
@@ -54,10 +55,10 @@ private:
     bool can_dispatch() const;
     bool call_formatted(const char *funcname, int argc, const char *format, va_list args);
     JSContext *jsContext;
-    JSObject *jsObject;
+    JS::PersistentRootedObject jsObject;
     Controller *controller_ = nullptr;
     JsExecutionContext *execution_ = nullptr;
-    bool rooted_ = false;
+
     
 };
 
@@ -96,9 +97,9 @@ class Controller: public Entry {
   Context *env; ///< pointer to the Context
 
   JSContext *jsenv; ///< javascript environment
-  JSObject  *jsobj; ///< this javascript object
+  JS::PersistentRootedObject jsobj; ///< this javascript object
   // TODO: eliminate runtime resolution -> C++ overhead alert!
-  int JSCall(const char *funcname, int argc, jsval *argv);
+  int JSCall(const char *funcname, int argc, JS::Value *argv);
   int JSCall(const char *funcname, int argc, const char *format, ...);
   Linklist<ControllerListener> listeners;
 

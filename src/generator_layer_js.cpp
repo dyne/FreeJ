@@ -24,15 +24,12 @@
 #include <generator_layer.h>
 
 
-DECLARE_CLASS_GC("GeneratorLayer",
-		 generator_layer_class,
-		 generator_layer_constructor,
-		 js_layer_gc);
+DECLARE_CLASS("GeneratorLayer", generator_layer_class);
 
 
 JSFunctionSpec generator_layer_methods[] = {
-  ENTRY_METHODS,
-  {0}
+  ENTRY_METHODS(generator_layer_class),
+  JS_FS_END
 };
 
 
@@ -40,15 +37,14 @@ JS(generator_layer_constructor) {
   func("%s",__PRETTY_FUNCTION__);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   GeneratorLayer *layer = NULL;
   char excp_msg[MAX_ERR_MSG + 1] = {};
   layer = (GeneratorLayer *)Factory<Layer>::new_instance( "GeneratorLayer" );
   if(!layer) {
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-                         JSSMSG_FJ_CANT_CREATE, __func__,
+    JS_ReportErrorUTF8(cx, "can't create %s: %s", __func__,
 			 "cannot create GeneratorLayer");
-    return JS_FALSE;
+    return false;
   }
   layer->register_generators(&owner->generators);
   void *instance = layer->js_constructor(owner,
@@ -56,9 +52,8 @@ JS(generator_layer_constructor) {
   if(!instance) {
     delete layer;
     if (!JS_IsExceptionPending(cx))
-      JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-                         JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
-    return JS_FALSE;
+      JS_ReportErrorUTF8(cx, "can't create %s: %s", __func__, excp_msg);
+    return false;
   }
   return js_own_layer(cx, obj, layer);
 }

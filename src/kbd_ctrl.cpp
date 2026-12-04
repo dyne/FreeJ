@@ -77,7 +77,7 @@ int KbdController::key_event(const char *state, bool shift, bool ctrl, bool alt,
 			  keyname);
 
 	  func("%s calling method %s()", __func__, funcname);
-	  jsval fval = JSVAL_VOID;
+	  JS::Value fval = JS::UndefinedValue();
 	  return JSCall(funcname, 0, &fval);
   }
 

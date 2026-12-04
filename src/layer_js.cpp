@@ -26,68 +26,46 @@
 //#include <fps.h>
 #include <blitter.h>
 
-void js_layer_gc (JSContext *cx, JSObject *obj);
 
-DECLARE_CLASS("Layer",layer_class,layer_constructor);
+DECLARE_CLASS("Layer", layer_class);
 
 JSFunctionSpec layer_methods[] = {
-    ENTRY_METHODS,
-    {"activate",	layer_activate,	        0},
-    {"deactivate",	layer_deactivate,	0},
-    {"start",		layer_start,		0},
-    {"stop",		layer_stop,		0},
-    {"set_blit",	layer_set_blit,	        1},
-    {"get_blit",	layer_get_blit,	        0},
-    {"set_blit_value",	layer_set_blit_value,	1},
-    {"get_blit_value",	layer_get_blit_value,	0},
-    {"fade_blit_value", layer_fade_blit_value,  2},
-    {"set_position",	layer_set_position,	2},
-    {"add_filter",      layer_add_filter,	1},
-    {"rem_filter",	layer_rem_filter,	1},
-    {"rotate",          layer_rotate,           1},
-    {"zoom",            layer_zoom,             2},
-    {"fit",             layer_fit,              0},
-    {0}
+    ENTRY_METHODS(layer_class),
+    JS_FN("activate", (js_method<layer_activate, &layer_class>), 0, 0),
+    JS_FN("deactivate", (js_method<layer_deactivate, &layer_class>), 0, 0),
+    JS_FN("start", (js_method<layer_start, &layer_class>), 0, 0),
+    JS_FN("stop", (js_method<layer_stop, &layer_class>), 0, 0),
+    JS_FN("set_blit", (js_method<layer_set_blit, &layer_class>), 1, 0),
+    JS_FN("get_blit", (js_method<layer_get_blit, &layer_class>), 0, 0),
+    JS_FN("set_blit_value", (js_method<layer_set_blit_value, &layer_class>), 1, 0),
+    JS_FN("get_blit_value", (js_method<layer_get_blit_value, &layer_class>), 0, 0),
+    JS_FN("fade_blit_value", (js_method<layer_fade_blit_value, &layer_class>), 2, 0),
+    JS_FN("set_position", (js_method<layer_set_position, &layer_class>), 2, 0),
+    JS_FN("add_filter", (js_method<layer_add_filter, &layer_class>), 1, 0),
+    JS_FN("rem_filter", (js_method<layer_rem_filter, &layer_class>), 1, 0),
+    JS_FN("rotate", (js_method<layer_rotate, &layer_class>), 1, 0),
+    JS_FN("zoom", (js_method<layer_zoom, &layer_class>), 2, 0),
+    JS_FN("fit", (js_method<layer_fit, &layer_class>), 0, 0),
+    JS_FS_END
 };
 
 JSPropertySpec layer_properties[] = {
   // r/w
-  { "x",    0, JSPROP_ENUMERATE | JSPROP_PERMANENT, layer_get_x, layer_set_x },
-  { "y",    1, JSPROP_ENUMERATE | JSPROP_PERMANENT, layer_get_y, layer_set_y },
-  { "fps",  2, JSPROP_ENUMERATE | JSPROP_PERMANENT, layer_get_fps, layer_set_fps },
-  { "name", 3, JSPROP_ENUMERATE | JSPROP_PERMANENT, layer_get_name, layer_set_name },
+  JS_PSGS("x", (js_property<&layer_class, layer_get_x>), (js_property<&layer_class, layer_set_x, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("y", (js_property<&layer_class, layer_get_y>), (js_property<&layer_class, layer_set_y, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("fps", (js_property<&layer_class, layer_get_fps>), (js_property<&layer_class, layer_set_fps, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("name", (js_property<&layer_class, layer_get_name>), (js_property<&layer_class, layer_set_name, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
   // ro
-  { "filename",   4, JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, layer_get_filename, NULL },
-  { "w",          5, JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, layer_get_width, NULL },
-  { "h" ,         6, JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, layer_get_height, NULL },
-  { "filters",    7, JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, layer_list_filters, NULL },
-  { "parameters", 8, JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, layer_list_parameters, NULL },
+  JS_PSG("filename", (js_property<&layer_class, layer_get_filename>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("w", (js_property<&layer_class, layer_get_width>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("h", (js_property<&layer_class, layer_get_height>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("filters", (js_property<&layer_class, layer_list_filters>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("parameters", (js_property<&layer_class, layer_list_parameters>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
   // TODO: blits - list_blits
-  {0}
+  JS_PS_END
 };
 
 
-void js_layer_gc (JSContext *cx, JSObject *obj) {
-	func("%s",__PRETTY_FUNCTION__);
-	Layer* l;
-	if (!obj) {
-		error("%n called with NULL object", __PRETTY_FUNCTION__);
-		return;
-	}
-	// This callback is declared in Layer Class only,
-	// we can skip the typecheck of obj, can't we?
-	l = (Layer *) JS_GetPrivate(cx, obj);
-
-	if(l) {
-	  func("js gc deleting layer %s", l->name);
-	  if (l->screen)
-	    l->screen->rem_layer(l);
-	  else
-	    l->stop();
-	  delete l;
-	}
-
-}
 
 JS(layer_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -105,81 +83,82 @@ JS(layer_constructor) {
   // recognize the extension and open the file given in argument
   Context *owner = js_get_owner(cx);
   if (!owner || !js_get_string(cx, argv[0], filename))
-    return JS_FALSE;
+    return false;
 
   layer = owner->open(filename.data());
   if(!layer) {
     error("%s: cannot create a Layer using %s",__FUNCTION__, filename.c_str());
-    JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-                     JSSMSG_FJ_CANT_CREATE, filename.c_str(),
+    JS_ReportErrorUTF8(cx, "can't create %s: %s", filename.c_str(),
                      strerror(errno));
-    return JS_FALSE;
+    return false;
   }
 
   //*rval is obj but wrong class. so we cheat here our autodetect ...
-  JSObject *thisobj = JS_NewObject(cx, layer->jsclass, NULL, NULL);
-  if (!thisobj || !JS_SetPrivate(cx, thisobj, layer)) {
+  JS::RootedObject thisobj(cx, js_new_wrapper(cx, layer->jsclass));
+  if (!thisobj || !js_set_private(thisobj, layer)) {
     delete layer;
-    return JS_FALSE;
+    return false;
   }
   if (!js_own_layer(cx, thisobj, layer))
-    return JS_FALSE;
+    return false;
 
-  *rval = OBJECT_TO_JSVAL(thisobj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(thisobj));
+  return true;
 }
 
 JS(selected_layer) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   ViewPort *screen = owner->screens.selected();
   if (!screen)
     JS_ERROR("no screen registered");
 
   Layer *layer = screen->layers.selected();
   if (!layer) {
-    *rval = JSVAL_FALSE;
-    return JS_TRUE;
+    rval.set(JS::BooleanValue(false));
+    return true;
   }
-  JSObject *wrapper = js_layer_object(cx, layer, obj);
+  JS::RootedObject wrapper(cx, js_layer_object(cx, layer, obj));
   if (!wrapper)
-    return JS_FALSE;
-  *rval = OBJECT_TO_JSVAL(wrapper);
-  return JS_TRUE;
+    return false;
+  rval.set(JS::ObjectOrNullValue(wrapper));
+  return true;
 }
   
 
 JS(layer_list_blits) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *arr;
+  JS::RootedObject arr(cx);
   JSString *str;
-  jsval val;
+  JS::RootedValue val(cx);
   int c = 0;
   Entry *b;
 
   GET_LAYER(Layer);
   if(!lay) {
-    *rval = JSVAL_FALSE;
-    return JS_FALSE;
+    rval.set(JS::BooleanValue(false));
+    return false;
   }
   
-  arr = JS_NewArrayObject(cx, 0, NULL); //create void array
-  if(!arr) return JS_FALSE;
+  arr = JS::NewArrayObject(cx, 0); //create void array
+  if(!arr) return false;
   
   b = lay->blitter->blitlist.begin();
   while(b) {
     
     str = JS_NewStringCopyZ(cx, b->name);
-    val = STRING_TO_JSVAL(str);
-    JS_SetElement(cx, arr, c, &val);
+    if (!str) return false;
+    val = JS::StringValue(str);
+    if (!JS_SetElement(cx, arr, c, val))
+      return false;
     c++;
     b = b->next;
   }
   
-  *rval = OBJECT_TO_JSVAL( arr );
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue( arr ));
+  return true;
 }
 
 
@@ -197,11 +176,11 @@ JS(layer_set_blit) {
   GET_LAYER(Layer);
 
   if (!js_get_string(cx, argv[0], blit_name))
-    return JS_FALSE;
+    return false;
 
   lay->set_blit(blit_name.c_str());
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_get_blit) {
@@ -211,9 +190,10 @@ JS(layer_get_blit) {
 
     char *blit_type=lay->current_blit->name;
     JSString *str = JS_NewStringCopyZ(cx, blit_type); 
-    *rval = STRING_TO_JSVAL(str);
+    if (!str) return false;
+    rval.set(JS::StringValue(str));
 
-    return JS_TRUE;
+    return true;
 }
 
 JS(layer_set_position) {
@@ -223,10 +203,10 @@ JS(layer_set_position) {
         JS_ERROR("missing argument");
     GET_LAYER(Layer);
 
-    int32 x, y;
+    int32_t x, y;
     // The historical position API maps string and boolean coordinates to zero.
-    const auto position = [cx](jsval value, int32 &coordinate) {
-        if (JSVAL_IS_STRING(value) || JSVAL_IS_BOOLEAN(value)) {
+    const auto position = [cx](JS::Value value, int32_t &coordinate) {
+        if ((value).isString() || (value).isBoolean()) {
             error("position arguments must be numeric");
             coordinate = 0;
             return true;
@@ -234,11 +214,11 @@ JS(layer_set_position) {
         return js_get_int(cx, value, coordinate);
     };
     if (!position(argv[0], x) || !position(argv[1], y))
-        return JS_FALSE;
+        return false;
     func("set position x:%i y:%u", x, y);
     lay->set_position(x, y);
 
-    return JS_TRUE;
+    return true;
 }
 
 JS(layer_set_blit_value) {
@@ -249,7 +229,7 @@ JS(layer_set_blit_value) {
     JS_PROP_DOUBLE(number, argv[0]);
     if (number < INT32_MIN || number > INT32_MAX)
         JS_ERROR("blit value is out of range");
-    jsint value = static_cast<jsint>(number);
+    int32_t value = static_cast<int32_t>(number);
 
     GET_LAYER(Layer);
 
@@ -268,7 +248,7 @@ JS(layer_set_blit_value) {
     else
       p->set((void*)&value);
 
-    return JS_TRUE;
+    return true;
 }
 JS(layer_fade_blit_value) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -286,7 +266,7 @@ JS(layer_fade_blit_value) {
   
   //  lay->blitter.fade_value((float)step, (float)value);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_get_blit_value) {
@@ -294,7 +274,8 @@ JS(layer_get_blit_value) {
 
     GET_LAYER(Layer);
 
-	return JS_NewNumberValue(cx, lay->current_blit->value, rval);
+	rval.setNumber(lay->current_blit->value);
+    return true;
 }
 JS(layer_activate) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -303,7 +284,7 @@ JS(layer_activate) {
 
     lay->active = true;
 
-    return JS_TRUE;
+    return true;
 }
 JS(layer_deactivate) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -312,7 +293,7 @@ JS(layer_deactivate) {
 
     lay->active = false;
 
-    return JS_TRUE;
+    return true;
 }
 JS(layer_add_filter) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -325,12 +306,12 @@ JS(layer_add_filter) {
 
   if(filter_instance->inuse()) {
     error("filter %s is already in use", filter_instance->proto->name);
-    return JS_TRUE;
+    return true;
   }
   
   filter_instance->apply(lay);
   
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_rem_filter) {
@@ -345,7 +326,7 @@ JS(layer_rem_filter) {
     //delete filter_instance;
     //duo->instance = NULL;
 
-    return JS_TRUE;
+    return true;
 }
 
 /// rotozooming the layer
@@ -362,7 +343,7 @@ JS(layer_rotate) {
 
   lay->set_rotate(degrees);
 
-  return JS_TRUE;
+  return true;
 }
 JS(layer_zoom) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -370,18 +351,18 @@ JS(layer_zoom) {
   if(argc<1)
       JS_ERROR("missing argument");
   // take ymang=xmagn on .zoom(val)
-  jsdouble xmagn, ymagn;
+  double xmagn, ymagn;
   if (!js_get_double(cx, argv[0], xmagn))
-    return JS_FALSE;
+    return false;
   ymagn = xmagn;
   if (argc > 1 && !js_get_double(cx, argv[1], ymagn))
-    return JS_FALSE;
+    return false;
   
   GET_LAYER(Layer);
 
   lay->set_zoom(xmagn,ymagn);
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_start) {
@@ -389,7 +370,7 @@ JS(layer_start) {
   lay->active = true;
   if(!lay->is_running()) lay->start();
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_stop) {
@@ -397,13 +378,13 @@ JS(layer_stop) {
   lay->active = false;
   lay->stop();
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(layer_fit) {
   GET_LAYER(Layer);
   lay->fit();
-  return JS_TRUE;
+  return true;
 }
 
 
@@ -413,37 +394,42 @@ JS(layer_fit) {
 JSP(layer_set_x) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    JS_PROP_INT(nx, *vp);
+    JS_PROP_INT(nx, vp);
     lay->set_position(nx, lay->geo.y);
-    return JS_TRUE;
-    //    return JS_NewNumberValue(cx, (double)lay->geo.x, rval);
+    return true;
+    //    rval.setNumber((double)lay->geo.x);
+    return true;
 }
 JSP(layer_get_x) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    return JS_NewNumberValue(cx, (jsint)lay->geo.x, vp);    
+    vp.setNumber((int32_t)lay->geo.x);
+    return true;
 }
 JSP(layer_set_y) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    JS_PROP_INT(ny, *vp);
+    JS_PROP_INT(ny, vp);
     lay->set_position(lay->geo.x, ny);
-    return JS_TRUE;
+    return true;
 }
 JSP(layer_get_y) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    return JS_NewNumberValue(cx, (jsint)lay->geo.y, vp);    
+    vp.setNumber((int32_t)lay->geo.y);
+    return true;
 }
 JSP(layer_get_width) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    return JS_NewNumberValue(cx, (jsint)lay->geo.w, vp);
+    vp.setNumber((int32_t)lay->geo.w);
+    return true;
 }
 JSP(layer_get_height) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    return JS_NewNumberValue(cx, (jsint)lay->geo.h, vp);
+    vp.setNumber((int32_t)lay->geo.h);
+    return true;
 }
 JSP(layer_get_filename) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -451,18 +437,18 @@ JSP(layer_get_filename) {
     const char *text = lay->get_filename();
     JSString *str = js_new_utf8_string(cx, text, text ? strlen(text) : 0);
     if (!str)
-        return JS_FALSE;
-    *vp = STRING_TO_JSVAL(str);
-    return JS_TRUE;
+        return false;
+    vp.set(JS::StringValue(str));
+    return true;
 }
 JSP(layer_set_name) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
     std::string name;
-    if (!js_get_string(cx, *vp, name))
-        return JS_FALSE;
+    if (!js_get_string(cx, vp, name))
+        return false;
     lay->set_name(name.c_str());
-    return JS_TRUE;
+    return true;
 }
 JSP(layer_get_name) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
@@ -470,94 +456,100 @@ JSP(layer_get_name) {
     const char *text = lay->get_name();
     JSString *nn = js_new_utf8_string(cx, text, text ? strlen(text) : 0);
     if (!nn)
-        return JS_FALSE;
-    *vp = STRING_TO_JSVAL(nn);
-    return JS_TRUE;
+        return false;
+    vp.set(JS::StringValue(nn));
+    return true;
 }
 JSP(layer_set_fps) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    JS_PROP_INT(nf, *vp);
+    JS_PROP_INT(nf, vp);
     if (nf <= 0)
         JS_ERROR("Layer fps must be positive");
     lay->fps.set(nf);
-    return JS_TRUE;
+    return true;
 }
 JSP(layer_get_fps) {
     func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
     GET_LAYER(Layer);
-    return JS_NewNumberValue(cx, (jsint)lay->fps.get(), vp);    
+    vp.setNumber((int32_t)lay->fps.get());
+    return true;
 }
 
 JSP(layer_list_filters) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *arr;
-  JSObject *objtmp;
+  JS::RootedObject arr(cx);
+  JS::RootedObject objtmp(cx);
 
   FilterInstance *filter_instance;
 
-  jsval val;
+  JS::RootedValue val(cx);
   int c = 0;
 
   GET_LAYER(Layer);
 
   // no effects
   if(lay->filters.len() == 0) {
-    *vp = JSVAL_FALSE;
-    return JS_TRUE;
+    vp.set(JS::BooleanValue(false));
+    return true;
   }
 
-  arr = JS_NewArrayObject(cx, 0, NULL); // create void array
+  arr = JS::NewArrayObject(cx, 0); // create void array
   if(!arr)
-    return JS_FALSE;
+    return false;
 
 
   filter_instance = (FilterInstance*)lay->filters.begin();
 
   while(filter_instance) {
   
-    objtmp = JS_NewObject(cx, &filter_class, NULL, obj);
+    objtmp = js_new_wrapper(cx, &filter_class);
     
-    JS_SetPrivate(cx, objtmp, (void*) filter_instance);
+    if (!objtmp || !js_set_private(objtmp, filter_instance))
+      return false;
 
-    val = OBJECT_TO_JSVAL(objtmp);
+    val = JS::ObjectOrNullValue(objtmp);
 
-    JS_SetElement(cx, arr, c, &val );
+    if (!JS_SetElement(cx, arr, c, val))
+
+      return false;
     
     c++;
 
     filter_instance = (FilterInstance*)filter_instance->next;
   }
 
-  *vp = OBJECT_TO_JSVAL( arr );
-  return JS_TRUE;
+  vp.set(JS::ObjectOrNullValue( arr ));
+  return true;
 }  
 
 JSP(layer_list_parameters) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
-  JSObject *arr;
+  JS::RootedObject arr(cx);
   JSString *str;
-  jsval val;
+  JS::RootedValue val(cx);
 
   GET_LAYER(Layer);
   if(!lay->parameters) {
-    *vp = JSVAL_FALSE;
-    return JS_TRUE;
+    vp.set(JS::BooleanValue(false));
+    return true;
   }
 
-  arr = JS_NewArrayObject(cx, 0, NULL); //create void array
-  if(!arr) return JS_FALSE;
+  arr = JS::NewArrayObject(cx, 0); //create void array
+  if(!arr) return false;
 
   Parameter *parm = (Parameter*)lay->parameters->begin();
   int c = 0;
   while(parm) {
     str = JS_NewStringCopyZ(cx, parm->name);
-    val = STRING_TO_JSVAL(str);
-    JS_SetElement(cx, arr, c, &val);
+    if (!str) return false;
+    val = JS::StringValue(str);
+    if (!JS_SetElement(cx, arr, c, val))
+      return false;
     c++;
     parm = (Parameter*)parm->next;
   }
 
-  *vp = OBJECT_TO_JSVAL( arr );
-  return JS_TRUE;
+  vp.set(JS::ObjectOrNullValue( arr ));
+  return true;
 }

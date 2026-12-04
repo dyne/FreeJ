@@ -44,7 +44,7 @@ JS(js_wii_ctrl_constructor) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
   Context *owner = js_get_owner(cx);
   if (!owner)
-    return JS_FALSE;
+    return false;
   char excp_msg[MAX_ERR_MSG + 1];
   
   WiiController *wii = new WiiController();
@@ -63,185 +63,188 @@ JS(js_wii_ctrl_constructor) {
   
   notice("WiiMote controller attached");
 
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 
  error:
-  JS_ReportErrorNumber(cx, JSFreej_GetErrorMessage, NULL,
-		       JSSMSG_FJ_CANT_CREATE, __func__, excp_msg);
+  JS_ReportErrorUTF8(cx, "can't create %s: %s", __func__, excp_msg);
   //  cx->newborn[GCX_OBJECT] = NULL;
-  delete wii; return JS_FALSE;
+  delete wii; return false;
 }
 
 JS(js_wii_ctrl_open) {
     func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-    WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+    WiiController *wii = (WiiController *)js_private(obj);
     if(!wii) JS_ERROR("Wii core data is NULL");
 
     if(argc>0) {
       std::string addr;
       if (!js_get_string(cx, argv[0], addr))
-        return JS_FALSE;
+        return false;
       wii->open(addr.c_str());
     } else {
       wii->open();
     }
 
-    return JS_TRUE;
+    return true;
 }
 
 JS(js_wii_ctrl_close) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   wii->close();
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(js_wii_ctrl_battery) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   double value = wii->battery();
-  return JS_NewNumberValue(cx, value, rval);
+  rval.setNumber(value);
+    return true;
 }
 
 JS(js_wii_ctrl_x) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   double value = wii->x();
-  return JS_NewNumberValue(cx, value, rval);
+  rval.setNumber(value);
+    return true;
 }
 
 JS(js_wii_ctrl_y) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   double value = wii->y();
-  return JS_NewNumberValue(cx, value, rval);
+  rval.setNumber(value);
+    return true;
 }
 
 JS(js_wii_ctrl_z) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   double value = wii->z();
-  return JS_NewNumberValue(cx, value, rval);
+  rval.setNumber(value);
+    return true;
 }
 
 JS(js_wii_ctrl_actaccel) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
 
-	*rval = JSVAL_FALSE;
+	rval.set(JS::BooleanValue(false));
   if (argc == 1) {
-    JSBool state;
-    JS_ValueToBoolean(cx, argv[0], &state);
-    *rval = BOOLEAN_TO_JSVAL(wii->set_accel_report(state));
+    bool state;
+    state = JS::ToBoolean(argv[0]);
+    rval.set(JS::BooleanValue(wii->set_accel_report(state)));
   } else {
-    *rval = BOOLEAN_TO_JSVAL(wii->get_accel_report());
+    rval.set(JS::BooleanValue(wii->get_accel_report()));
   }
-	return JS_TRUE;
+	return true;
 }
 
 JS(js_wii_ctrl_ir) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
 
-	*rval = JSVAL_FALSE;
+	rval.set(JS::BooleanValue(false));
   if (argc == 1) {
-    JSBool state;
-    JS_ValueToBoolean(cx, argv[0], &state);
-    *rval = BOOLEAN_TO_JSVAL(wii->set_ir_report(state));
+    bool state;
+    state = JS::ToBoolean(argv[0]);
+    rval.set(JS::BooleanValue(wii->set_ir_report(state)));
   } else {
-    *rval = BOOLEAN_TO_JSVAL(wii->get_ir_report());
+    rval.set(JS::BooleanValue(wii->get_ir_report()));
   }
-	return JS_TRUE;
+	return true;
 }
 
 JS(js_wii_ctrl_actbutt) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
 
-	*rval = JSVAL_FALSE;
+	rval.set(JS::BooleanValue(false));
   if (argc == 1) {
-    JSBool state;
-    JS_ValueToBoolean(cx, argv[0], &state);
-    *rval = BOOLEAN_TO_JSVAL(wii->set_button_report(state));
+    bool state;
+    state = JS::ToBoolean(argv[0]);
+    rval.set(JS::BooleanValue(wii->set_button_report(state)));
   } else {
-    *rval = BOOLEAN_TO_JSVAL(wii->get_button_report());
+    rval.set(JS::BooleanValue(wii->get_button_report()));
   }
-	return JS_TRUE;
+	return true;
 }
 
 JS(js_wii_ctrl_rumble) {
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
 
   if (argc == 1) {
-    JSBool state;
-    JS_ValueToBoolean(cx, argv[0], &state);
-    *rval = BOOLEAN_TO_JSVAL(wii->set_rumble(state));
+    bool state;
+    state = JS::ToBoolean(argv[0]);
+    rval.set(JS::BooleanValue(wii->set_rumble(state)));
   } else {
-    *rval = BOOLEAN_TO_JSVAL(wii->get_rumble());
+    rval.set(JS::BooleanValue(wii->get_rumble()));
   }
 
-	return JS_TRUE;
+	return true;
 }
 
 JS(js_wii_ctrl_actleds) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  *rval = JSVAL_FALSE;
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  rval.set(JS::BooleanValue(false));
+  WiiController *wii = (WiiController *)js_private(obj);
 
-  unsigned int led = 0;
-  JSBool state = false;
+  uint16_t led = 0;
+  bool state = false;
 
+  if ((argc == 1 || argc == 2) && !JS::ToUint16(cx, argv[0], &led))
+    return false;
   if (argc == 2) {
-    JS_ValueToUint16(cx, argv[0], (uint16_t *)&led);
-    JS_ValueToBoolean(cx, argv[1], &state);
-    *rval = BOOLEAN_TO_JSVAL(wii->set_led(led, state));
+    state = JS::ToBoolean(argv[1]);
+    rval.set(JS::BooleanValue(wii->set_led(led, state)));
   } else if (argc == 1) {
-    JS_ValueToUint16(cx, argv[0], (uint16_t *)&led);
-    *rval = BOOLEAN_TO_JSVAL(wii->get_led(led));
+    rval.set(JS::BooleanValue(wii->get_led(led)));
   }
 
-  return JS_TRUE;
+  return true;
 }
 
 JS(js_wii_ctrl_dump) {
   func("%u:%s:%s argc: %u",__LINE__,__FILE__,__FUNCTION__, argc);
-  WiiController *wii = (WiiController *)JS_GetPrivate(cx, obj);
+  WiiController *wii = (WiiController *)js_private(obj);
   if(!wii) JS_ERROR("Wii core data is NULL");
 
   wii->dump();
 
-  return JS_TRUE;
+  return true;
 }
 
-DECLARE_CLASS_GC("WiiController", js_wii_ctrl_class, js_wii_ctrl_constructor, js_ctrl_gc);
+DECLARE_CLASS("WiiController", js_wii_ctrl_class);
 
 JSFunctionSpec js_wii_ctrl_methods[] = {
-  {"open",           js_wii_ctrl_open,       1},
-  {"close",          js_wii_ctrl_close,      0},
-  {"battery",        js_wii_ctrl_battery,    0},
-  {"x",              js_wii_ctrl_x,          0},
-  {"y",              js_wii_ctrl_y,          0},
-  {"z",              js_wii_ctrl_z,          0},
-  {"toggle_accel",   js_wii_ctrl_actaccel,   0},
-  {"toggle_ir",      js_wii_ctrl_ir,         0},
-  {"toggle_buttons", js_wii_ctrl_actbutt,    0},
-  {"toggle_rumble",  js_wii_ctrl_rumble,     0},
-  {"toggle_led",     js_wii_ctrl_actleds,    2},
-  {"dump",           js_wii_ctrl_dump,       0},
+  JS_FN("open", (js_method<js_wii_ctrl_open, &js_wii_ctrl_class>), 1, 0),
+  JS_FN("close", (js_method<js_wii_ctrl_close, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("battery", (js_method<js_wii_ctrl_battery, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("x", (js_method<js_wii_ctrl_x, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("y", (js_method<js_wii_ctrl_y, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("z", (js_method<js_wii_ctrl_z, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("toggle_accel", (js_method<js_wii_ctrl_actaccel, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("toggle_ir", (js_method<js_wii_ctrl_ir, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("toggle_buttons", (js_method<js_wii_ctrl_actbutt, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("toggle_rumble", (js_method<js_wii_ctrl_rumble, &js_wii_ctrl_class>), 0, 0),
+  JS_FN("toggle_led", (js_method<js_wii_ctrl_actleds, &js_wii_ctrl_class>), 2, 0),
+  JS_FN("dump", (js_method<js_wii_ctrl_dump, &js_wii_ctrl_class>), 0, 0),
 
-  {0}
+  JS_FS_END
 };
 
 void wiicontroller_cwiid_callback(cwiid_wiimote_t *dev, int count,

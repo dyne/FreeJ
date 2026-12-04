@@ -3,8 +3,11 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "jsapi.h"
+#include "jsfriendapi.h"
 #include "js/CallArgs.h"
 #include "js/CallAndConstruct.h"
 #include "js/CharacterEncoding.h"
@@ -25,6 +28,7 @@
 #include "js/String.h"
 #include "js/Value.h"
 #include "js/ValueArray.h"
+#include "js/friend/MicroTask.h"
 
 namespace {
 
@@ -105,7 +109,7 @@ using Context = std::unique_ptr<JSContext, decltype(&JS_DestroyContext)>;
 
 Context new_context() {
     Context cx(JS_NewContext(32 * 1024 * 1024), JS_DestroyContext);
-    if (cx && !JS::InitSelfHostedCode(cx.get()))
+    if (cx && (!js::UseInternalJobQueues(cx.get()) || !JS::InitSelfHostedCode(cx.get())))
         cx.reset();
     return cx;
 }
@@ -124,6 +128,8 @@ struct Binding {
     JS::PersistentRootedObject wrapper;
     const std::string name;
     unsigned calls = 0;
+    bool stop_requested = false;
+    unsigned interrupts = 0;
 
     Binding(JSContext* cx, const char* owner, const char* kind)
         : global(cx), wrapper(cx), name(std::string(owner) + "/" + kind) {}
@@ -243,35 +249,32 @@ bool check_owner_order(JSContext* cx, bool retire_a) {
     return true;
 }
 
-struct InterruptState {
-    bool requested = false;
-    bool delivered = false;
-};
+Binding* active_binding(JSContext* cx) {
+    auto* realm = JS::GetCurrentRealmOrNull(cx);
+    return realm ? static_cast<Binding*>(JS::GetRealmPrivate(realm)) : nullptr;
+}
 
 bool on_interrupt(JSContext* cx) {
-    auto* state = static_cast<InterruptState*>(JS_GetContextPrivate(cx));
-    if (!state || !state->requested)
+    auto* binding = active_binding(cx);
+    if (!binding || !binding->stop_requested)
         return true;
-    state->requested = false;
-    state->delivered = true;
+    binding->stop_requested = false;
+    ++binding->interrupts;
     return false;
 }
 
 bool request_interrupt(JSContext* cx, unsigned argc, JS::Value* vp) {
-    auto* state = static_cast<InterruptState*>(JS_GetContextPrivate(cx));
-    state->requested = true;
+    active_binding(cx)->stop_requested = true;
     JS_RequestInterruptCallback(cx);
     JS::CallArgsFromVp(argc, vp).rval().setUndefined();
     return true;
 }
 
 bool check_exception_and_interrupt(JSContext* cx) {
-    JS::RootedObject global(cx, new_global(cx));
-    if (!global)
+    Binding binding(cx, "probe", "interrupt");
+    if (!bind(cx, binding))
         return false;
-    JSAutoRealm realm(cx, global);
-    if (!JS::InitRealmStandardClasses(cx))
-        return false;
+    JSAutoRealm realm(cx, binding.global);
 
     JS::RootedValue result(cx);
     const char* filename = "named-probe-exception.js";
@@ -280,16 +283,13 @@ bool check_exception_and_interrupt(JSContext* cx) {
         return false;
     std::puts("PASS named exception");
 
-    if (!JS_DefineFunction(cx, global, "requestInterrupt", request_interrupt, 0, 0) ||
+    if (!JS_DefineFunction(cx, binding.global, "requestInterrupt", request_interrupt, 0, 0) ||
         !JS_AddInterruptCallback(cx, on_interrupt))
         return false;
-    InterruptState state;
-    JS_SetContextPrivate(cx, &state);
     const char* workload = "requestInterrupt(); let sum = 0; "
                            "for (let i = 0; i < 1000000; ++i) sum += i; sum";
     const bool finished = evaluate(cx, "interrupt-probe.js", workload, &result);
-    JS_SetContextPrivate(cx, nullptr);
-    if (finished || !state.delivered ||
+    if (finished || binding.interrupts != 1 ||
         !evaluate(cx, "after-interrupt.js", "6 * 7", &result) ||
         !result.isInt32() || result.toInt32() != 42)
         return false;
@@ -324,13 +324,226 @@ int run_ownership(JSContext* cx) {
     return 0;
 }
 
+struct Schedule {
+    JSContext* cx;
+    Binding outer;
+    std::unique_ptr<Binding> inner;
+    unsigned depth = 0;
+    unsigned dropped = 0;
+    using Event = std::pair<std::string, int>;
+    std::vector<Event> events;
+
+    explicit Schedule(JSContext* cx)
+        : cx(cx), outer(cx, "A", "show"), inner(std::make_unique<Binding>(cx, "B", "show")) {
+        JS_SetContextPrivate(cx, this);
+    }
+    ~Schedule() { JS_SetContextPrivate(cx, nullptr); }
+};
+
+Schedule& schedule_for(JSContext* cx) {
+    return *static_cast<Schedule*>(JS_GetContextPrivate(cx));
+}
+
+class ShowEntry {
+    Schedule& host;
+    Binding* previous;
+    JSAutoRealm realm;
+
+public:
+    ShowEntry(Schedule& host, Binding& show)
+        : host(host), previous(active_binding(host.cx)), realm(host.cx, show.global) {
+        ++host.depth;
+        if (show.stop_requested)
+            JS_RequestInterruptCallback(host.cx);
+    }
+    ~ShowEntry() {
+        --host.depth;
+        // A notification may have been serviced in another show while nested.
+        if (previous && previous->stop_requested)
+            JS_RequestInterruptCallback(host.cx);
+    }
+};
+
+constexpr unsigned jobs_per_turn = 2;
+
+bool checkpoint(Schedule& host) {
+    if (host.depth)
+        return true;
+    for (unsigned i = 0; i < jobs_per_turn; ++i) {
+        JS::Rooted<mozilla::Maybe<JS::MicroTask>> job(host.cx, JS::DequeueNextRegularMicroTask(host.cx));
+        if (job.isNothing())
+            break;
+        if (!job->isJS())
+            return false;
+        JS::RootedObject global(host.cx, job->asJS().executionGlobal());
+        auto* show = global ? static_cast<Binding*>(JS::GetRealmPrivate(JS::GetObjectRealmOrNull(global)))
+                            : nullptr;
+        if (!show) {
+            ++host.dropped;
+            continue;
+        }
+        ShowEntry entry(host, *show);
+        if (!JS::RunJSMicroTask(host.cx, job)) {
+            report_exception(host.cx);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool try_checkpoint(JSContext* cx, unsigned argc, JS::Value* vp) {
+    JS::CallArgsFromVp(argc, vp).rval().setUndefined();
+    return checkpoint(schedule_for(cx));
+}
+
+bool record_event(JSContext* cx, unsigned argc, JS::Value* vp) {
+    auto args = JS::CallArgsFromVp(argc, vp);
+    if (!args.get(0).isInt32()) {
+        JS_ReportErrorASCII(cx, "record needs an integer");
+        return false;
+    }
+    auto* binding = active_binding(cx);
+    schedule_for(cx).events.emplace_back(binding ? binding->name : "retired", args[0].toInt32());
+    args.rval().setUndefined();
+    return true;
+}
+
+bool enter_inner(JSContext* cx, unsigned argc, JS::Value* vp) {
+    auto args = JS::CallArgsFromVp(argc, vp);
+    auto& host = schedule_for(cx);
+    if (!host.inner || !args.get(0).isString()) {
+        JS_ReportErrorASCII(cx, "enterInner needs a live show and source text");
+        return false;
+    }
+    JS::RootedString source(cx, args[0].toString());
+    auto utf8 = JS_EncodeStringToUTF8(cx, source);
+    if (!utf8)
+        return false;
+    bool ok;
+    bool named_error = false;
+    {
+        ShowEntry entry(host, *host.inner);
+        JS::RootedValue result(cx);
+        const char* filename = "nested-show-B.js";
+        ok = evaluate(cx, filename, utf8.get(), &result);
+        if (!ok)
+            named_error = report_exception(cx, filename);
+    }
+    if (!ok && !named_error) {
+        JS_ReportErrorASCII(cx, "Missing named inner exception");
+        return false;
+    }
+    args.rval().setBoolean(ok);
+    return true;
+}
+
+bool stop_outer(JSContext* cx, unsigned argc, JS::Value* vp) {
+    schedule_for(cx).outer.stop_requested = true;
+    JS_RequestInterruptCallback(cx);
+    JS::CallArgsFromVp(argc, vp).rval().setUndefined();
+    // Force the notification to reach B before its caller A regains control.
+    return JS_CheckForInterrupt(cx);
+}
+
+bool setup_show(Schedule& host, Binding& show) {
+    if (!bind(host.cx, show))
+        return false;
+    ShowEntry entry(host, show);
+    return JS_DefineFunction(host.cx, show.global, "record", record_event, 1, 0) &&
+           JS_DefineFunction(host.cx, show.global, "tryCheckpoint", try_checkpoint, 0, 0) &&
+           JS_DefineFunction(host.cx, show.global, "enterInner", enter_inner, 1, 0) &&
+           JS_DefineFunction(host.cx, show.global, "stopOuter", stop_outer, 0, 0);
+}
+
+bool run_show(Schedule& host, Binding& show, const char* source) {
+    ShowEntry entry(host, show);
+    JS::RootedValue result(host.cx);
+    if (evaluate(host.cx, show.name.c_str(), source, &result))
+        return true;
+    report_exception(host.cx);
+    return false;
+}
+
+int run_scheduling(JSContext* cx) {
+    Schedule host(cx);
+    if (!setup_show(host, host.outer) || !setup_show(host, *host.inner) ||
+        !JS_AddInterruptCallback(cx, on_interrupt))
+        return failure("Initializing the show scheduler failed");
+
+    if (!run_show(host, host.outer, R"js(
+            record(1);
+            if (enterInner("throw new Error('expected inner error')"))
+                throw new Error('inner error was lost');
+            if (!enterInner('record(2); Promise.resolve().then(() => record(4)); tryCheckpoint()'))
+                throw new Error('inner show did not recover');
+            tryCheckpoint();
+            record(3);
+        )js") ||
+        host.events != std::vector<Schedule::Event>{{"A/show", 1}, {"B/show", 2}, {"A/show", 3}})
+        return failure("Nested source, realm restoration or deferred checkpoint failed");
+    if (!checkpoint(host) || host.events.size() != 4 ||
+        host.events.back() != Schedule::Event{"B/show", 4} || JS::HasAnyMicroTasks(cx))
+        return failure("Inner Promise did not run at the outer boundary");
+    std::puts("PASS named nested error, recovery and outer checkpoint A1 B2 A3 B4");
+
+    host.events.clear();
+    if (run_show(host, host.outer, R"(
+            if (!enterInner('stopOuter(); record(5)')) throw new Error('wrong show interrupted');
+            for (let i = 0; i < 1000000; ++i) {}
+            record(99);
+        )") ||
+        host.outer.interrupts != 1 || host.inner->interrupts != 0 ||
+        !run_show(host, host.outer, "record(6)") ||
+        host.events != std::vector<Schedule::Event>{{"B/show", 5}, {"A/show", 6}})
+        return failure("Nested interrupt delivery or owner recovery failed");
+    std::puts("PASS interrupt serviced in B, B finishes, A stops and recovers");
+
+    host.events.clear();
+    if (!run_show(host, *host.inner, "Promise.resolve().then(() => record(7))") ||
+        !run_show(host, host.outer, "Promise.resolve().then(() => record(8))") ||
+        JS::GetRegularMicroTaskCount(cx) != 2)
+        return failure("Both shows must have one pending job");
+    host.inner.reset();
+    JS_GC(cx);
+    if (!checkpoint(host) || host.dropped != 1 || JS::HasAnyMicroTasks(cx) ||
+        host.events != std::vector<Schedule::Event>{{"A/show", 8}})
+        return failure("Retired show dispatched or survivor lost a job");
+    std::puts("PASS retirement drops B's queued job and dispatches A's");
+
+    host.events.clear();
+    if (!run_show(host, host.outer, R"(
+            let frame = 0;
+            function tick() { record(--frame); }
+            function next(i) {
+                record(i);
+                tryCheckpoint();
+                if (i < 6) Promise.resolve().then(() => next(i + 1));
+            }
+            Promise.resolve().then(() => next(1));
+            Promise.resolve().then(() => record(0));
+        )"))
+        return failure("Queuing the frame workload failed");
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        if (!JS::HasAnyMicroTasks(cx) || !run_show(host, host.outer, "tick()") || !checkpoint(host))
+            return failure("Frame or bounded checkpoint failed");
+    }
+    std::vector<Schedule::Event> expected;
+    for (int id : {-1, 1, 0, -2, 2, 3, -3, 4, 5, -4, 6})
+        expected.emplace_back("A/show", id);
+    if (JS::HasAnyMicroTasks(cx) || host.events != expected)
+        return failure("Frame progress, reentry guard or FIFO order failed");
+    std::puts("PASS 7 FIFO jobs over 4 frame ticks, batches 2 2 2 1");
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const bool ownership = argc == 2 && std::strcmp(argv[1], "--ownership") == 0;
+    const bool scheduling = argc == 2 && std::strcmp(argv[1], "--scheduling") == 0;
     const bool compile_only = argc == 3 && std::strcmp(argv[1], "--compile-only") == 0;
     if (argc != 2 && !compile_only) {
-        std::fprintf(stderr, "Usage: %s SCRIPT | --ownership | --compile-only SCRIPT\n", argv[0]);
+        std::fprintf(stderr, "Usage: %s SCRIPT | --ownership | --scheduling | --compile-only SCRIPT\n", argv[0]);
         return 2;
     }
 
@@ -347,6 +560,8 @@ int main(int argc, char** argv) {
     if (!context)
         return failure("Initializing the SpiderMonkey context failed");
 
+    if (scheduling)
+        return run_scheduling(context.get());
     return ownership ? run_ownership(context.get())
                      : run_file(context.get(), argv[argc - 1], compile_only);
 }

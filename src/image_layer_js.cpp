@@ -24,24 +24,24 @@
 #include <config.h>
 #include <image_layer.h>
 
-DECLARE_CLASS_GC("ImageLayer",image_layer_class,image_layer_constructor,js_layer_gc);
+DECLARE_CLASS("ImageLayer", image_layer_class);
 
 ////////////////////////////////
 // Image Layer methods
 JSFunctionSpec image_layer_methods[] = {
-  ENTRY_METHODS  ,
-  {     "open",         image_layer_open,               1},
-  {0}
+  ENTRY_METHODS(image_layer_class)  ,
+  JS_FN("open", (js_method<image_layer_open, &image_layer_class>), 1, 0),
+  JS_FS_END
 };
 
 JS_CONSTRUCTOR("ImageLayer",image_layer_constructor,ImageLayer);
 JS(image_layer_open) {
   JS_CHECK_ARGC(1);
   GET_LAYER(ImageLayer);
-  JSString *input = JS_ValueToString(cx, argv[0]);
+  JSString *input = JS::ToString(cx, argv[0]);
   std::string file;
-  if (!input || !js_get_string(cx, STRING_TO_JSVAL(input), file))
-    return JS_FALSE;
+  if (!input || !js_get_string(cx, JS::StringValue(input), file))
+    return false;
   lay->open(file.c_str());
-  return JS_TRUE;
+  return true;
 }

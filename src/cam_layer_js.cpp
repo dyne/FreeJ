@@ -24,43 +24,43 @@
 #include <layer.h>
 #include <config.h>
 
-DECLARE_CLASS("CamLayer",cam_layer_class,cam_layer_constructor);
+DECLARE_CLASS("CamLayer", cam_layer_class);
 
 ////////////////////////////////
 // CamLayer methods
 JSFunctionSpec cam_layer_methods[] = {
-  ENTRY_METHODS  ,
+  ENTRY_METHODS(cam_layer_class)  ,
   //    name		native		        nargs
-  {     "open",         cam_layer_open,            1},
+  JS_FN("open", (js_method<cam_layer_open, &cam_layer_class>), 1, 0),
 
 
-  //  {     "chan",         v4l_layer_chan,         1},
-  //  {     "band",         v4l_layer_band,         1},
-  //  {     "freq",         v4l_layer_freq,         1},
-  {0}
+  //  JS_FN("chan", (js_method<v4l_layer_chan, &cam_layer_class>), 1, 0),
+  //  JS_FN("band", (js_method<v4l_layer_band, &cam_layer_class>), 1, 0),
+  //  JS_FN("freq", (js_method<v4l_layer_freq, &cam_layer_class>), 1, 0),
+  JS_FS_END
 };
 
 JSPropertySpec cam_layer_properties[] = {
-  {0}
+  JS_PS_END
 };
 
 
 JS(cam_layer_constructor) {
   std::string type;
   if (argc && !js_get_string(cx, argv[0], type))
-    return JS_FALSE;
+    return false;
   Layer *cam = argc ? Factory<Layer>::new_instance("CamLayer", type.c_str())
                     : Factory<Layer>::new_instance("CamLayer");
   if (!cam)
     JS_ERROR("could not create CamLayer");
-  if (!JS_SetPrivate(cx, obj, cam)) {
+  if (!js_set_private(obj, cam)) {
     delete cam;
-    return JS_FALSE;
+    return false;
   }
   if (!js_own_layer(cx, obj, cam))
-    return JS_FALSE;
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+    return false;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 }
 
 
@@ -71,7 +71,7 @@ JS(cam_layer_open) {
   GET_LAYER(Layer);
   std::string file;
   if (!js_get_string(cx, argv[0], file))
-    return JS_FALSE;
+    return false;
   lay->open(file.c_str());
-  return JS_TRUE;
+  return true;
 }

@@ -87,10 +87,10 @@ int osc_command_handler(const char *path, const char *types, lo_arg **args,
     return handler(path, types, args, argc, message, controller);
 }
 
-int Controller::JSCall(const char *name, int argc, jsval *args)
+int Controller::JSCall(const char *name, int argc, JS::Value *args)
 {
-    using Call = int (*)(Controller *, const char *, int, jsval *);
-    static const auto call = next_symbol<Call>("_ZN10Controller6JSCallEPKciPl");
+    using Call = int (*)(Controller *, const char *, int, JS::Value *);
+    static const auto call = next_symbol<Call>("_ZN10Controller6JSCallEPKciPN2JS5ValueE");
     if (std::strncmp(name, "timing", 6) != 0)
         return call(this, name, argc, args);
     const auto dispatched = monotonic_ns();

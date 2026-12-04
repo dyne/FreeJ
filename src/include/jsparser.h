@@ -35,15 +35,18 @@
 #define STACK_CHUNK_SIZE    8192
 
 #include <linklist.h>
+#include <js/Realm.h>
 #include <jsapi.h> // spidermonkey header
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
 
+class JsRealmScope;
 class OscController;
 class ControllerListener;
 
@@ -54,12 +57,13 @@ using ShowId = std::uint64_t;
 // Script bindings resolve their owner through the active JSContext.
 extern Context *global_environment;
 
-void js_debug_property(JSContext *cx, jsval val);
-void js_debug_argument(JSContext *cx, jsval val);
+void js_debug_property(JSContext *cx, JS::Value val);
+void js_debug_argument(JSContext *cx, JS::Value val);
 
-// The runtime, context and global object owned by one realm.
+// Each script execution owns a rooted global in its thread's shared context.
 class JsExecutionContext : public Entry {
     friend class JsParser;
+    friend class JsRealmScope;
     friend class OscController;
     friend class Controller;
     friend class ControllerListener;
@@ -67,6 +71,8 @@ class JsExecutionContext : public Entry {
 public:
     JsExecutionContext(JsParser *jsParser);
     ~JsExecutionContext();
+    JsParser *owner_parser() const { return parser; }
+    JSObject *global() const { return obj; }
 private:
     template <class T>
     struct Binding {
@@ -76,11 +82,12 @@ private:
 
     struct LayerBinding {
       std::shared_ptr<Layer> layer;
-      JSObject *wrapper;
+      JS::PersistentRootedObject wrapper;
+      LayerBinding(JSContext *cx, const std::shared_ptr<Layer> &layer, JSObject *object)
+        : layer(layer), wrapper(cx, object) {}
     };
 
     bool init_class();
-    void gc();
     void release_bindings_after(std::uint64_t generation);
     bool bind_layer(const std::shared_ptr<Layer> &layer, JSObject *wrapper);
     bool bind_encoder(VideoEncoder *encoder, JSObject *wrapper);
@@ -88,15 +95,17 @@ private:
     
     JsParser  *parser;
     JSContext *cx;
-    JSRuntime *rt;
-    JSObject  *obj; // the global object
+    JS::PersistentRootedObject obj;
+    unsigned active_entries_ = 0;
+    bool counted_ = false;
+    std::atomic<bool> stop_requested_{false};
     ShowId show_id_ = 0;
     bool retiring_ = false;
     std::uint64_t binding_generation_ = 0;
     std::vector<Binding<OscController>> osc_receivers_;
     std::vector<Binding<ControllerListener>> controller_listeners_;
     std::map<Layer *, LayerBinding> layers_;
-    std::map<VideoEncoder *, JSObject *> encoders_;
+    std::map<VideoEncoder *, JS::PersistentRootedObject> encoders_;
     std::vector<std::shared_ptr<AudioCollector>> audio_collectors_;
 };
 
@@ -105,6 +114,9 @@ class JsParser {
 	JsParser(Context *_env);
 	~JsParser();
 	Context *owner() const { return owner_; }
+    // Synchronous. Raw JSAPI operations and the lifetime of stack roots
+    // belong inside this callback. Calls already on the JS owner run inline.
+    void with_owner(const std::function<void()> &work) const;
 	int include(JSContext *cx, const char* jscript);
 	///< include javascript libraries from known path (current or PREFIX)
 	int open(const char* script_file);
@@ -112,7 +124,7 @@ class JsParser {
     bool unload_show(ShowId id);
     ShowId show_id(JSContext *cx) const;
     static constexpr ShowId max_show_id = (ShowId{1} << 53) - 1;
-    bool own_layer(JSContext *cx, JSObject *object, Layer *layer);
+    bool own_layer(JSContext *cx, JS::HandleObject object, Layer *layer);
     JSObject *layer_object(JSContext *cx, Layer *layer, JSObject *parent);
     bool own_encoder(JSContext *cx, JSObject *object, VideoEncoder *encoder);
     bool own_audio_collector(JSContext *cx, const std::shared_ptr<AudioCollector> &collector);
@@ -123,6 +135,8 @@ class JsParser {
 	void stop();
 	void gc();
     std::size_t runtime_count() const;
+    static size_t physical_context_count();
+    void checkpoint();
     uint32_t next_random();
     void seed_random(uint32_t seed) { random_state_ = seed; }
     Controller *shared_controller(const char *category);
@@ -133,11 +147,11 @@ class JsParser {
 	char* readFile(FILE *file,int *len);
 	int reset();
 
-	JSBool branch_callback(JSContext* Context, JSScript* Script);
+	bool branch_callback(JSContext* Context, JSScript* Script);
 
     // Legacy native aliases. Their realm lives until parser teardown.
 	JSContext *global_context;
-	JSObject *global_object;
+	JS::PersistentRootedObject global_object;
 	JSRuntime *js_runtime;
     /** **/
     
@@ -147,6 +161,9 @@ class JsParser {
     
  private:
     friend class Context;
+    friend class JsRealmScope;
+    std::shared_ptr<JSContext> physical_;
+    size_t executions_ = 0;
     friend class JsExecutionContext;
     class EvaluationScope;
     Context *const owner_;
@@ -155,9 +172,10 @@ class JsParser {
     bool show_retirement_pending_ = false;
     bool reset_pending_ = false;
     uint32_t random_state_ = 0;
-    std::atomic<bool> stop_requested_{false};
-    mutable std::mutex contexts_mutex_;
-    std::vector<JSContext *> contexts_;
+    std::mutex interrupt_mutex_;
+    JsExecutionContext *interrupt_target_ = nullptr;
+    bool stop_next_ = false;
+
     std::map<std::string, std::unique_ptr<Controller>> shared_controllers_;
     std::map<std::string, std::unique_ptr<ViewPort>> shared_screens_;
     std::map<Layer *, std::weak_ptr<Layer>> script_layers_;
@@ -165,10 +183,21 @@ class JsParser {
     void init_class(JSContext *cx, JSObject *obj);
     int open(const char *script_file, ShowId &id);
     int open(JSContext *cx, JSObject *obj, const char* script_file);
-    int evaluate(JSContext *cx, JSObject *obj, const char *name, const char *buf, unsigned int len);
+    int evaluate(JSContext *cx, JS::HandleObject obj, const char *name, const char *buf, unsigned int len);
     void settle_script_changes();
     void retire_shows();
     
+};
+class JsRealmScope {
+public:
+    explicit JsRealmScope(JsExecutionContext &execution);
+    ~JsRealmScope();
+    JsRealmScope(const JsRealmScope &) = delete;
+private:
+    JsExecutionContext &execution_;
+    JsExecutionContext *previous_;
+    JsExecutionContext *previous_target_;
+    JSAutoRealm realm_;
 };
 #endif
 

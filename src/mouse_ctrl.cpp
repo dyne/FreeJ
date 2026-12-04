@@ -29,58 +29,37 @@
 #include <callbacks_js.h> // javascript
 #include <jsparser_data.h>
 #include <mouse_ctrl.h>
+#include "sdl_video_thread.h"
+#include "script_thread.h"
 
 // our objects are allowed to be created trough the factory engine
 FACTORY_REGISTER_INSTANTIATOR(Controller, MouseController, MouseController, sdl);
 
 JS(js_mouse_ctrl_constructor);
 
-DECLARE_CLASS("MouseController",js_mouse_ctrl_class, js_mouse_ctrl_constructor);
-
-JSBool js_add_p (JSContext *cx, JSObject *obj, jsval id, jsval *vp) {
-	func("add prop: %s %s", JS_GetStringBytes(JS_ValueToString(cx, id)), JS_GetStringBytes(JS_ValueToString(cx, *vp)));
-	return JS_TRUE;
-}
-JSBool js_del_p (JSContext *cx, JSObject *obj, jsval id, jsval *vp) {
-	func("del prop: %s %s", JS_GetStringBytes(JS_ValueToString(cx, id)), JS_GetStringBytes(JS_ValueToString(cx, *vp)));
-	return JS_TRUE;
-}
-
-// JSClass js_mouse_ctrl_class = {
-// 	"MouseController", JSCLASS_HAS_PRIVATE,
-// 	//	js_add_p,  js_del_p, // add, del
-// 	JS_PropertyStub,  JS_PropertyStub,
-
-// 	JS_PropertyStub,  JS_PropertyStub,
-// 	JS_EnumerateStub, JS_ResolveStub,
-// 	JS_ConvertStub,   js_ctrl_gc,
-// 	NULL,   NULL,
-// 	js_mouse_ctrl_constructor
-// };
-//static JSClass *jsclass_s = &js_mouse_ctrl_class;
+DECLARE_CLASS("MouseController", js_mouse_ctrl_class);
 
 JSFunctionSpec js_mouse_ctrl_methods[] = {
-	{"grab",	js_mouse_grab,	1},
-	{0}
+	JS_FN("grab", (js_method<js_mouse_grab, &js_mouse_ctrl_class>), 1, 0),
+	JS_FS_END
 };
 
 JS(js_mouse_grab) {
 	JS_CHECK_ARGC(1);
 
-	JSBool state;
-	if (!JS_ValueToBoolean(cx, argv[0], &state))
-		return JS_FALSE;
+	bool state;
+	state = JS::ToBoolean(argv[0]);
 
-	MouseController *mouse = (MouseController *) JS_GetPrivate(cx,obj);
+	MouseController *mouse = (MouseController *) js_private(obj);
 	if(!mouse) {
 		error("%u:%s:%s :: Mouse core data is NULL",
 		__LINE__,__FILE__,__FUNCTION__);
-		return JS_FALSE;
+		return false;
 	}
 
-	mouse->grab(state);
+	script_thread::on_host([&] { mouse->grab(state); });
 
-	return JS_TRUE;
+	return true;
 }
 
 MouseController::MouseController() 
@@ -132,12 +111,12 @@ typedef struct{
 */
 
 int MouseController::motion(int state, int x, int y, int xrel, int yrel) {
-    jsval ret = JSVAL_VOID;
+    JS::Value ret = JS::UndefinedValue();
 
-    jsval js_data[] = {
-        INT_TO_JSVAL(state),
-        INT_TO_JSVAL(x), INT_TO_JSVAL(y),
-        INT_TO_JSVAL(xrel), INT_TO_JSVAL(yrel)
+    JS::Value js_data[] = {
+        JS::Int32Value(state),
+        JS::Int32Value(x), JS::Int32Value(y),
+        JS::Int32Value(xrel), JS::Int32Value(yrel)
     };
     if (!JSCall("motion", 5, js_data)) {
         error("Can't call method motion() on mouse listeners");
@@ -147,13 +126,13 @@ int MouseController::motion(int state, int x, int y, int xrel, int yrel) {
 }
 
 int MouseController::button(int button, int state, int x, int y) {
-    jsval ret = JSVAL_VOID;
+    JS::Value ret = JS::UndefinedValue();
 
-    jsval js_data[] = {
-        INT_TO_JSVAL(button),
-        INT_TO_JSVAL(state),
-        INT_TO_JSVAL(x),
-        INT_TO_JSVAL(y)
+    JS::Value js_data[] = {
+        JS::Int32Value(button),
+        JS::Int32Value(state),
+        JS::Int32Value(x),
+        JS::Int32Value(y)
     };
     if (!JSCall("button", 4, js_data)) {
         error("Can't call method button() on mouse listeners");
@@ -182,12 +161,14 @@ int MouseController::dispatch() {
 }
 
 void MouseController::grab(bool state) {
-    if (auto *window = SDL_GetMouseFocus())
-        SDL_SetWindowMouseGrab(window, state);
-    if (state)
-        SDL_HideCursor();
-    else
-        SDL_ShowCursor();
+  on_sdl_video_thread([&] {
+      if (auto *window = SDL_GetMouseFocus())
+          SDL_SetWindowMouseGrab(window, state);
+      if (state)
+          SDL_HideCursor();
+      else
+          SDL_ShowCursor();
+  });
 }
 
 JS(js_mouse_ctrl_constructor) {

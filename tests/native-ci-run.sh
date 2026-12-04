@@ -63,9 +63,8 @@ fi
 compatibility_show() (
     read -r -a pipewire_flags <<< "$(pkg-config --cflags libpipewire-0.3)"
     read -r -a sdl_flags <<< "$(pkg-config --cflags sdl3)"
-    "$ccache_bin" "$gxx" -std=c++11 -Wall -Wextra -Werror -fPIC -isystem src/include \
-        -isystem "$build_work/build" -isystem lib/javascript \
-        -isystem "$build_work/build/lib/javascript" -isystem "$debian/include" \
+    "$ccache_bin" "$gxx" -std=c++20 -DXP_UNIX -Wall -Wextra -Werror -fPIC -isystem src/include \
+        -isystem "$build_work/build" -isystem "${FREEJ_MOZJS_OBJDIR:?}/dist/include" -isystem "$debian/include" \
         "${sdl_flags[@]}" "${pipewire_flags[@]}" -c tests/show-replay/observe.cpp -o "$build_work/observe.o"
     "$gxx" -shared "$build_work/observe.o" -o "$build_work/observe.so" -ldl
     LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" python3 tests/native-ci-coverage.py compatibility \
@@ -92,7 +91,7 @@ compatibility_show() (
 static_show() (
     read -r -a engine_cflags <<< "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --cflags freej)"
     read -r -a engine_libs <<< "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --libs freej)"
-    "$ccache_bin" "$gxx" -DNDEBUG "${engine_cflags[@]}" -c tests/native-profile-factory.cpp \
+    "$ccache_bin" "$gxx" -std=c++20 -DNDEBUG "${engine_cflags[@]}" -c tests/native-profile-factory.cpp \
         -o "$build_work/factory.o"
     "$gxx" "$build_work/factory.o" "-Wl,-Map=$out/factory.map" \
         "${engine_libs[@]}" -o "$build_work/factory"

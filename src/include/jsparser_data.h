@@ -50,11 +50,9 @@
 // declare constructors
 
 JS(screen_constructor);
-//void js_screen_gc (JSContext *cx, JSObject *obj);
 JS(filter_constructor);
 JS(parameter_constructor);
 JS(layer_constructor);
-//void js_layer_gc (JSContext *cx, JSObject *obj);
 JS(geometry_layer_constructor);
 JS(generator_layer_constructor);
 JS(image_layer_constructor);
@@ -92,7 +90,6 @@ JS(js_midi_ctrl_constructor);
 JS(js_trigger_ctrl_constructor);
 JS(js_osc_ctrl_constructor);
 JS(js_wii_ctrl_constructor);
-void js_ctrl_gc (JSContext *cx, JSObject *obj);
 
 // encoder constructor
 #ifdef WITH_OGGTHEORA
@@ -105,9 +102,6 @@ JS(js_shouter_constructor);
 // classes
 //
 //
-
-// pseudoclass for holding namespace of a use(filename) object
-extern JSClass UseScriptClass;
 
 extern JSClass global_class;
 extern JSFunctionSpec global_functions[];
@@ -277,7 +271,6 @@ JS(open_show_js);
 JS(show_id_js);
 JS(unload_show_js);
 JS(execute_javascript_command);
-JS(ExecScript); // for the use() objects
 JS(system_exec);
 JS(list_filters);
 JS(js_gc);
@@ -292,13 +285,13 @@ JS(entry_move);
 JS(entry_next);
 JS(entry_prev);
 JS(entry_select);
-#define ENTRY_METHODS \
-    {"move",            entry_move,             1}, \
-    {"up",              entry_up,               0}, \
-    {"down",            entry_down,             0}, \
-    {"next",            entry_next,             0}, \
-    {"prev",            entry_prev,             0}, \
-    {"select",          entry_select,           0}
+#define ENTRY_METHODS(clasp) \
+    JS_FN("move", (js_method<entry_move, &clasp>), 1, 0), \
+    JS_FN("up", (js_method<entry_up, &clasp>), 0, 0), \
+    JS_FN("down", (js_method<entry_down, &clasp>), 0, 0), \
+    JS_FN("next", (js_method<entry_next, &clasp>), 0, 0), \
+    JS_FN("prev", (js_method<entry_prev, &clasp>), 0, 0), \
+    JS_FN("select", (js_method<entry_select, &clasp>), 0, 0)
 
 ////////////////////////////////
 // Screen methods

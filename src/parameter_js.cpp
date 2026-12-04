@@ -22,18 +22,18 @@
 
 #include <parameter.h>
 
-DECLARE_CLASS("Parameter", parameter_class, parameter_constructor);
+DECLARE_CLASS("Parameter", parameter_class);
 
 JSFunctionSpec parameter_methods[] = {
   // TODO
-  {0}
+  JS_FS_END
 };
 
 JSPropertySpec parameter_properties[] = {
-  { "name",        0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, parameter_get_name, NULL },
-  { "description", 0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, parameter_get_desc, NULL },
-  { "type",        0,  JSPROP_ENUMERATE | JSPROP_PERMANENT | JSPROP_READONLY, parameter_get_type, NULL },
-  {0}
+  JS_PSG("name", (js_property<&parameter_class, parameter_get_name>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("description", (js_property<&parameter_class, parameter_get_desc>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSG("type", (js_property<&parameter_class, parameter_get_type>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PS_END
 };
 
 JS(parameter_constructor) {
@@ -41,39 +41,41 @@ JS(parameter_constructor) {
 
   // nop
 
-  *rval = OBJECT_TO_JSVAL(obj);
-  return JS_TRUE;
+  rval.set(JS::ObjectOrNullValue(obj));
+  return true;
 }
 
 // TODO
 JSP(parameter_get_name) { 
-  Parameter *param = (Parameter*)JS_GetPrivate(cx, obj);
+  Parameter *param = (Parameter*)js_private(obj);
   JSString *str;
 
   if(!param) {
       JS_ERROR("Parameter used has no internal data");
   } else {
     str  = JS_NewStringCopyZ(cx, param->name);
-    *vp = STRING_TO_JSVAL(str);
+    if (!str) return false;
+    vp.set(JS::StringValue(str));
   }
-  return JS_TRUE;
+  return true;
 }
 
 JSP(parameter_get_desc) { 
-  Parameter *param = (Parameter*)JS_GetPrivate(cx, obj);
+  Parameter *param = (Parameter*)js_private(obj);
   JSString *str;
 
   if(!param) { 
       JS_ERROR("Parameter used has no internal data");
   } else {
     str  = JS_NewStringCopyZ(cx, param->description);
-    *vp = STRING_TO_JSVAL(str);
+    if (!str) return false;
+    vp.set(JS::StringValue(str));
   }
-  return JS_TRUE;
+  return true;
 }
 
 JSP(parameter_get_type) { 
-  Parameter *param = (Parameter*)JS_GetPrivate(cx, obj);
+  Parameter *param = (Parameter*)js_private(obj);
   JSString *str;
   if(!param) { 
       JS_ERROR("Parameter used has no internal data");
@@ -98,7 +100,8 @@ JSP(parameter_get_type) {
       str  = JS_NewStringCopyZ(cx, "Unknown");
       break;
     }
-    *vp = STRING_TO_JSVAL(str);
+    if (!str) return false;
+    vp.set(JS::StringValue(str));
   }
-  return JS_TRUE;
+  return true;
 }

@@ -68,14 +68,13 @@ by a callback inside `run()` releases controllers at the end of that poll
 so the calling script can rebind their ports. The next console command starts
 with fresh globals.
 
-The legacy native JavaScript context and global remain valid until engine
-teardown. Rooted controller listeners and OSC receivers are detached before
-their JS contexts are destroyed. Each parser releases its own runtimes.
-`JS_NewRuntime` initializes the bundled SpiderMonkey's shared state as
-needed. FreeJ leaves process-wide `JS_ShutDown` to an embedding application
-that knows all SpiderMonkey runtimes in the process have been destroyed.
+The native compatibility realm and its aliases remain valid until engine
+teardown. Use `JsParser::with_owner` for direct JSAPI calls and for the
+lifetime of native roots. A native caller may submit synchronous console
+commands on a different thread and resume the same console afterward.
 `JsParser::runtime_count` includes the compatibility realm, the console
-when allocated, and each live top-level file realm.
+when allocated, and each live top-level file realm. The threading and
+shutdown contract is described in [the native port notes](spidermonkey-port.md#calling-freej-from-native-threads).
 
 ### Unload one show
 
@@ -87,8 +86,7 @@ file. A show can obtain its own ID with `show_id()` and call
 caller's ID. The console and native compatibility realm use ID 0.
 
 Native callers use `JsParser::open_show(path)` and
-`JsParser::unload_show(id)` on the owning Context's evaluation and dispatch
-thread. `JsParser::open` and `Context::open_script` still return 1 for a
+`JsParser::unload_show(id)` synchronously from native threads. `JsParser::open` and `Context::open_script` still return 1 for a
 successful evaluation and 0 for an error. A successful evaluation can
 return an already-retired ID if the script unloaded itself or requested
 reset while loading.

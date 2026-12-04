@@ -166,8 +166,39 @@ aborts that execution. A fresh evaluation on the same context returns 42.
 The probe executable accepts `--compile-only SCRIPT` and uses
 `JS::CompileUtf8Path` with that filename. The runner checks that a valid
 top-level throw compiles successfully and a malformed file exits 1 with a
-named syntax error. Its full shared and static runs each exercise eight
-runtime checks, including the original Intl smoke script.
+named syntax error.
+
+## Scheduling across shows
+
+`--scheduling` tests two shows on one context. A native call from A enters
+B with `JSAutoRealm`. B throws an error at line 1 of `nested-show-B.js`.
+The probe reports and clears it in B, enters B again, and checks that A
+resumes in its own realm. A stop request belongs to a show. The interrupt
+callback checks the active realm and leaves another show's request pending.
+Reentering a show or returning to it from a nested call rearms any pending
+request. The test services A's request while B is running, observes B finish,
+then verifies that A stops and can evaluate another script.
+
+Initialize the engine queue with `js::UseInternalJobQueues` before
+`JS::InitSelfHostedCode`. The pinned `js/friend/MicroTask.h` exposes the
+engine's regular FIFO. At an outer host boundary, dequeue up to two entries
+with `JS::DequeueNextRegularMicroTask`. Keep the returned task rooted, find
+its execution global with `asJS().executionGlobal()`, and check the global's
+realm-private binding. Count each dequeued entry against the allowance.
+Discard jobs for retired shows. Enter the live binding's realm before
+calling `JS::RunJSMicroTask`. The host tracks entry depth during both
+evaluation and job execution, so nested calls cannot start another batch.
+The fixture uses ordinary Promise reactions on the script thread.
+[Mozilla's job queue design](https://spidermonkey.dev/blog/2026/01/15/job-responsibility.html)
+
+The four scheduling checks run on both links under a 20-second timeout.
+The nested trace records A1, B2, A3, then B4 at the outer checkpoint.
+With one job pending for each of two shows, retiring B before collection
+and dispatch drops its job and leaves A's effect observable. A six-step
+Promise chain and an independently queued job then span four frame ticks.
+The test checks the exact order within and between batches of 2, 2, 2 and
+1. Including the Intl, ownership and compile-only fixtures, each link runs
+12 checks.
 
 ## FreeJ port inventory
 
@@ -179,14 +210,66 @@ runtime checks, including the original Intl smoke script.
 | Callback listeners in `controller.cpp`, keyboard, mouse, joystick, trigger, OSC, MIDI, Wii and ViMo | The probe uses `JS::Call` in the owning realm and retains roots through callback dispatch. Its interruption test uses `JS_AddInterruptCallback` and `JS_RequestInterruptCallback` in place of branch and operation callbacks. Exceptions use `JS::StealPendingExceptionStack` and `JS::ErrorReportBuilder`. |
 | Media and optional code | Check camera/V4L2, video/FFmpeg, text, Cairo, X11 capture, audio collection, Flash and Ogg/Theora bindings, plus MIDI and Wii controller gates. Both native profiles select Cairo, ALSA MIDI, text, X11 capture and V4L2. Flash, legacy OpenGL/Unicap/OpenCV and CWIID should remain gated. See `JsExecutionContext::init_class` in `src/jsparser.cpp`, `src/CMakeLists.txt` and the profile capability records. |
 
-`src/CMakeLists.txt` currently exports legacy JS headers and generated
-configuration alongside FreeJ's engine headers. Audit transitive JS includes
-from `context.h`, `layer.h`, `controller.h` and `jsparser.h` before setting
-the installed C++ compiler floor. The compatibility replay observer
-`tests/show-replay/observe.cpp` uses FreeJ headers and is currently compiled
-with C++11 and direct legacy include paths by `tests/native-ci-run.sh`.
-The installed factory consumer `tests/native-profile-factory.cpp` uses
-`pkg-config freej`. The strict-static SDK's generated metadata and CMake link
-group name `libfreej-mozjs.a` in `cmake/StaticProfile.cmake`. Keep the separate
-`freej.h` and `freej_plugin.h` consumer surface and the native frei0r contract
-in the install audit.
+### Building the FreeJ embedding
+
+Set `FREEJ_MOZJS_OBJDIR` to the standalone Firefox object directory produced
+by the recipe above. Both native profiles use its exported headers and C++20.
+The compatibility profile links `dist/bin/libmozjs-161.so`; strict-static
+uses `js/src/build/libjs_static.a`, the Rust archive and the pure-virtual
+support archive. FreeJ packages a private static archive with a weak `abort`
+and local mozglue environment symbols. The executable then uses glibc's
+`getenv`, `setenv` and related functions directly. Mozilla's shared-library
+interposers look up the next dynamic definition, which a static link cannot
+supply. `-DFREEJ_MOZJS_PACKAGED_ARCHIVE=/absolute/path/to/archive` accepts
+the verified probe archive as input to this packaging step. The public C++ headers and
+the replay observer need the selected SDK's JS headers and `XP_UNIX`.
+The C headers `freej.h` and `freej_plugin.h` retain their C interface.
+
+The process uses a persistent script owner thread. Live parsers share one
+physical JSContext and each console, loaded show and native compatibility
+global has its own realm. A frame or completed outer evaluation drains up to
+two FIFO Promise jobs. A retired realm drops its jobs, and a nested evaluation
+leaves the checkpoint to its caller.
+
+### Calling FreeJ from native threads
+
+Console evaluation, file loading and unloading are synchronous from native
+callers. A command returns after the owner has evaluated it and run its outer
+checkpoint. A native thread may call `stop()` while that evaluation is in
+progress. A callback already executing on the owner can enter another parser
+inline. A nested `run()` returns to the host servicing the enclosing call for
+input, native polling and presentation, then enters the owner for script
+callbacks. Other queued calls wait for this call chain to finish.
+
+Native code using JSAPI directly enters the script owner explicitly. For
+example, a consumer can examine the stable native global inside its callback.
+
+```cpp
+parser->with_owner([&] {
+    JsRealmScope realm(*parser->global_runtime);
+    JS::RootedObject global(parser->global_context, parser->global_object);
+    // Inspect or evaluate against global here.
+});
+```
+
+The same rule applies to controller listener contexts and show wrappers.
+Create, read and release stack roots inside the callback. Keep a stack root
+across a reset or unload by performing the operation inside that same callback.
+Create and reset longer-lived persistent roots on the owner before destroying
+their parser. Return native values or copied data to the caller. A thrown C++
+exception propagates back to the caller of `with_owner`.
+
+`Context::start_threaded()` runs a native frame loop using preloaded script
+state. `Context::join_threaded()` waits for it and services SDL window work
+when called on SDL's main thread. A synchronous native script caller on
+that thread also services window events while it waits for the owner. A GUI embedding that manages its own loop
+continues processing SDL events on that thread. FreeJ performs pending
+window presentation and resize there. Software-only frames can finish while
+the caller is waiting. The native frame worker releases its SDL thread-local
+storage at exit.
+
+Context destruction requests the worker to stop and joins it before releasing
+the realms and destroying the physical JSContext on its owner. Destroy the
+Context from its host after external calls have returned and any independent
+native submitters have joined. The script owner exits at process shutdown.
+FreeJ calls `JS_ShutDown` there when it initialized SpiderMonkey itself.
