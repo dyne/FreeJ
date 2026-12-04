@@ -31,7 +31,8 @@ add_library(libfreej ${engine_library_type}
     jsparser.cpp script_thread.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
     text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp flash_layer_js.cpp video_layer_js.cpp
     cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
-set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej VERSION 0.0.0 SOVERSION 0)
+set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej
+    VERSION "${FREEJ_LIBRARY_ABI}.0.0" SOVERSION "${FREEJ_LIBRARY_ABI}")
 target_include_directories(libfreej PUBLIC "${PROJECT_BINARY_DIR}" include)
 target_include_directories(libfreej SYSTEM PUBLIC
     "$<TARGET_PROPERTY:freej_mozjs,INTERFACE_INCLUDE_DIRECTORIES>")
@@ -83,7 +84,8 @@ endif()
 if(FREEJ_STRICT_STATIC)
     freej_link_static_profile(freej)
     target_link_options(freej PRIVATE "LINKER:-Map,${CMAKE_CURRENT_BINARY_DIR}/freej.map")
-    install(FILES "${FREEJ_MOZJS_STATIC_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk" RENAME libmozjs-161-static.a)
+    install(FILES "${FREEJ_MOZJS_STATIC_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk"
+        RENAME "${FREEJ_MOZJS_STATIC_NAME}")
     install(FILES ${FREEJ_MOZJS_SUPPORT} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
     install(FILES ${FREEJ_STATIC_ARCHIVES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
 else()
@@ -124,4 +126,30 @@ foreach(header IN LISTS mozjs_headers)
     get_filename_component(header_dir "${header}" DIRECTORY)
     get_filename_component(header_name "${header}" NAME)
     install(FILES "${source_header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej/mozjs/${header_dir}" RENAME "${header_name}")
+endforeach()
+
+# Bundle the license texts alongside the same pin and patch used to produce
+# the shared engine and static SDK. Mozilla's standalone build emits its
+# additional build-specific license declarations in licenses.json.
+set(mozjs_notices "${CMAKE_INSTALL_DOCDIR}/spidermonkey")
+install(FILES "${FREEJ_MOZJS_SOURCE}/LICENSE" "${FREEJ_MOZJS_SOURCE}/sourcestamp.txt"
+    "${FREEJ_MOZJS_OBJDIR}/licenses.json" "${FREEJ_MOZJS_LOCK}"
+    "${PROJECT_SOURCE_DIR}/tests/mozjs-probe/native-stack-static.patch"
+    DESTINATION "${mozjs_notices}")
+install(DIRECTORY "${FREEJ_MOZJS_SOURCE}/toolkit/content/licenses"
+    DESTINATION "${mozjs_notices}")
+file(GLOB mozjs_notices_files RELATIVE "${FREEJ_MOZJS_SOURCE}"
+    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/LICENSE*"
+    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/COPYING*"
+    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/NOTICE*"
+    "${FREEJ_MOZJS_SOURCE}/js/src/*/LICENSE*"
+    "${FREEJ_MOZJS_SOURCE}/js/src/zydis/*/LICENSE*"
+    "${FREEJ_MOZJS_SOURCE}/mozglue/static/*/LICENSE*"
+    "${FREEJ_MOZJS_SOURCE}/intl/icu*/LICENSE*")
+foreach(notice IN LISTS mozjs_notices_files)
+    if(NOT IS_DIRECTORY "${FREEJ_MOZJS_SOURCE}/${notice}")
+        get_filename_component(notice_dir "${notice}" DIRECTORY)
+        install(FILES "${FREEJ_MOZJS_SOURCE}/${notice}"
+            DESTINATION "${mozjs_notices}/${notice_dir}")
+    endif()
 endforeach()

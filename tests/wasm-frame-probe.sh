@@ -30,24 +30,61 @@ patch --batch --forward --fuzz=0 -d effects-source -p1 -i "$repo/tests/frei0r-li
 
 # Verify the SDK tool source, release mapping and downloaded binaries before use.
 read -r sdk_version sdk_commit sdk_release node_version < "$repo/tests/wasm-emsdk.lock"
-git clone --depth 1 --branch "$sdk_version" https://github.com/emscripten-core/emsdk.git emsdk
-test "$(git -C emsdk rev-parse HEAD)" = "$sdk_commit"
-grep -Fq "\"$sdk_version\": \"$sdk_release\"" emsdk/emscripten-releases-tags.json
-mkdir -- emsdk/downloads
-while read -r checksum url filename; do
-    path="$work/emsdk/downloads/$filename"
-    if [[ -n ${FREEJ_WASM_SDK_ARCHIVES:-} ]]; then
-        cp -- "$FREEJ_WASM_SDK_ARCHIVES/$filename" "$path"
-    else
-        curl --fail --silent --show-error --location --max-time 240 --retry 2 "$url" -o "$path"
-    fi
-    printf '%s  %s\n' "$checksum" "$path" | sha256sum -c -
-done < <(tail -n +2 "$repo/tests/wasm-emsdk.lock")
-EMSDK_KEEP_DOWNLOADS=1 timeout 360 ./emsdk/emsdk install "$sdk_version"
-timeout 60 ./emsdk/emsdk activate "$sdk_version"
-source "$work/emsdk/emsdk_env.sh"
+if [[ -n ${FREEJ_WASM_SDK_CACHE:-} ]]; then
+    sdk=$(realpath -- "$FREEJ_WASM_SDK_CACHE")
+    printf 'Verifying installed emsdk and archive bytes at %s\n' "$sdk"
+    test "$(git -C "$sdk" rev-parse HEAD)" = "$sdk_commit"
+    git -C "$sdk" diff --exit-code HEAD -- emscripten-releases-tags.json
+    grep -Fq "\"$sdk_version\": \"$sdk_release\"" "$sdk/emscripten-releases-tags.json"
+    while read -r checksum _ filename; do
+        path="$sdk/downloads/$filename"
+        printf '%s  %s\n' "$checksum" "$path" | sha256sum -c -
+        case "$filename" in
+            "$sdk_release"-wasm-binaries.tar.xz)
+                python3 "$repo/tests/check-wasm-sdk-cache.py" "$path" "$sdk/upstream" "$sdk_version" ;;
+            "node-v$node_version-linux-x64.tar.xz")
+                python3 "$repo/tests/check-wasm-sdk-cache.py" "$path" "$sdk/node/${node_version}_64bit" ;;
+            *)
+                printf 'Unknown archive in emsdk lock: %s\n' "$filename" >&2
+                exit 1 ;;
+        esac
+    done < <(tail -n +2 "$repo/tests/wasm-emsdk.lock")
+    export PYTHONPYCACHEPREFIX="$work/python-cache"
+    export EM_CONFIG="$work/emscripten-config"
+    export PATH="$sdk/upstream/emscripten:$PATH"
+    node_bin="$sdk/node/${node_version}_64bit/bin/node"
+    python3 - "$EM_CONFIG" "$sdk" "$node_bin" <<'PY'
+from pathlib import Path
+import sys
+
+config, sdk, node = map(Path, sys.argv[1:])
+config.write_text(f"NODE_JS = {str(node)!r}\n"
+                  f"LLVM_ROOT = {str(sdk / 'upstream/bin')!r}\n"
+                  f"BINARYEN_ROOT = {str(sdk / 'upstream')!r}\n"
+                  f"EMSCRIPTEN_ROOT = {str(sdk / 'upstream/emscripten')!r}\n")
+PY
+else
+    sdk=$work/emsdk
+    git clone --depth 1 --branch "$sdk_version" https://github.com/emscripten-core/emsdk.git emsdk
+    test "$(git -C "$sdk" rev-parse HEAD)" = "$sdk_commit"
+    grep -Fq "\"$sdk_version\": \"$sdk_release\"" "$sdk/emscripten-releases-tags.json"
+    mkdir -- "$sdk/downloads"
+    while read -r checksum url filename; do
+        path="$sdk/downloads/$filename"
+        if [[ -n ${FREEJ_WASM_SDK_ARCHIVES:-} ]]; then
+            cp -- "$FREEJ_WASM_SDK_ARCHIVES/$filename" "$path"
+        else
+            curl --fail --silent --show-error --location --max-time 240 --retry 2 "$url" -o "$path"
+        fi
+        printf '%s  %s\n' "$checksum" "$path" | sha256sum -c -
+    done < <(tail -n +2 "$repo/tests/wasm-emsdk.lock")
+    EMSDK_KEEP_DOWNLOADS=1 timeout 360 "$sdk/emsdk" install "$sdk_version"
+    timeout 60 "$sdk/emsdk" activate "$sdk_version"
+    # shellcheck source=/dev/null
+    source "$sdk/emsdk_env.sh"
+    node_bin=$EMSDK_NODE
+fi
 export EM_CACHE="$work/em-cache"
-node_bin=$EMSDK_NODE
 em++ --version | tee emscripten-version.txt
 grep -Fq "$sdk_version" emscripten-version.txt
 test "$("$node_bin" --version)" = "v$node_version"
@@ -84,7 +121,7 @@ c++ -Wl,-Map,native.map frame_tick.native.o wasm-frame-probe.native.o "native-ef
 em++ -O2 -g3 -sENVIRONMENT=node -sFILESYSTEM=0 -Wl,-Map,wasm.map \
     frame_tick.wasm.o wasm-frame-probe.wasm.o "wasm-effects/$bundle" -o wasm-frame-probe.js
 
-llvm_bin=$work/emsdk/upstream/bin
+llvm_bin=$sdk/upstream/bin
 "$llvm_bin/llvm-readobj" --file-headers wasm-frame-probe.wasm > wasm-headers.txt
 "$llvm_bin/llvm-readobj" --file-headers "wasm-effects/$bundle" > wasm-bundle-headers.txt
 "$llvm_bin/llvm-readobj" --file-headers "native-effects/$bundle" > native-bundle-headers.txt

@@ -78,7 +78,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             autoconf automake build-essential ca-certificates ccache cmake curl git \
-            libtool meson ninja-build perl pkgconf python3 zip zstd \
+            libtool llvm m4 meson ninja-build patch perl pkgconf python3 xz-utils zip zstd \
             libslang2-dev libogg-dev libvorbis-dev liblo-dev \
             libfftw3-dev libsamplerate0-dev libasound2-dev libfontconfig-dev \
             libfreetype-dev libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxi-dev \
@@ -120,7 +120,7 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: freej-debian13-linux-amd64-gcc12.4.0-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh', '.github/workflows/build.yml') }}
+          key: freej-debian13-linux-amd64-gcc12.4.0-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh', '.github/workflows/build.yml') }}
       - name: Prepare pinned SDKs
         run: |
           ccache --zero-stats
@@ -130,8 +130,8 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ${{ env.FREEJ_CI_PROJECT_CACHE }}
-          key: freej-cmake-v1-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-${{ github.sha }}
-          restore-keys: freej-cmake-v1-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-
+          key: freej-cmake-v2-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'cmake/SpiderMonkey.cmake', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-${{ github.sha }}
+          restore-keys: freej-cmake-v2-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'cmake/SpiderMonkey.cmake', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-
       - name: Stage and verify cold and warm builds
         id: gates
         run: tests/native-ci-run.sh "$PROFILE" "$FREEJ_CI_WORK" "$FREEJ_CI_EVIDENCE"

@@ -212,18 +212,18 @@ The test checks the exact order within and between batches of 2, 2, 2 and
 
 ### Building the FreeJ embedding
 
-Set `FREEJ_MOZJS_OBJDIR` to the standalone Firefox object directory produced
-by the recipe above. Both native profiles use its exported headers and C++20.
+Use `tests/mozjs-linux-sdk.sh WORK GCC12_SDK` for the repeatable standalone
+build in the [native profile recipes](native-profiles.md). Set
+`FREEJ_MOZJS_OBJDIR` to its `WORK/obj` directory. Both native profiles use
+its exported headers and C++20.
 The compatibility profile links `dist/bin/libmozjs-161.so`; strict-static
 uses `js/src/build/libjs_static.a`, the Rust archive and the pure-virtual
 support archive. FreeJ packages a private static archive with a weak `abort`
 and local mozglue environment symbols. The executable then uses glibc's
 `getenv`, `setenv` and related functions directly. Mozilla's shared-library
 interposers look up the next dynamic definition, which a static link cannot
-supply. `-DFREEJ_MOZJS_PACKAGED_ARCHIVE=/absolute/path/to/archive` accepts
-the verified probe archive as input to this packaging step. The public C++ headers and
-the replay observer need the selected SDK's JS headers and `XP_UNIX`.
-The C headers `freej.h` and `freej_plugin.h` retain their C interface.
+supply. The public C++ headers and replay observer use the installed SDK's
+JS headers and `XP_UNIX` flags. Rebuild C++ clients for the ABI 1 library.
 
 The process uses a persistent script owner thread. Live parsers share one
 physical JSContext and each console, loaded show and native compatibility

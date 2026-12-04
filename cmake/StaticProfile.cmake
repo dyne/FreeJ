@@ -67,7 +67,7 @@ freej_require_archives(FREEJ_STATIC_ARCHIVES "${FREEJ_FREI0R_BUNDLE}/lib" frei0r
 set(FREEJ_STATIC_PC_LIBS
     -static -Wl,--wrap=dlopen -Wl,--wrap=dlmopen
     -Wl,--whole-archive "\${libdir}/libfreej.a" -Wl,--no-whole-archive
-    -Wl,--start-group "\${libdir}/freej-sdk/libmozjs-161-static.a"
+    -Wl,--start-group "\${libdir}/freej-sdk/${FREEJ_MOZJS_STATIC_NAME}"
     "\${libdir}/freej-sdk/libjsrust.a" "\${libdir}/freej-sdk/libpure_virtual.a")
 foreach(archive IN LISTS FREEJ_STATIC_ARCHIVES)
     get_filename_component(name "${archive}" NAME)

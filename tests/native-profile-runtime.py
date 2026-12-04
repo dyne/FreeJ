@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes as C
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -189,16 +190,29 @@ quit();
                    r'"(?:[^"]*/)?(?:frei0r-1|\.freej/plugins)(?:/[^"]*)?"')
     if re.search(effect_path, accesses):
         raise ValueError(f"{name}: external library or effect lookup in {trace}")
+    if args.discard_runtime_copies:
+        # The installed program remains available with the same bytes. Retain
+        # the audited copy and its diagnostics whenever its check fails.
+        with Path(program).open("rb") as source, staged.open("rb") as audited:
+            digest = hashlib.file_digest(audited, "sha256").hexdigest()
+            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                raise ValueError(f"{name}: audited bytes differ from the installed program")
+        (instance / "program.sha256").write_text(f"{digest}  {staged.name}\n")
+        staged.unlink()
     print(f"PASS {name}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--discard-runtime-copies", action="store_true",
+                        help="replace successful audit copies with their checksums")
     for option in ("sandbox", "strace", "freej", "factory", "pipewire", "pulse"):
         parser.add_argument(f"--{option}", type=Path, required=True)
     args = parser.parse_args()
     for option, path in vars(args).items():
+        if not isinstance(path, Path):
+            continue
         setattr(args, option, path.resolve())
     work = args.output
     work.mkdir()

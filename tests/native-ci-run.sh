@@ -32,6 +32,7 @@ export PKG_CONFIG_PATH="$work/sdl/sdk/lib/pkgconfig:$work/movie/sdk/lib/pkgconfi
 export LD_LIBRARY_PATH="$work/sdl/sdk/lib:$work/movie/sdk/lib:$work/pipewire/sdk/lib:$debian_lib"
 export FREEJ_CI_JOBS="$jobs" FREEJ_BUILD_WORK="$build_work"
 configure=("-DFREEJ_NATIVE_PROFILE=$profile"
+           "-DFREEJ_MOZJS_OBJDIR=$work/mozjs/obj"
            "-DCMAKE_C_COMPILER_LAUNCHER=$ccache_bin"
            "-DCMAKE_CXX_COMPILER_LAUNCHER=$ccache_bin")
 if [[ $profile == static ]]; then
@@ -61,11 +62,12 @@ fi
 } | tee "$evidence/identity.txt"
 
 compatibility_show() (
-    read -r -a pipewire_flags <<< "$(pkg-config --cflags libpipewire-0.3)"
-    read -r -a sdl_flags <<< "$(pkg-config --cflags sdl3)"
-    "$ccache_bin" "$gxx" -std=c++20 -DXP_UNIX -Wall -Wextra -Werror -fPIC -isystem src/include \
-        -isystem "$build_work/build" -isystem "${FREEJ_MOZJS_OBJDIR:?}/dist/include" -isystem "$debian/include" \
-        "${sdl_flags[@]}" "${pipewire_flags[@]}" -c tests/show-replay/observe.cpp -o "$build_work/observe.o"
+    local flags
+    flags=$(PKG_CONFIG_PATH="$stage/lib/pkgconfig:$PKG_CONFIG_PATH" pkg-config --cflags freej)
+    read -r -a engine_cflags <<< "$flags"
+    "$ccache_bin" "$gxx" -std=c++20 -Wall -Wextra -Werror -fPIC \
+        -isystem "$stage/include/freej/mozjs" "${engine_cflags[@]}" \
+        -c tests/show-replay/observe.cpp -o "$build_work/observe.o"
     "$gxx" -shared "$build_work/observe.o" -o "$build_work/observe.so" -ldl
     LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" python3 tests/native-ci-coverage.py compatibility \
         --freej "$stage/bin/freej" --observer "$build_work/observe.so" --plugin "$effects/modules/brightness.so" \
@@ -88,15 +90,28 @@ compatibility_show() (
     fi
 )
 
-static_show() (
-    read -r -a engine_cflags <<< "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --cflags freej)"
-    read -r -a engine_libs <<< "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --libs freej)"
+installed_factory() (
+    export PKG_CONFIG_PATH="$stage/lib/pkgconfig:$PKG_CONFIG_PATH"
+    local cflags libs
+    pkg-config --cflags --libs freej > "$out/consumer-pkg-config.txt"
+    pkg-config --static --cflags --libs freej > "$out/consumer-pkg-config-static.txt"
+    # Both queries must advertise the same complete link for the selected
+    # profile. In particular the static profile never relies on --static.
+    cmp -- "$out/consumer-pkg-config.txt" "$out/consumer-pkg-config-static.txt"
+    cflags=$(pkg-config --cflags freej)
+    libs=$(pkg-config --libs freej)
+    read -r -a engine_cflags <<< "$cflags"
+    read -r -a engine_libs <<< "$libs"
     "$ccache_bin" "$gxx" -std=c++20 -DNDEBUG "${engine_cflags[@]}" -c tests/native-profile-factory.cpp \
         -o "$build_work/factory.o"
     "$gxx" "$build_work/factory.o" "-Wl,-Map=$out/factory.map" \
         "${engine_libs[@]}" -o "$build_work/factory"
+    readelf -lW -dW "$build_work/factory" > "$out/factory.elf.txt"
+)
+
+static_show() (
     "$gcc" -static tests/native-profile-sandbox.c -o "$build_work/sandbox"
-    python3 tests/native-profile-runtime.py "$out/runtime" \
+    python3 tests/native-profile-runtime.py "$out/runtime" --discard-runtime-copies \
         --sandbox "$build_work/sandbox" --strace "$native/packages/usr/bin/strace" \
         --pipewire "$pipewire" --freej "$stage/bin/freej" \
         --factory "$build_work/factory" --pulse "$build_work/pulse"
@@ -113,6 +128,17 @@ viewport_startup_error() (
     grep -F "Can't initialize SDL viewport 'SDL' (400x300): freej-invalid-driver not available" \
         "$out/viewport-startup-error.log"
     ! grep -Eq '^\[F\]|screen SDL initialized' "$out/viewport-startup-error.log"
+)
+
+modern_show() (
+    mkdir -- "$out/modern-show"
+    cd -- "$out/modern-show"
+    status=0
+    HOME="$PWD" SDL_VIDEODRIVER=dummy timeout 15 "$stage/bin/freej" -c -D 1 -s 80x60 \
+        -j "$stage/share/doc/freej/scripts/javascript/examples/modern-show.js" \
+        > "$out/modern-show.log" 2>&1 || status=$?
+    test "$status" -eq 1
+    grep -F 'Modern show rendered 24 frames' "$out/modern-show.log"
 )
 
 effect_parity() (
@@ -166,9 +192,21 @@ for test in tests:
         raise SystemExit(f"CTest did not pass {test.get('name')}")
 PY
     test -x "$stage/bin/freej"
-    test "$(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --variable=profile freej)" = "$profile"
-    PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --variable=capabilities freej | tee "$out/capabilities.txt"
+    test "$(PKG_CONFIG_PATH=$stage/lib/pkgconfig pkg-config --variable=profile freej)" = "$profile"
+    PKG_CONFIG_PATH=$stage/lib/pkgconfig pkg-config --variable=capabilities freej | tee "$out/capabilities.txt"
     test -s "$out/capabilities.txt"
+    engine_version=$(PKG_CONFIG_PATH=$stage/lib/pkgconfig pkg-config --variable=spidermonkey_version freej)
+    test -n "$engine_version"
+    printf '%s\n' "$engine_version" > "$out/spidermonkey-version.txt"
+    (
+        cd -- "$stage"
+        # Expand the versioned engine basename inside the installed prefix.
+        if [[ $profile == static ]]; then
+            sha256sum -- lib/freej-sdk/libmozjs-*-static.a lib/freej-sdk/libjsrust.a lib/freej-sdk/libpure_virtual.a
+        else
+            sha256sum -- lib/libmozjs-*.so
+        fi
+    ) > "$out/spidermonkey.sha256"
     (cd -- "$stage" && sha256sum bin/freej) | tee "$out/binaries.sha256"
     readelf -lW -dW "$stage/bin/freej" > "$out/freej.elf.txt"
     if [[ $profile == static ]]; then
@@ -178,7 +216,13 @@ PY
         fi
     else
         grep -q '(NEEDED)' "$out/freej.elf.txt"
-        LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" ldd "$stage/bin/freej" > "$out/freej.ldd.txt"
+        ldd "$stage/bin/freej" > "$out/freej.ldd.txt"
+        readelf -dW "$stage/lib/libfreej.so" "$stage/lib/libmozjs-"*.so > "$out/shared-sdk.elf.txt"
+        grep -Eq 'SONAME.*\[libfreej\.so\.1\]' "$out/shared-sdk.elf.txt"
+        mozjs_loaded=$(awk '$1 ~ /^libmozjs-[0-9]+\.so$/ && $2 == "=>" { print $3 }' "$out/freej.ldd.txt")
+        test "$(realpath -- "$mozjs_loaded")" = "$(realpath -- "$stage/lib/libmozjs-"*.so)"
+        grep -Fq "Library runpath: [\$ORIGIN/../lib]" "$out/freej.elf.txt"
+        grep -Fq "Library runpath: [\$ORIGIN]" "$out/shared-sdk.elf.txt"
         grep -Eq '^libpipewire-0\.3\.so\.0[[:space:]]' \
             < <(sed 's/^[[:space:]]*//' "$out/freej.ldd.txt")
         if grep -Eq 'not found|libjack[[:alnum:]_-]*\.so' "$out/freej.ldd.txt"; then
@@ -191,7 +235,9 @@ PY
     "$ccache_bin" "$gxx" -std=c++11 -Wall -Wextra -Werror -pthread \
         tests/show-replay/pulse.cpp "${pipewire_flags[@]}" -o "$build_work/pulse"
     viewport_startup_error
+    modern_show
     effect_parity 2>&1 | tee "$out/frei0r-parity.log"
+    installed_factory
     if [[ $profile == static ]]; then
         cp -- "$build_work/build/src/freej.map" "$out/freej.map"
         grep -Fq 'libpipewire-0.3.a' "$out/freej.map"
@@ -201,6 +247,8 @@ PY
         fi
         static_show 2>&1 | tee "$out/show.log"
     else
+        LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" SDL_VIDEODRIVER=dummy \
+            "$build_work/factory" | tee "$out/factory.log"
         compatibility_show 2>&1 | tee "$out/show.log"
     fi
     grep -E '^[0-9]+ executed, 0 failed, 0 skipped$' "$out/show.log" | tee -a "$out/checks.txt"
@@ -222,6 +270,8 @@ cmp "$evidence/cold/capabilities.txt" "$evidence/warm/capabilities.txt"
 cmp "$evidence/cold/checks.txt" "$evidence/warm/checks.txt"
 cmp "$evidence/cold/coverage.md" "$evidence/warm/coverage.md"
 cmp "$evidence/cold/frei0r-frames.bin" "$evidence/warm/frei0r-frames.bin"
+cmp "$evidence/cold/spidermonkey-version.txt" "$evidence/warm/spidermonkey-version.txt"
+cmp "$evidence/cold/spidermonkey.sha256" "$evidence/warm/spidermonkey.sha256"
 if [[ $profile == compatibility ]]; then
     cmp "$evidence/cold/canonical-frames.txt" "$evidence/warm/canonical-frames.txt"
 fi
@@ -243,7 +293,8 @@ fi | tee -a "$evidence/cache-comparison.txt"
 echo 'PASS cold/warm capabilities and test outcomes match' | tee -a "$evidence/cache-comparison.txt"
 
 tar -C "$stage" -czf "$evidence/stage.tar.gz" .
-cp -- tests/*sdk.lock tests/native-linux-archives.lock tests/native-ci.lock "$evidence/"
+cp -- tests/*sdk.lock tests/native-linux-archives.lock tests/native-ci.lock \
+    tests/mozjs-probe/engine.lock "$evidence/"
 (
     cd -- "$evidence"
     find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS

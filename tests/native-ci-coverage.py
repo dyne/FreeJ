@@ -56,7 +56,7 @@ def report(args):
         if checks != ["video-a", "video-b", "startup-parity", "osc", "audio", "reset"] or offscreen != checks[:3]:
             raise ValueError(f"unexpected compatibility case outcomes: {checks!r}, {offscreen!r}")
         print("- Staged CLI: SDL dummy and Xvfb/X11 replay passed (six frame cues per startup).")
-        print("- Loopback OSC: readiness, typed argument parsing and dispatch reached. JS callbacks still fail.")
+        print("- Loopback OSC: readiness, typed JavaScript callback delivery and lifecycle checks passed.")
         print("- Synthetic PCM: native PipeWire impulse reached the input, then produced the expected FFT bands.")
         print("- Reset: reset path and return observed. The target script remains unevaluated.")
     else:

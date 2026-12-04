@@ -1,14 +1,13 @@
 # Linux software timing and stage checks
 
-Use the [legacy show replay](README.md) to obtain the FreeJ reference, the
+Use the [show replay](README.md) to obtain the staged FreeJ compatibility profile, the
 Brightness plugin and the pulse client. Build a separate timing observer
-against the same out-of-tree build:
+against the installed SDK headers:
 
 ```sh
-ccache "$sdk/gcc12/usr/bin/g++-12" -std=c++20 -DXP_UNIX -O2 -Wall -Wextra -Werror -fPIC -shared \
-    -isystem src/include -isystem "$build" -isystem "$FREEJ_MOZJS_OBJDIR/dist/include" \
-    -isystem "$sdk/debian/usr/include" \
-    $(pkg-config --cflags sdl3 libpipewire-0.3) tests/show-replay/timing-observer.cpp \
+ccache "$sdk/gcc12/usr/bin/g++-12" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared \
+    -isystem "$stage/include/freej/mozjs" \
+    $(pkg-config --cflags freej) tests/show-replay/timing-observer.cpp \
     -o "$scratch/timing-observer.so" -ldl
 ```
 

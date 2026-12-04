@@ -42,14 +42,18 @@ python3 tests/version-workflow.py "$scratch/semver-action"
 
 The job installs Debian build tools and runtime packages, records the exact
 package versions, and builds the SDKs using the same checksummed source inputs
-listed in [Native profiles](native-profiles.md). The hosted cache stores SDK
-compiler objects under a Debian version, architecture, compiler, profile and
-lock/recipe key. Each job starts a separate empty compiler cache for the FreeJ
+listed in [Native profiles](native-profiles.md). The SpiderMonkey recipe
+verifies the Firefox Release 161.0.1 archive, Rust and cbindgen inputs, applies
+the native-stack patch and builds the standalone engine with the pinned GCC
+12.4.0 SDK. The hosted cache stores compiler objects under a Debian version,
+architecture, compiler, profile and lock/recipe key. The keys include the
+engine source lock and patch. Each job starts a separate empty compiler cache for the FreeJ
 cold build. The warm build reuses persisted FreeJ objects and adds any objects
 from the cold build that the cache lacks. Both passes build in a clean tree,
 run CTest, stage and audit the FreeJ executable,
 and run the profile's show. The comparison checks capability selection,
-executed checks, and frei0r frame bytes. Compatibility also compares the
+engine version and archive or library digests, executed checks, and frei0r
+frame bytes. The SDK build runs before both FreeJ passes. Compatibility also compares the
 canonical replay frames.
 The warm run must record compiler cache hits. The archive and each staged
 binary have individual SHA-256 digests.
@@ -68,6 +72,13 @@ profiles' digests for the same 24 frames, using the pinned native modules and
 built-in archive. The [capability ledger](capabilities.md) records the historical
 reference.
 
+Both profiles also run the installed modern JavaScript example and compile
+an external C++20 consumer against the staged package. The normal and
+`--static` pkg-config queries are logged and checked against each other.
+The shared loader must resolve `libfreej.so.1` and the staged SpiderMonkey
+library through package-relative paths. The selected compatibility SDK and
+system supply the remaining shared libraries.
+
 Each profile uploads its own artifact named with the checkout SHA, run ID and
 attempt. It contains the warm `stage.tar.gz`, SDK build logs, cold and warm
 test logs, capabilities, link audits and identities. Run `sha256sum -c SHA256SUMS`
@@ -85,7 +96,12 @@ retain the executed fixture identities and outcomes.
 
 Provision the packages listed in the workflow. From a FreeJ checkout, choose
 a new scratch directory outside the checkout. Both invocations require distinct
-empty work and evidence paths. For each of `compatibility` and `static`, run:
+empty work and evidence paths. The extracted Firefox source, engine objects
+and toolchain alone occupied about 5 GiB per profile in the standalone
+build. Allow additional room for the compiler installation, downloads,
+remaining SDKs, FreeJ builds and stage archives. Set
+`FREEJ_MOZJS_DOWNLOAD_CACHE` to reuse verified source and toolchain downloads.
+For each of `compatibility` and `static`, run:
 
 ```bash
 profile=compatibility
@@ -100,6 +116,22 @@ Unix socket, and use Xvfb. The static runtime file audit needs Linux Landlock
 and ptrace support.
 The build recipes default to four parallel jobs. Set `FREEJ_CI_JOBS` to adjust this.
 After both runs, compare their `evidence/warm/frei0r-frames.bin` files with `cmp`.
+
+The independent frame probe uses the same frei0r input and its own pinned
+Emscripten and Node toolchain. With a fresh writable output directory, run:
+
+```bash
+bash tests/wasm-frame-probe.sh "$scratch/sdk/frei0r.tar.gz" "$scratch/wasm-frame"
+```
+
+To reuse a previously installed read-only toolchain, point
+`FREEJ_WASM_SDK_CACHE` at its `emsdk` directory with the original locked
+archives still in `downloads`. The probe checks the archive checksums and
+the installed bytes against them, then builds with a new compile cache.
+
+The probe builds and compares the frame tick and effect output on native Linux and
+WebAssembly. Its scope is the portable frame tick and frei0r runtime. The
+Linux native jobs cover the SpiderMonkey integration.
 
 ## Collect evidence on a trusted Linux rig
 
