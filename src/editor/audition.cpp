@@ -120,14 +120,28 @@ struct PendingProject {
 
 Json preview(const Project &p,const std::filesystem::path &output,const std::string &cut,std::int64_t context,
              const std::function<bool()> &stop) {
+  return preview_edge(p,output,cut,context,stop,"start");
+}
+Json preview_edge(const Project &p,const std::filesystem::path &output,const std::string &cut,std::int64_t context,
+                  const std::function<bool()> &stop,const std::string &edge) {
   if(!p.sequence) throw Error("unavailable_capability","/around","cut previews require a version-2 sequence");
+  if(edge!="start" && edge!="end") invalid("/around","expected start or end boundary");
   if(context<1 || context>250) invalid("/context_frames","expected 1..250 frames");
   const auto &selected=clip(p,cut);
-  const auto boundary=ceiling(selected.at*p.cadence);
-  if(boundary<1 || boundary>=p.output_count()) invalid("/around","cut must be inside the project, after its first tick");
+  Rational selected_time=selected.at;
+  if(edge=="end") {
+    selected_time=selected_time+selected.end-selected.begin;
+    if(selected.kind=="audio") {
+      auto track=std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==selected.track;});
+      if(track!=p.audio_tracks.end()) selected_time=selected_time+track->delay;
+    }
+  }
+  const auto boundary=ceiling(selected_time*p.cadence);
+  if(boundary<1 || p.output_count()<boundary || (edge=="start" && boundary==p.output_count()))
+    invalid("/around","cut must be after the first tick and within the project; only end previews accept EOS");
   auto first=std::max<std::int64_t>(0,boundary-context),end=std::min(p.output_count(),boundary+context+1);
-  Json::Array boundaries{Json::Object{{"clip",cut},{"kind",selected.kind},{"edge","start"},{"time",selected.at.json()}}};
-  std::set<std::int64_t> pairs{boundary-1,boundary};
+  Json::Array boundaries{Json::Object{{"clip",cut},{"kind",selected.kind},{"edge",edge},{"time",selected_time.json()}}};
+  std::set<std::int64_t> pairs{boundary-1};if(boundary<p.output_count()) pairs.insert(boundary);
   auto low=boundary,high=boundary;
   for(const auto &c:p.clips) if(c.kind=="audio") {
     for(bool finish:{false,true}) {

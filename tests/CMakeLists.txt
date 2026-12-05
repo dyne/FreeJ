@@ -181,3 +181,7 @@ add_test(NAME edit-mix COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_D
 set_tests_properties(edit-mix PROPERTIES TIMEOUT 240)
 add_test(NAME edit-react COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_react.py" "${PROJECT_BINARY_DIR}")
 set_tests_properties(edit-react PROPERTIES TIMEOUT 240)
+add_test(NAME edit-boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_boundaries.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-boundaries PROPERTIES TIMEOUT 240)
+add_test(NAME edit-rank COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_rank.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-rank PROPERTIES TIMEOUT 240)

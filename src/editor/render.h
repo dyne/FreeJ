@@ -19,6 +19,10 @@ Json render_range(const Project &project,const std::filesystem::path &output,
 Json preview(const Project &project,const std::filesystem::path &output,const std::string &cut,
              std::int64_t context,const std::function<bool()> &cancelled={});
 Json preview_command(const Project &project,const std::filesystem::path &output,const std::string &cut,std::int64_t context);
+Json preview_edge(const Project &project,const std::filesystem::path &output,const std::string &cut,
+                  std::int64_t context,const std::function<bool()> &cancelled,const std::string &edge);
+Json preview_edge_command(const Project &project,const std::filesystem::path &output,const std::string &cut,
+                          std::int64_t context,const std::string &edge);
 Json patch_project(const std::filesystem::path &project,const std::filesystem::path &patch,bool dry_run);
 }
 #endif
