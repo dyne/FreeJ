@@ -102,11 +102,24 @@ void f0r_update(f0r_instance_t inst, double time, const uint32_t *input, uint32_
   struct effect *fx = inst;
   if ((uintptr_t)input % 16 || (uintptr_t)output % 16 ||
       (!!input != (KIND == F0R_PLUGIN_TYPE_FILTER))) abort();
+#ifdef EDITOR_PARAMETERS
+  memcpy(output, input, fx->width * fx->height * 4);
+  unsigned char *p = (unsigned char *)output;
+  p[0] = (unsigned char)(fx->amount * 255 + 0.5);
+  p[1] = fx->enabled >= 0.5 ? 255 : 0;
+  p[2] = (unsigned char)(fx->color.r * 255 + 0.5);
+  p[3] = 255;
+  p[4] = (unsigned char)(fx->point.x * 255 + 0.5);
+  p[5] = (unsigned char)(fx->point.y * 255 + 0.5);
+  p[6] = (unsigned char)(time * 255 + 0.5);
+  p[7] = 255;
+#else
   for (unsigned i = 0; i < fx->width * fx->height; ++i)
     output[i] = input ? input[i] : UINT32_C(0xef563412);
   if (input) ((unsigned char *)(output + 1))[0] ^= 0xff;
   output[0] = (uint32_t)(100 * time);
   memcpy(output + 2, &time, sizeof(time));
+#endif
 }
 
 void f0r_update2(f0r_instance_t inst, double time, const uint32_t *a,

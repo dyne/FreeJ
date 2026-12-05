@@ -151,6 +151,7 @@ Json preview(const Project &p,const std::filesystem::path &output,const std::str
   auto media=render_range(p,staging.path/"preview.mkv",first,end,stop);
   std::get<Json::Object>(media.value)["output"]=(final/"preview.mkv").string();
   freej_engine::CompositionOptions options;options.interrupted=stop;
+  options.request_at=[&](std::int64_t n,const auto &r){return p.request(n,r.epoch);};
   freej_engine::CompositionClock clock({project_source(p)},{{unsigned(p.width),unsigned(p.height),{0}}},options);
   Json::Array snapshots;
   std::string html="<!doctype html><meta charset=\"utf-8\"><title>Cut preview</title><h1>"+escape(cut)+"</h1><p>Project revision "+
@@ -174,6 +175,42 @@ Json preview(const Project &p,const std::filesystem::path &output,const std::str
   cancelled(stop);
   // An immutable bundle becomes visible in one no-replace directory rename.
   if(syscall(SYS_renameat2,AT_FDCWD,staging.path.c_str(),AT_FDCWD,final.c_str(),RENAME_NOREPLACE)<0) io("publish preview bundle");
+  staging.path.clear();return report;
+}
+
+Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t frame) {
+  const auto request=p.request(frame);
+  if(output.empty() || output.filename().empty()) invalid("/output","expected a new swatch directory");
+  auto final=std::filesystem::absolute(output);
+  if(!std::filesystem::is_directory(final.parent_path())) invalid("/output","swatch parent directory does not exist");
+  final=std::filesystem::canonical(final.parent_path())/final.filename();
+  if(std::filesystem::exists(std::filesystem::symlink_status(final))) invalid("/output","swatch destination already exists");
+  Directory staging(final);
+  Project before=p;before.effects.clear();
+  Json::Array images;
+  for(bool after:{false,true}) {
+    const auto &project=after ? p:before;
+    freej_engine::CompositionOptions options;
+    options.request_at=[&](std::int64_t n,const auto &r){return project.request(n,r.epoch);};
+    freej_engine::CompositionClock clock({project_source(project)},{{unsigned(p.width),unsigned(p.height),{0}}},options);
+    auto tick=clock.evaluate(request);const auto &source=*tick->views.front();
+    const unsigned edge=std::max(source.layout.width,source.layout.height);
+    const unsigned w=edge<=256 ? source.layout.width:std::max(1u,source.layout.width*256/edge);
+    const unsigned h=edge<=256 ? source.layout.height:std::max(1u,source.layout.height*256/edge);
+    freej_engine::Frame reduced;reduced.layout={w,h,std::size_t(w)*4,freej_engine::FrameFormat::rgba32};
+    reduced.pixels.resize(std::size_t(w)*h);
+    for(unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x)
+      reduced.pixels[std::size_t(y)*w+x]=source.pixels[std::size_t((2*y+1)*source.layout.height/(2*h))*source.layout.width+
+          (2*x+1)*source.layout.width/(2*w)];
+    auto name=after ? "after.bmp":"before.bmp";write_file(staging.path/name,bmp(reduced));
+    images.emplace_back(Json::Object{{"file",name},{"width",int(w)},{"height",int(h)}});
+  }
+  Json report=Json::Object{{"ok",true},{"command","swatch"},{"frame",frame},{"time",request.begin.json()},
+      {"output",final.string()},{"images",std::move(images)},{"explain",p.explain(frame)}};
+  write_file(staging.path/"swatch.json",report.dump()+"\n");
+  for(const auto &c:p.clips) if(inspect(c.source.path).digest!=c.source.digest)
+    throw Error("media_error","/assets","source changed during swatch; bundle not published");
+  if(syscall(SYS_renameat2,AT_FDCWD,staging.path.c_str(),AT_FDCWD,final.c_str(),RENAME_NOREPLACE)<0) io("publish swatch bundle");
   staging.path.clear();return report;
 }
 

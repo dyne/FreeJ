@@ -44,6 +44,7 @@ class FilterInstance : public Entry {
   virtual uint32_t *process(float fps, uint32_t *inframe);
   // Timeline entry point; additive, without changing the existing vtable/layout.
   uint32_t *process_at(double seconds, uint32_t *inframe);
+  bool prepare_frame(unsigned width,unsigned height);
 
   virtual bool set_parameter(int idx); ///< apply the parameter value
   bool set_parameter_value(int idx, void *value); ///< store and apply a typed parameter

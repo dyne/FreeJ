@@ -67,6 +67,7 @@ class Freior: public Filter {
 
  private:
   friend class Plugger;
+  friend class FilterInstance;
   struct Module;
   int finish_open(Module *);
 #ifdef FREEJ_STRICT_STATIC

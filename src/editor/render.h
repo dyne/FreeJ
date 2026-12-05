@@ -3,6 +3,9 @@
 #include "project.h"
 #include <functional>
 namespace freej_edit {
+std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,std::shared_ptr<freej_engine::CompositionSource> source);
+Json swatch(const Project &project,const std::filesystem::path &output,std::int64_t frame);
+std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &project,std::shared_ptr<freej_engine::CompositionSource> source);
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &project);
 // Project must outlive the context-local source and its settled preparation.
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project);

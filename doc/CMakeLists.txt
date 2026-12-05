@@ -4,7 +4,7 @@ install(FILES legacy-reference.md capabilities.md native-dependencies.md native-
     editor.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES editor-project.schema.json editor-example.json editor-sequence.schema.json editor-sequence-example.json
-    editor-patch.schema.json
+    editor-patch.schema.json editor-title.schema.json editor-control.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 configure_file(freej.dox.in freej.dox @ONLY)
 

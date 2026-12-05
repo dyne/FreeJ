@@ -2,7 +2,17 @@
 #define FREEJ_EDITOR_PROJECT_H
 #include "media.h"
 #include "../engine/composition_tick.h"
+class Filter;
 namespace freej_edit {
+struct AutomationKey { Rational at; Json value; };
+struct Automation { Json value; std::string interpolation; std::vector<AutomationKey> keys; };
+struct Effect {
+  std::string id,plugin;
+  bool bypass=false;
+  std::shared_ptr<Filter> prototype;
+  Json descriptor;
+  std::map<std::string,Automation> parameters;
+};
 struct SequenceClip {
   std::string id, asset, track, kind, fit;
   MediaInfo source;
@@ -10,15 +20,25 @@ struct SequenceClip {
   Rational at, begin, end, fade_in, fade_out, aspect{1};
   Rational available_begin, available_end;
   std::vector<FrameStamp> frames;
+  std::map<std::string,Automation> controls;
 };
 struct OutputFrame {
   std::int64_t index=0, source_index=0, first_sample=0, end_sample=0;
   Rational begin, end, source_time;
 };
+struct Title {
+  std::string id,text,font,digest;
+  Rational begin,end;
+  int x=0,y=0,width=0,height=0;
+  std::vector<std::uint32_t> pixels;
+  Json metadata;
+};
 struct Project {
   bool sequence=false;
   int audio_channels=0;
   std::vector<SequenceClip> clips;
+  std::vector<Title> titles;
+  std::vector<Effect> effects;
   Json document;
   MediaInfo source;
   std::vector<FrameStamp> frames;
@@ -36,6 +56,15 @@ struct Project {
 };
 Project load_project(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path);
+void load_titles(Project &project);
+Json title_report(const Project &project);
+Json title_explain(const Project &project,Rational time);
+Json import_srt(const std::filesystem::path &path);
+Json edit_capabilities();
+void load_effects(Project &project);
+Json effect_explain(const Project &project,Rational time);
+std::map<std::string,Automation> load_clip_controls(const Json &value,const std::string &field);
+double clip_control(const SequenceClip &clip,const std::string &name,Rational time,double fallback);
 Json sequence_report(const Project &project);
 Json sequence_explain(const Project &project,std::int64_t index);
 Project movie_project(const std::filesystem::path &path,Rational cadence);

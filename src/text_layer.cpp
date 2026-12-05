@@ -29,6 +29,61 @@
 #include <jutils.h>
 #include <jsparser_data.h>
 #include "sdl_pixels.h"
+#include "include/text_layout.h"
+#include <stdexcept>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
+
+freej_text::Raster freej_text::raster(const std::vector<std::uint8_t> &font_bytes,int size,const std::string &text,int wrap,const std::string &align) {
+  if (!TTF_WasInit() && !TTF_Init()) throw std::runtime_error(SDL_GetError());
+  // The caller's verified buffer outlives both objects; reverse destruction
+  // closes the font before its stream, including every exception path.
+  std::unique_ptr<SDL_IOStream,decltype(&SDL_CloseIO)> input(
+      SDL_IOFromConstMem(font_bytes.data(),font_bytes.size()),SDL_CloseIO);
+  if (!input) throw std::runtime_error(std::string("font_error: ")+SDL_GetError());
+  std::unique_ptr<TTF_Font,decltype(&TTF_CloseFont)> pinned(TTF_OpenFontIO(input.get(),false,size),TTF_CloseFont);
+  if (!pinned) throw std::runtime_error(std::string("font_error: ")+SDL_GetError());
+  // Decode scalar values strictly; SDL_ttf's replacement glyph is not substitution permission.
+  for (std::size_t i=0;i<text.size();) {
+    auto first=static_cast<unsigned char>(text[i++]);
+    std::uint32_t ch=first; int count=0;
+    if (first>=0xc2 && first<=0xdf) { ch=first&31;count=1; }
+    else if (first>=0xe0 && first<=0xef) { ch=first&15;count=2; }
+    else if (first>=0xf0 && first<=0xf4) { ch=first&7;count=3; }
+    else if (first>=128) throw std::runtime_error("invalid_utf8");
+    for (int n=0;n<count;++n) {
+      if (i==text.size() || (static_cast<unsigned char>(text[i])&192)!=128) throw std::runtime_error("invalid_utf8");
+      ch=(ch<<6)|(static_cast<unsigned char>(text[i++])&63);
+    }
+    if ((count==1 && ch<128)||(count==2 && ch<2048)||(count==3 && ch<65536)||
+        ch>0x10ffff||(ch>=0xd800 && ch<=0xdfff)||ch==0) throw std::runtime_error("invalid_utf8");
+    if (ch!='\n' && !TTF_FontHasGlyph(pinned.get(),ch)) {
+      std::ostringstream message;
+      message<<"missing_glyph: U+"<<std::uppercase<<std::hex<<std::setfill('0')<<std::setw(4)<<ch;
+      throw std::runtime_error(message.str());
+    }
+  }
+  TTF_SetFontWrapAlignment(pinned.get(),align=="left" ? TTF_HORIZONTAL_ALIGN_LEFT :
+      align=="right" ? TTF_HORIZONTAL_ALIGN_RIGHT : TTF_HORIZONTAL_ALIGN_CENTER);
+  Raster out;
+  if (!TTF_GetStringSizeWrapped(pinned.get(),text.c_str(),text.size(),wrap,&out.width,&out.height))
+    throw std::runtime_error(SDL_GetError());
+  if (out.width<1 || out.height<1 || out.width>8192 || out.height>8192 ||
+      std::uint64_t(out.width)*out.height>16*1024*1024) throw std::runtime_error("text_overflow: raster exceeds limit");
+  SDL_Color white{255,255,255,255};
+  std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
+      TTF_RenderText_Blended_Wrapped(pinned.get(),text.c_str(),text.size(),white,wrap),SDL_DestroySurface);
+  if (!surface) throw std::runtime_error(SDL_GetError());
+  out.width=surface->w;out.height=surface->h;
+  out.alpha.resize(std::size_t(out.width)*out.height);
+  for (int y=0;y<out.height;++y) for (int x=0;x<out.width;++x) {
+    Uint8 r,g,b,a;
+    if (!SDL_ReadSurfacePixel(surface.get(),x,y,&r,&g,&b,&a)) throw std::runtime_error(SDL_GetError());
+    out.alpha[std::size_t(y)*out.width+x]=a;
+  }
+  return out;
+}
 
 // our objects are allowed to be created trough the factory engine
 FACTORY_REGISTER_INSTANTIATOR(Layer, TextLayer, TextLayer, truetype);
@@ -118,7 +173,7 @@ void TextLayer::close() {
 }
 
 void TextLayer::calculate_string_size(char *text, int *w, int *h) {
-  TTF_GetStringSize(font, text, 0, w, h);
+  TTF_GetStringSizeWrapped(font, text, 0, 0, w, h);
 }
 
 void TextLayer::set_fgcolor(int r, int g, int b) {
@@ -134,6 +189,9 @@ void TextLayer::set_bgcolor(int r, int g, int b) {
 }
 
 char *TextLayer::_get_fontfile(const char *name) {
+  // An explicit asset path is pinned by the caller; never substitute it.
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(name,ec)) return strdup(name);
   char *path = NULL;
   FcPattern *pat, *match;
   FcFontSet *fs;
