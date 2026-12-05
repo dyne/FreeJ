@@ -6,7 +6,13 @@ FreeJ CLI, font and Brightness effect. The two input media files sit beside
 the recipe. Rendering and verification run without display, audio device or
 network services.
 
-Run this command from any directory. Substitute the FreeJ installation prefix.
+Run this command from any directory for the extracted static release.
+
+```sh
+python3 freej/examples/interview/interview.py --output ./review --cache ./review-cache
+```
+
+For a normal installation, substitute the FreeJ installation prefix.
 
 ```sh
 python3 PREFIX/share/doc/freej/editor/demo/interview.py --output ./review --cache ./review-cache

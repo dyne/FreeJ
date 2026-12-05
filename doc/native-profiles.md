@@ -36,7 +36,15 @@ prefix separate while investigating the difference.
 Build and stage each profile using the [Linux CI recipes](native-ci.md).
 The source archive is `freej-<version>.tar.gz`. The compatibility profile
 ships as `freej-<version>-linux-amd64-shared.tar.gz` and the static profile
-as `freej-<version>-linux-amd64-static.tar.gz`.
+as `freej-linux-amd64-static.tar.gz`. The static release extracts into
+`freej/`, with its release number in `freej/VERSION`, the executable at
+`freej/bin/freej`, and the JavaScript and interview examples under
+`freej/examples/`.
+
+```bash
+tar -xzf freej-linux-amd64-static.tar.gz
+./freej/bin/freej -v
+```
 
 In the corresponding build environment, set `stage` to the staged prefix.
 For compatibility, retain the loader path for the build recipe's runtime
@@ -50,7 +58,7 @@ PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$stage/lib/pkgconfig" pkg-config --variable=
 
 The CLI and pkg-config should report the release version. The pkg-config
 profile is `compatibility` for the shared package and `static` for the
-static package. Use the external-effect show
+staged static SDK. Use the external-effect show
 replay for compatibility and the installed static stage check below for
 the built-in effects.
 
@@ -69,7 +77,7 @@ compiler is GCC/G++ 12.4.0 from the native SDK. The installed `freej.pc`
 includes the pinned JSAPI headers and `XP_UNIX`, exposes the ABI generation
 as `abi_version`, and reports the engine release as `spidermonkey_version`.
 Use the native dependency development SDKs from the corresponding profile
-when compiling against FreeJ. The static package supplies its link archives
+when compiling against FreeJ. The staged static SDK supplies its link archives
 and emits the full grouped link with both `pkg-config --cflags --libs freej`
 and `pkg-config --static --cflags --libs freej`.
 

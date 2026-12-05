@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise publishing and recovery against a disposable repository and a stub gh.
 set -euo pipefail
-script=$(realpath "$(dirname "$0")/../.github/scripts/publish-release.sh")
+scripts=$(realpath "$(dirname "$0")/../.github/scripts")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cd "$work"
@@ -11,16 +11,45 @@ git tag v2.0.0
 git -c user.name=test -c user.email=test@example.org commit -qm 'fix: preserve frames' --allow-empty
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA GITHUB_REPOSITORY=test/freej GITHUB_RUN_ID=123 GITHUB_SERVER_URL=https://github.com
-mkdir -p packages bin freej-2.0.1 stage/lib/pkgconfig
+mkdir -p packages bin freej-2.0.1 stage/lib/pkgconfig stage/include stage/bin
 export PATH="$work/bin:$PATH" FIXTURE="$work"
 printf '2.0.1\n' > freej-2.0.1/VERSION
 tar czf packages/freej-2.0.1.tar.gz freej-2.0.1
-for profile in static compatibility; do
-    printf 'profile=%s\nVersion: 2.0.1\n' "$profile" > stage/lib/pkgconfig/freej.pc
-    variant=$profile
-    if [[ $profile == compatibility ]]; then variant=shared; fi
-    tar -C stage -czf "packages/freej-2.0.1-linux-amd64-$variant.tar.gz" .
-done
+printf 'profile=compatibility\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
+tar -C stage -czf packages/freej-2.0.1-linux-amd64-shared.tar.gz .
+
+docs=stage/share/doc/freej
+mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/demo" "$docs/spidermonkey"
+touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
+    "$docs/COPYING" "$docs/spidermonkey/"{LICENSE,engine.lock} \
+    "$docs/scripts/javascript/examples/modern-show.js" "$docs/scripts/javascript/lib/param.js" \
+    "$docs/scripts/javascript/tests/image.js" "$docs/editor/demo/interview.py"
+cat > stage/bin/freej <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == -v ]] || exit 1
+echo '[*] freej version 2.0.1   free the veejay'
+STUB
+chmod +x stage/bin/freej
+printf 'profile=static\nVersion: 2.0.2\n' > stage/lib/pkgconfig/freej.pc
+if bash "$scripts/package-static-runtime.sh" 2.0.2 stage packages; then exit 1; fi
+printf 'profile=static\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
+bash "$scripts/package-static-runtime.sh" 2.0.1 stage packages
+archive=packages/freej-linux-amd64-static.tar.gz
+tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
+diff -u - contents <<'CONTENTS'
+freej/VERSION
+freej/bin/freej
+freej/examples/interview/interview.py
+freej/examples/javascript/modern-show.js
+freej/examples/lib/param.js
+freej/licenses/COPYING
+freej/licenses/spidermonkey/LICENSE
+CONTENTS
+mkdir extracted
+tar -xzf "$archive" -C extracted
+test "$(cat extracted/freej/VERSION)" = 2.0.1
+extracted/freej/bin/freej -v
+
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -35,17 +64,24 @@ case "$1 $2" in
 esac
 STUB
 chmod +x bin/gh
+mv "$archive" correct-static.tar.gz
+printf '2.0.2\n' > extracted/freej/VERSION
+tar -C extracted -czf "$archive" freej
+if bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages; then exit 1; fi
+test ! -f draft
+mv correct-static.tar.gz "$archive"
 touch fail-upload
-if bash "$script" v2.0.0 2.0.1 packages; then exit 1; fi
+if bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages; then exit 1; fi
 test -f draft
 test ! -f published
 unlink fail-upload
-bash "$script" v2.0.0 2.0.1 packages
+bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages
 test -f published
 grep -Fq 'fix: preserve frames' notes
 grep -Fq 'Changes by @contributor in #42' notes
 test "$(wc -l < packages/SHA256SUMS)" -eq 3
 grep -Fq '  freej-2.0.1-linux-amd64-shared.tar.gz' packages/SHA256SUMS
+grep -Fq '  freej-linux-amd64-static.tar.gz' packages/SHA256SUMS
 git tag v2.0.1 HEAD^
-if bash "$script" v2.0.0 2.0.1 packages; then exit 1; fi
-echo 'Passed release asset, notes, draft recovery, and conflicting tag checks.'
+if bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages; then exit 1; fi
+echo 'Passed static archive layout, release version, notes, draft recovery, and conflicting tag checks.'

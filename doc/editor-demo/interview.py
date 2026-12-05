@@ -386,11 +386,12 @@ def review(root, here, cli, external_cache, fixtures, clean):
 
 def main():
     here = Path(__file__).resolve().parent
+    prefix = here.parent.parent if here.parent.name == "examples" else here / "../../../../.."
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",type=Path,required=True,help="new review directory")
     parser.add_argument("--cache",type=Path,help="optional cross-run review cache")
     parser.add_argument("--clean",action="store_true",help="skip cached analysis and preview results")
-    parser.add_argument("--freej",type=Path,default=here.parents[4]/"bin/freej")
+    parser.add_argument("--freej",type=Path,default=prefix/"bin/freej")
     parser.add_argument("--interview",type=Path,default=here/"interview.mov")
     parser.add_argument("--music",type=Path,default=here/"river-bed.wav")
     args=parser.parse_args()

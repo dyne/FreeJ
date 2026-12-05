@@ -24,18 +24,16 @@ if git show-ref --verify --quiet "refs/tags/$tag"; then
 fi
 
 prefix=freej-$version
-assets=("$prefix.tar.gz")
+shared="$prefix-linux-amd64-shared.tar.gz"
+static=freej-linux-amd64-static.tar.gz
+assets=("$prefix.tar.gz" "$shared" "$static")
 source_version=$(tar -xOzf "$packages/$prefix.tar.gz" "$prefix/VERSION")
 [[ $source_version == "$version" ]]
-for variant in shared static; do
-    profile=$variant
-    if [[ $variant == shared ]]; then profile=compatibility; fi
-    asset="$prefix-linux-amd64-$variant.tar.gz"
-    pc=$(tar -xOzf "$packages/$asset" ./lib/pkgconfig/freej.pc)
-    grep -Fxq "profile=$profile" <<< "$pc"
-    grep -Fxq "Version: $version" <<< "$pc"
-    assets+=("$asset")
-done
+pc=$(tar -xOzf "$packages/$shared" ./lib/pkgconfig/freej.pc)
+grep -Fxq 'profile=compatibility' <<< "$pc"
+grep -Fxq "Version: $version" <<< "$pc"
+static_version=$(tar -xOzf "$packages/$static" freej/VERSION)
+[[ $static_version == "$version" ]]
 (cd "$packages" && sha256sum -- "${assets[@]}" > SHA256SUMS)
 
 # Only resume a draft created for this candidate. Published assets are final.
@@ -55,7 +53,8 @@ notes=$(mktemp)
     printf '\n<details><summary>Commits since %s</summary>\n\n' "$previous"
     git log --no-merges --reverse --format='- %s (%h)' "$previous..$GITHUB_SHA"
     printf '\n</details>\n\n## Downloads\n\n'
-    echo "Choose the Linux amd64 shared package for external frei0r plugins or the static package for built-in effects. Verify the source and both packages with \`sha256sum -c SHA256SUMS\`."
+    echo "Choose the Linux amd64 shared package for external frei0r plugins. The static package uses built-in effects and extracts into freej/, with the release version in freej/VERSION."
+    echo "Verify the source and both packages with \`sha256sum -c SHA256SUMS\`."
     printf "\n[Build and test results](%s/%s/actions/runs/%s) for commit \`%s\`.\n" \
         "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA"
 } > "$notes"
