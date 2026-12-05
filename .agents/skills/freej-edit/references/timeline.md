@@ -1,0 +1,37 @@
+# Build and revise a timeline
+
+Inspect `schema sequence --json` under `freej edit` when authoring a project. Assets identify local files, tracks identify roles, and each clip selects exactly one track and one stream. Give each entity a globally unique ID. Reuse an asset across clips of either kind. Source time is in the original stream clock. Project placement is the rational `at` value. Ranges include their start and exclude their end.
+
+| Desired edit | How to express it |
+|---|---|
+| Assemble shots | Place clips end to end on a video track. Use a source range in seconds or presentation-order frames. Black and silence fill gaps. |
+| Dissolve | Overlap an incoming and outgoing picture. Give the incoming clip a fade-in as long as the overlap. Track order runs bottom to top, then clip order within each track. |
+| Reframe or animate | Set crop in source pixels, fit/fill and quarter-turn rotation. Use transform controls for opacity, x, y or scale. Check the composed frame with explain and swatch. |
+| Make a J or L cut | Use independent picture and dialogue clips. Trim or move one while maintaining the other's source handles. Audio range units are time. |
+| Mix dialogue and music | Add separate audio tracks. Control gain, mute, delay and master gain. For ducking, attach a duck object on music with tap pre:dialogue, threshold, reduction and rational attack/release. |
+| Replace production audio | Set the replacement track's mix.replace to the old track ID. This changes routing for the entire project. For a local replacement, edit clip ranges and fades. |
+
+## Inspect and audition a decision
+
+Use these commands with the matching IDs from the project. Each accepts `--json`.
+
+| Command after `freej edit` | What to inspect |
+|---|---|
+| `audio-tap PROJECT --tap master --frame N` | Per-channel peak, RMS and PCM digest. Compare source:CLIP, pre:TRACK, post:TRACK and master to locate a mix change. |
+| `index-boundaries PROJECT --clip ID --map` | Source picture changes, fades, silence or transients and their project times. Use --words FILE for supplied word alignments matching the stream and source digest. |
+| `suggest-cuts PROJECT --clip ID --request FILE` | Ranked end trims with exact requested/resolved times, evidence, patch and inverse. Consult schema suggestions for nearest, preserve-dialogue, after-fade and on-beat intents. Preserve no_match and beat abstentions. |
+| `preview PROJECT --around ID -o REVIEW` | Stills, contact sheet, short A/V and sample ranges at a clip's start. Use --around-end for the exit. Use --context-frames to adjust the lead-in and tail. |
+| `explain PROJECT --frame N` | Active source picture, project and sample timing, title bounds and evaluated controls at that tick. |
+| `swatch PROJECT --frame N -o DIRECTORY` | Before/after effect stills and readback. For motion or a suspected audio glitch also play the A/V preview. |
+
+For a requested two-frame move at 25 fps, add exactly 2/25 seconds to the existing placement. A trim changes the selected source range. A split takes an absolute project time and a fresh right-hand clip ID. End-trim suggestions leave other clips in place. A ripple edit requires coordinated moves for the downstream clips.
+
+Save the chosen candidate's patch to a file. Preview it in memory, then apply the same revision-checked patch when the edit is selected.
+
+```sh
+freej edit patch rough.json --patch choice.json --dry-run --json
+freej edit preview rough.json --around-end video-1 --proposal choice.json -o alternative --json
+freej edit patch rough.json --patch choice.json --json > applied.json
+```
+
+Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split and restore_split. To change text, routing or effects with a script, write a new project variant beside the original, keep its asset paths resolvable and validate it before rendering. Inspect affected cuts when composing several changes.

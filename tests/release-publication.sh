@@ -20,6 +20,11 @@ tar -C stage -czf packages/freej-2.0.1-linux-amd64-shared.tar.gz .
 
 docs=stage/share/doc/freej
 mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/demo" "$docs/spidermonkey"
+skill="$scripts/../../.agents/skills/freej-edit"
+mkdir -p "$docs/skills/freej-edit/"{scripts,references}
+cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
+cp "$skill"/scripts/*.py "$docs/skills/freej-edit/scripts/"
+cp "$skill"/references/*.md "$docs/skills/freej-edit/references/"
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
     "$docs/COPYING" "$docs/spidermonkey/"{LICENSE,engine.lock} \
     "$docs/scripts/javascript/examples/modern-show.js" "$docs/scripts/javascript/lib/param.js" \
@@ -37,6 +42,12 @@ bash "$scripts/package-static-runtime.sh" 2.0.1 stage packages
 archive=packages/freej-linux-amd64-static.tar.gz
 tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
 diff -u - contents <<'CONTENTS'
+freej/.agents/skills/freej-edit/SKILL.md
+freej/.agents/skills/freej-edit/references/automation.md
+freej/.agents/skills/freej-edit/references/scripting.md
+freej/.agents/skills/freej-edit/references/timeline.md
+freej/.agents/skills/freej-edit/scripts/freej_edit.py
+freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
 freej/examples/interview/interview.py

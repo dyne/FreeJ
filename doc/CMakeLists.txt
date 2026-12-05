@@ -30,3 +30,7 @@ endif()
 if(Perl_FOUND AND html_template_status STREQUAL "0")
     add_subdirectory(scripting)
 endif()
+
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/skills"
+    FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)

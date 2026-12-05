@@ -3,6 +3,16 @@ set_target_properties(freej_movie_decoder PROPERTIES POSITION_INDEPENDENT_CODE O
 target_include_directories(freej_movie_decoder PRIVATE include "${PROJECT_BINARY_DIR}")
 target_link_libraries(freej_movie_decoder PRIVATE freej_dependencies)
 
+# Embed the same contracts installed for SDK consumers in the standalone CLI.
+set(editor_schema_entries "")
+foreach(name IN ITEMS project sequence patch title control analysis react boundaries words suggestions)
+    set(schema_file "${PROJECT_SOURCE_DIR}/doc/editor-${name}.schema.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${schema_file}")
+    file(READ "${schema_file}" schema_json)
+    string(APPEND editor_schema_entries "{\"${name}\", R\"fjschema(${schema_json})fjschema\"},\n")
+endforeach()
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/editor-schemas.inc" CONTENT "@editor_schema_entries@" @ONLY)
+
 add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(freej_editor PRIVATE "${PROJECT_BINARY_DIR}" include)

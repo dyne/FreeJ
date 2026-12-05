@@ -1,4 +1,5 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME edit-skill COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_skill.py" "$<TARGET_FILE:freej>")
 add_test(NAME edit-effects COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_effects.py"
     "${PROJECT_BINARY_DIR}" "${FREEJ_NATIVE_PROFILE}" "${CMAKE_C_COMPILER}")
 set_tests_properties(edit-effects PROPERTIES TIMEOUT 180)

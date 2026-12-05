@@ -37,12 +37,14 @@ void js_audio_jack_gc(JSContext *cx, JSObject *obj);
 
 DECLARE_CLASS("AudioJack", js_audio_jack_class);
 JS(js_audio_jack_get_harmonic);
+JS(js_audio_jack_get_harmonics);
 JS(js_audio_jack_fft);
 
 JSFunctionSpec js_audio_jack_methods[] = {
   JS_FN("set_layer", (js_method<js_audio_jack_add_layer, &js_audio_jack_class>), 1, 0),
   JS_FN("add_output", (js_method<js_audio_jack_add_output, &js_audio_jack_class>), 1, 0),
   JS_FN("get_harmonic", (js_method<js_audio_jack_get_harmonic, &js_audio_jack_class>), 1, 0),
+  JS_FN("get_harmonics", (js_method<js_audio_jack_get_harmonics, &js_audio_jack_class>), 0, 0),
   JS_FN("fft", (js_method<js_audio_jack_fft, &js_audio_jack_class>), 0, 0),
   JS_FS_END
 };
@@ -138,6 +140,19 @@ JS(js_audio_jack_get_harmonic) {
  error:
   JS_ReportErrorUTF8(cx, "can't create %s: %s", __func__, excp_msg);
   return false;
+}
+
+JS(js_audio_jack_get_harmonics) {
+  auto *audio = static_cast<AudioCollector *>(js_private(obj));
+  if (!audio) JS_ERROR("Audio core data is NULL");
+  JS::RootedObject bands(cx, JS::NewArrayObject(cx, NUM_BARS));
+  if (!bands) return false;
+  for (int i = 0; i < NUM_BARS; ++i) {
+    JS::RootedValue value(cx, JS::DoubleValue(audio->GetHarmonic(i)));
+    if (!JS_SetElement(cx, bands, i, value)) return false;
+  }
+  rval.setObject(*bands);
+  return true;
 }
 
 JS(js_audio_jack_add_layer) {
