@@ -1,5 +1,7 @@
 #include "project.h"
 #include "render.h"
+#include "mix.h"
+#include "analysis.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -287,6 +289,8 @@ int cli(int argc,char **argv) {
       std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
           "       freej edit validate PROJECT --json\n";
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
+      std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
+      std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
@@ -302,11 +306,14 @@ int cli(int argc,char **argv) {
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
-    std::string output,scheduler,around,patch; bool dry_run=false,context_given=false;
+    std::string output,scheduler,around,patch,tap,analysis_settings,cache; bool dry_run=false,context_given=false;
     std::int64_t context=12;
     for (int i=3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
+      else if((command=="audio-tap" || command=="analyze") && option=="--tap" && tap.empty() && i+1<argc) tap=argv[++i];
+      else if(command=="analyze" && option=="--settings" && analysis_settings.empty() && i+1<argc) analysis_settings=argv[++i];
+      else if(command=="analyze" && option=="--cache" && cache.empty() && i+1<argc) cache=argv[++i];
       else if (command=="patch" && option=="--patch" && patch.empty() && i+1<argc) patch=argv[++i];
       else if (command=="patch" && option=="--dry-run" && !dry_run) dry_run=true;
       else if (command=="preview" && option=="--around" && around.empty() && i+1<argc) {
@@ -323,7 +330,7 @@ int cli(int argc,char **argv) {
       }
       else if ((command=="render" || command=="preview" || command=="swatch") && option=="-o" && output.empty() && i+1<argc)
         output=argv[++i];
-      else if ((command=="explain" || command=="swatch") && option=="--frame" && frame<0 && i+1<argc)
+      else if ((command=="explain" || command=="swatch" || command=="audio-tap") && option=="--frame" && frame<0 && i+1<argc)
         frame=argument(argv[++i],"/frame");
       else if (command=="probe" && option=="--video-stream" && stream<0 && i+1<argc) {
         auto value=argument(argv[++i],"/video_stream");
@@ -350,6 +357,12 @@ int cli(int argc,char **argv) {
     } else if (command=="swatch") {
       if(frame<0 || output.empty()) invalid("/arguments","swatch requires --frame N and -o DIRECTORY");
       result=swatch(load_project(argv[2]),output,frame);
+    } else if(command=="analyze") {
+      if(tap.empty()) invalid("/arguments","analyze requires --tap NAME");
+      result=analyze_command(load_project(argv[2]),tap,analysis_settings,cache);
+    } else if(command=="audio-tap") {
+      if(frame<0 || tap.empty()) invalid("/arguments","audio-tap requires --tap NAME and --frame N");
+      result=audio_tap(load_project(argv[2]),tap,frame);
     } else if (command=="validate") result=load_project(argv[2]).report();
     else if (command=="explain") {
       if (frame<0) invalid("/frame","explain requires --frame N");

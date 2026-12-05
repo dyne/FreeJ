@@ -177,3 +177,7 @@ add_test(NAME timing COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test_timing.py")
 add_test(NAME freej-help COMMAND freej -h)
 set_tests_properties(freej-help PROPERTIES PASS_REGULAR_EXPRESSION "Screens available")
+add_test(NAME edit-mix COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_mix.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-mix PROPERTIES TIMEOUT 240)
+add_test(NAME edit-react COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_react.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-react PROPERTIES TIMEOUT 240)

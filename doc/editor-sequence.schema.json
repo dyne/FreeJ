@@ -5,6 +5,8 @@
   "type": "object", "additionalProperties": false,
   "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
   "properties": {
+    "analysis_cache": {"type": "string", "minLength": 1},
+    "audio_reactions": {"type": "array", "maxItems": 64, "items": {"$ref": "editor-react.schema.json"}},
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
     "effects": {"type": "array", "maxItems": 64, "items": {
       "type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
@@ -19,7 +21,7 @@
     }},
     "tracks": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
       "type": "object", "additionalProperties": false, "required": ["id", "kind"],
-      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["video", "audio"]}}
+      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["video", "audio"]}, "mix": {"$ref": "#/$defs/mix"}}
     }},
     "clips": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
       "type": "object", "additionalProperties": false,
@@ -49,9 +51,16 @@
       "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
     "cadence": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 1}}}]},
     "audio": {"type": "object", "additionalProperties": false, "required": ["sample_rate", "channels"],
-      "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}}}
+      "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "mix": {"type": "object", "additionalProperties": false, "properties": {
+      "gain": {"type": "number", "minimum": 0, "maximum": 16}, "mute": {"type": "boolean"},
+      "delay": {"$ref": "#/$defs/nonnegativeTime"}, "replace": {"$ref": "#/$defs/id"},
+      "duck": {"type": "object", "additionalProperties": false, "required": ["tap", "threshold", "reduction", "attack", "release"],
+        "properties": {"tap": {"$ref": "#/$defs/id"}, "threshold": {"type": "number", "minimum": 0, "maximum": 16},
+          "reduction": {"type": "number", "minimum": 0, "maximum": 1}, "attack": {"$ref": "#/$defs/nonnegativeTime"}, "release": {"$ref": "#/$defs/nonnegativeTime"}}}
+    }},
     "id": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
     "index": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
     "time": {"type": "object", "additionalProperties": false, "required": ["num", "den"], "properties": {
@@ -59,5 +68,5 @@
       "den": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807}}},
     "nonnegativeTime": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 0}}}]}
   },
-  "$comment": "CLI checks global ID uniqueness/references, relative asset paths, decoder capability, stream kind, SDR, handles, crop bounds and cadence <=240. Audio uses time ranges and null transform; video uses a transform. Fades may not exceed trimmed duration in sum. Source audio rate/channel count must match output."
+  "$comment": "CLI checks global ID uniqueness/references, relative asset paths, decoder capability, stream kind, SDR, handles, crop bounds and cadence <=240. Audio uses time ranges and null transform; video uses a transform. Fades may not exceed trimmed duration in sum. Mix is audio-track-only; tap and replacement dependencies must be known and acyclic."
 }

@@ -18,6 +18,7 @@
 #ifdef WITH_AUDIO
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <stdexcept>
 #include <audio_collector.h>
 #include <audio_pipewire.h>
@@ -73,6 +74,18 @@ void FFT::Impulse2Freq(float *imp, float *out)
 #endif
   for (int i = 0; i < bins(); ++i)
     out[i] = m_Spectrum[i][0];
+}
+
+void FFT::Impulse2Magnitude(float *imp, float *out)
+{
+  std::copy_n(imp, m_FFTLength, m_In.begin());
+#ifndef __FFTWFLOAT__
+  fftw_execute(m_Plan);
+#else
+  fftwf_execute(m_Plan);
+#endif
+  for (int i = 0; i < bins(); ++i)
+    out[i] = std::hypot(m_Spectrum[i][0], m_Spectrum[i][1]);
 }
 
 AudioCollector::AudioCollector(int length, unsigned int rate, PipeWireClient *device, int)

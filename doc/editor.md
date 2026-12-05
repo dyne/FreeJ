@@ -237,11 +237,11 @@ rounding each component to nearest integer (halves upward). HDR and unsupported
 display matrices are capability errors. There is no linear-light grading or
 color-primary conversion in this format.
 
-Audio samples use zero-order hold at each output sample instant, linear fades
-and additive float32 mixing in track/clip order, without clipping. Sources must
-share the declared sample rate and channel count (1–8); channel conversion,
-resampling and mix processing are later capabilities. Explain reports the
-first/end output sample indices, source time and endpoint gains for each span.
+Audio samples use interval hold when source and output rates match, preserving
+fractional source trims. Differing rates use linear interpolation on timestamped
+source PCM. Fades are linear; summation is float32 without normalization or a
+limiter. Explain reports first/end sample indices, source time, fade endpoint
+gains and track settings. Named taps and mix controls are described below.
 Render and preview consume this same evaluator and verify all participating
 asset digests again before atomic publication.
 
@@ -438,3 +438,148 @@ the effect list; after retains it. The JSON includes the chosen frame/time and
 its explanation. Existing destinations and source assets are preserved. Normal
 renders and cut previews use the same presentation-time effect path; live
 scheduling and its native ABI keep their existing entry points.
+
+## Offline audio mix and named taps
+
+Version-2 audio tracks accept an optional `mix` object. Omitted settings preserve
+unity gain, audible output, zero delay and additive mixing. `gain` is 0..16,
+`mute` is boolean, and `delay` is a nonnegative rational in project seconds.
+Delay shifts the clip and its fades and extends the project end as needed.
+Clip `at` still places the selected source trim; original decoded timestamps,
+codec priming/discard and timestamped gaps remain authoritative. There is no
+resampler lookahead latency to compensate. Linear interpolation uses the next
+contiguous decoded sample; at EOF or before a gap it holds the last sample
+interval. Gaps and inactive clip intervals are silence. This simple converter
+does not provide an anti-alias filter for downsampling.
+
+Output channels are 1..8. Equal counts map by index; mono duplicates to every
+output channel. Conversion to mono averages all input channels. Other layouts
+map matching indices, discard excess inputs and zero missing outputs. These
+are explicit numeric channel rules, with no speaker-layout inference.
+
+For example, mix a separate music asset with an explicitly selected embedded
+dialogue clip on another audio track:
+
+```json
+{"id":"music","kind":"audio","mix":{"gain":0.4,"mute":false,
+ "duck":{"tap":"pre:dialogue","threshold":0.05,"reduction":0.2,
+         "attack":{"num":1,"den":100},"release":{"num":1,"den":20}}}}
+```
+
+`source:CLIP_ID` is trimmed, placed, delayed, channel-mapped and rate-converted
+PCM before fades. `pre:TRACK_ID` sums that track's clips after clip fades,
+before gain, mute and ducking. `post:TRACK_ID` includes gain, mute and ducking.
+`master` sums routed post-fader tracks and multiplies optional
+`audio.master_gain` (0..16, default 1). Float headroom is retained above ±1;
+there is no hidden limiter or loudness normalization. Muting leaves source/pre
+taps active. An external file is mixed by adding an audio clip. Adding
+`mix.replace: "dialogue"` on its track removes that target track from the
+master route for the whole project; source/pre/post taps of the replaced track
+remain available to analysis and sidechains, including outside replacement
+clip intervals. This changes routing without modifying either asset.
+
+Ducking measures the maximum absolute channel sample of its named sidechain
+tap on each output sample. Above `threshold` (strictly greater), target gain is
+`reduction` (0..1); otherwise it is 1. Starting from 1 at project sample zero,
+gain follows `g += (target-g) * min(1, 1/(seconds*sample_rate))`, using attack
+when target is lower than g and release otherwise. Zero time switches
+immediately. The smoothed gain multiplies track gain before mute. Evaluation
+always starts from the project origin, so a seek has the same history as an
+export. Unknown tap/replacement references and all post/master/replacement
+dependency feedback cycles are rejected during validation.
+
+```sh
+freej edit audio-tap project.json --tap pre:music --frame 37 --json
+```
+
+This inspects one global tick with per-channel RMS/peak and canonical float32
+PCM digest. `validate` lists all taps and the conversion/headroom rules;
+`explain` reports placement, delay and track settings. Render, preview and tap
+inspection use the same in-process evaluator, without PipeWire or an audio
+device. Each context caches deterministic full-project tap PCM with a 256 MiB
+combined limit; projects exceeding it return `unavailable_capability`.
+
+## File analysis and reproducible audio controls
+
+```sh
+freej edit analyze project.json --tap pre:music --settings analysis.json --cache ./analysis-cache --json
+```
+
+Analysis reads the selected version-2 project's file PCM directly, with the same
+named taps and sample grid as export. Omit `--cache` for an uncached calculation;
+omit `--settings` for defaults. No audio device or external executable is used.
+The installed `editor-analysis.schema.json` describes optional settings:
+`window` is a power of two in 64..8192 (default 1024), `hop` is 1..window
+(default window/4), and `channel_mix` is `mean`, `left` or `right`. Mean averages
+the mapped output channels; selecting absent right audio is an error. Optional
+`bands` replaces the defaults with at most 32 uniquely named objects containing
+`name`, `low_hz` and `high_hz`, with increasing bounds within Nyquist.
+
+Every point gives its integer sample position and rational project time, RMS,
+peak, FFT magnitude, named band values and onset strength. Windows are centered
+at sample 0, hop, 2×hop, through the first center at or beyond EOF, with silence
+padding outside the project. RMS/peak use the unwindowed samples. FFT uses a
+periodic Hann window and the existing FFTW backend's complex magnitude,
+normalized by the Hann sum; interior single-sided bins are doubled. Bin k is
+k×sample_rate/window Hz. A band's value is the square root of the sum of squared
+magnitudes of bins in its half-open Hz interval. Default bands are bass
+20..250 Hz, mid 250..2000 Hz, and high 2000 Hz..Nyquist. These values describe
+amplitude energy; they are not calibrated loudness measurements.
+
+The onset envelope is the positive increase in maximum absolute PCM over each
+trailing hop. Events exceeding `onset_threshold` (default .02) and separated by
+at least .1 seconds report the trailing hop's end and confidence
+strength/(strength+threshold). Timestamp delay is at most one hop; centered
+spectral features can include audio up to half a window in the future. Final
+padding retains attacks in the last partial hop. Beat inference uses median
+intervals between these onset-envelope events. It reports 60..180 BPM only with
+at least four onsets, at least 80% of intervals within 15% of the median, and
+confidence at least .5. Confidence is the minimum of interval regularity and
+onset confidences. Silence (peak below 1e-5), insufficient attacks, irregular
+intervals and unsupported tempo produce `bpm:null`, no beat events and an
+explicit abstention reason. This conservative estimator does not infer missing
+beats or alternate metrical levels.
+
+Cache keys include actual asset content digests, the project/tap dependency
+graph, canonical settings, the evaluated PCM digest, the algorithm/mix version,
+FFTW backend version and decoder version. Decoding still happens on a cache hit
+to establish PCM identity. Each complete cached result has a checksum; invalid
+or partial entries are recomputed. Cache publication never replaces existing
+paths, sources, fonts or the project. Existing invalid entries remain intact.
+Moving unchanged assets preserves content identity, although changed project
+paths/settings conservatively invalidate the cache. Results expose the key,
+hit status and path. Analysis is bounded to 32768 points and two million
+spectral values; increase hop or shorten the project when that limit is reached.
+
+Version-2 projects may add an `audio_reactions` list and optional project-relative
+`analysis_cache` directory. Each mapping follows `editor-react.schema.json`:
+
+```json
+"audio_reactions":[{"id":"bass-pulse",
+ "target":{"kind":"title","id":"caption","parameter":"scale"},
+ "tap":"pre:music","feature":"band:bass","analysis":{"window":1024,"hop":256},
+ "gain":0.1,"bias":1.0,"min":1.0,"max":1.04,
+ "attack":{"num":1,"den":100},"release":{"num":1,"den":10}}]
+```
+
+Supported features are `rms`, `peak`, `onset_strength` and `band:NAME`. Mapping
+first computes clamp(bias + gain×feature, min, max). Starting at clamped bias,
+the envelope advances once per output sample in chronological order, holding
+the latest feature point: `g += (target-g) * min(1,1/(seconds*sample_rate))`.
+Attack applies to increases, release to decreases; zero time switches
+immediately. Each frame samples the envelope after processing its first sample.
+All curves are computed from project sample zero, so seeking and fresh exports
+have identical history. At most 64 mappings and 65536 frames are supported.
+
+Permitted targets are video clip `opacity`, `x`, `y`, `scale`; title `scale`;
+and installed numeric effect parameter IDs. Bounds must stay inside the target
+domain. Title scale is a 1/16..16 multiplier on the pinned, already transformed
+title raster, anchored at its declared x/y and sampled at nearest pixel centers.
+The example constrains it to 1.00..1.04. Audio gain/tap targets, text/string
+mutation, duplicate targets and targets with explicit keyframes are rejected.
+Audio dependencies therefore cannot acquire a visual-to-audio feedback path.
+`validate` exposes complete frame curves; `explain --frame N` identifies the
+tap, feature, analysis key, mapping, raw value and smoothed value responsible
+for each control. Render, cut preview, swatch and effect readback use those
+same frame controls. Live scheduling and AudioCollector's legacy real-spectrum
+output retain their existing behavior.

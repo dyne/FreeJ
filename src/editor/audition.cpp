@@ -131,7 +131,8 @@ Json preview(const Project &p,const std::filesystem::path &output,const std::str
   auto low=boundary,high=boundary;
   for(const auto &c:p.clips) if(c.kind=="audio") {
     for(bool finish:{false,true}) {
-      auto at=finish ? c.at+c.end-c.begin : c.at;
+      const auto &track=*std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
+      auto at=track.delay+(finish ? c.at+c.end-c.begin : c.at);
       auto n=ceiling(at*p.cadence);
       if(first<=n && n<end) {
         if(boundaries.size()>=64) throw Error("unavailable_capability","/around","too many audio boundaries in preview window");
