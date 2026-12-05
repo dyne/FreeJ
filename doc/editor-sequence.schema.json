@@ -5,6 +5,12 @@
   "type": "object", "additionalProperties": false,
   "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
   "properties": {
+    "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
+    "effects": {"type": "array", "maxItems": 64, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "plugin": {"$ref": "#/$defs/id"}, "bypass": {"type": "boolean"},
+        "parameters": {"type": "object", "additionalProperties": {"$ref": "editor-control.schema.json"}}}
+    }},
     "format": {"const": "freej-edit"}, "version": {"const": 2},
     "id": {"$ref": "#/$defs/id"}, "revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
     "assets": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
@@ -30,6 +36,7 @@
         ]},
         "transform": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
           "required": ["fit", "rotation", "crop"], "properties": {
+            "controls": {"$ref": "editor-control.schema.json#/$defs/clipControls"},
             "fit": {"enum": ["fit", "fill"]}, "rotation": {"enum": [0, 90, 180, 270]},
             "crop": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
               "required": ["x", "y", "width", "height"], "properties": {

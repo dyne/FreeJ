@@ -27,6 +27,9 @@
 
 #include <jutils.h>
 #include <filter.h>
+#include <memory>
+#include <string>
+#include <vector>
 
 template <class T> class Linklist;
 
@@ -55,6 +58,8 @@ class Plugger {
      @return number of valid plugins found
   */
   int refresh(Context *env);
+  // Headless inspection preserves all registrations, including duplicate names.
+  std::vector<std::pair<std::string,std::shared_ptr<Filter>>> catalog();
 
 
 

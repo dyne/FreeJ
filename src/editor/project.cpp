@@ -287,12 +287,17 @@ int cli(int argc,char **argv) {
       std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
           "       freej edit validate PROJECT --json\n";
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
+      std::cout<<"       freej edit import-srt FILE --json\n";
+      std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
       std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
       return 0;
+    }
+    if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {
+      std::cout<<edit_capabilities().dump()<<'\n';return 0;
     }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
@@ -316,9 +321,9 @@ int cli(int argc,char **argv) {
         scheduler=argv[++i];
         if (scheduler!="live" && scheduler!="timeline") invalid("/scheduler","expected live or timeline scheduler");
       }
-      else if ((command=="render" || command=="preview") && option=="-o" && output.empty() && i+1<argc)
+      else if ((command=="render" || command=="preview" || command=="swatch") && option=="-o" && output.empty() && i+1<argc)
         output=argv[++i];
-      else if (command=="explain" && option=="--frame" && frame<0 && i+1<argc)
+      else if ((command=="explain" || command=="swatch") && option=="--frame" && frame<0 && i+1<argc)
         frame=argument(argv[++i],"/frame");
       else if (command=="probe" && option=="--video-stream" && stream<0 && i+1<argc) {
         auto value=argument(argv[++i],"/video_stream");
@@ -335,12 +340,16 @@ int cli(int argc,char **argv) {
     if(context_given && around.empty()) invalid("/around","context frames require --around CLIP_ID");
     if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
-    if (command=="probe") {
+    if (command=="import-srt") result=import_srt(argv[2]);
+    else if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
       result=probe(argv[2],stream,first,end);
     } else if (command=="patch") {
       if (patch.empty()) invalid("/patch","patch requires --patch FILE");
       result=patch_project(argv[2],patch,dry_run);
+    } else if (command=="swatch") {
+      if(frame<0 || output.empty()) invalid("/arguments","swatch requires --frame N and -o DIRECTORY");
+      result=swatch(load_project(argv[2]),output,frame);
     } else if (command=="validate") result=load_project(argv[2]).report();
     else if (command=="explain") {
       if (frame<0) invalid("/frame","explain requires --frame N");

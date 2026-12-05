@@ -1,0 +1,260 @@
+#include "render.h"
+#include <config.h>
+#include <filter_instance.h>
+#include <frei0r_freej.h>
+#include <plugger.h>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <set>
+
+namespace freej_edit {
+namespace {
+[[noreturn]] void bad(const std::string &f,const std::string &m) {throw Error("invalid_request",f,m);}
+void fields(const Json &v,const std::string &f,std::initializer_list<const char *> keys) {
+  auto o=std::get_if<Json::Object>(&v.value);if(!o) bad(f,"expected object");
+  for(auto &[key,value]:*o) if(std::none_of(keys.begin(),keys.end(),[&](auto k){return key==k;})) bad(f+"/"+key,"unknown field");
+  for(auto k:keys) if(!v.has(k)) bad(f+"/"+k,"required field is missing");
+}
+std::string str(const Json &v,const std::string &f) {
+  auto s=std::get_if<std::string>(&v.value);if(!s || s->empty() || s->find('\0')!=std::string::npos) bad(f,"expected nonempty string without NUL");return *s;
+}
+double real(const Json &v,const std::string &f,double low,double high) {
+  double n;
+  if(auto d=std::get_if<double>(&v.value)) n=*d;
+  else if(auto i=std::get_if<std::int64_t>(&v.value)) n=double(*i);
+  else {bad(f,"expected number");}
+  if(!std::isfinite(n) || n<low || high<n) bad(f,"number outside supported domain");return n;
+}
+bool boolean(const Json &v,const std::string &f) {
+  auto b=std::get_if<bool>(&v.value);if(!b) bad(f,"expected boolean");return *b;
+}
+Rational time(const Json &v,const std::string &f) {
+  fields(v,f,{"num","den"});
+  auto n=std::get_if<std::int64_t>(&v.at("num").value),d=std::get_if<std::int64_t>(&v.at("den").value);
+  if(!n || !d || *n<0 || *d<1) bad(f,"expected nonnegative rational time");return {*n,*d};
+}
+std::string hash_file(const std::string &path) {
+  std::ifstream in(path,std::ios::binary);if(!in) throw Error("unavailable_capability","/effects","cannot identify effect build: "+path);
+  in.seekg(0,std::ios::end);auto count=in.tellg();
+  if(count<0 || count>256*1024*1024) throw Error("unavailable_capability","/effects","effect build exceeds identity limit");
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(count));in.seekg(0);
+  if(!in.read(reinterpret_cast<char *>(bytes.data()),bytes.size())) throw Error("unavailable_capability","/effects","cannot read complete effect build");
+  return digest_bytes(bytes.data(),bytes.size());
+}
+void typed(const Json &v,const std::string &type,const std::string &f,double low=0,double high=1) {
+  if(type=="number") {(void)real(v,f,low,high);return;}
+  if(type=="boolean") {(void)boolean(v,f);return;}
+  if(type=="color" || type=="position") {
+    auto a=std::get_if<Json::Array>(&v.value);const std::size_t count=type=="color" ? 3:2;
+    if(!a || a->size()!=count) bad(f,"expected normalized component array");
+    for(auto &c:*a) (void)real(c,f,0,1);return;
+  }
+  throw Error("unavailable_capability",f,"string parameters are unsupported by the native host adapter");
+}
+Automation automation(const Json &v,const std::string &type,const std::string &f,double low=0,double high=1) {
+  fields(v,f,{"value","interpolation","keys"});Automation a;
+  a.value=v.at("value");typed(a.value,type,f+"/value",low,high);
+  a.interpolation=str(v.at("interpolation"),f+"/interpolation");
+  if(a.interpolation!="hold" && a.interpolation!="linear") bad(f+"/interpolation","expected hold or linear");
+  if(a.interpolation=="linear" && type!="number") bad(f+"/interpolation","only numeric controls permit linear interpolation");
+  auto keys=std::get_if<Json::Array>(&v.at("keys").value);if(!keys || keys->size()>4096) bad(f+"/keys","expected at most 4096 keyframes");
+  for(std::size_t i=0;i<keys->size();++i) {
+    auto field=f+"/keys/"+std::to_string(i);const auto &key=(*keys)[i];fields(key,field,{"at","value"});
+    AutomationKey k{time(key.at("at"),field+"/at"),key.at("value")};typed(k.value,type,field+"/value",low,high);
+    if(!a.keys.empty() && !(a.keys.back().at<k.at)) bad(field+"/at","keyframes must have strictly increasing times");
+    a.keys.push_back(std::move(k));
+  }
+  return a;
+}
+Json evaluated(const Automation &a,Rational t) {
+  auto next=std::upper_bound(a.keys.begin(),a.keys.end(),t,[](auto time,const auto &key){return time<key.at;});
+  if(next==a.keys.begin()) return a.value;
+  auto previous=next-1;
+  if(next==a.keys.end() || a.interpolation=="hold") return previous->value;
+  auto elapsed=t-previous->at,span=next->at-previous->at;
+  auto ratio=elapsed*Rational(span.den,span.num);
+  auto first=real(previous->value,"/control",-1e9,1e9),last=real(next->value,"/control",-1e9,1e9);
+  return first+(last-first)*(double(ratio.num)/ratio.den);
+}
+Json read_parameter(FilterInstance &instance,int index) {
+  auto p=instance.parameters.pick(index);
+  if(!p || !instance.get_parameter(index)) return nullptr;
+  if(p->type==Parameter::BOOL) return *static_cast<bool *>(p->get());
+  auto values=static_cast<double *>(p->get());
+  if(p->type==Parameter::NUMBER) return values[0];
+  Json::Array out;for(int n=0;n<(p->type==Parameter::COLOR ? 3:2);++n) out.emplace_back(values[n]);return out;
+}
+void set_parameter(FilterInstance &instance,int index,const Json &v) {
+  auto p=instance.parameters.pick(index);bool ok=false;
+  if(p->type==Parameter::BOOL) {bool b=std::get<bool>(v.value);ok=instance.set_parameter_value(index,&b);}
+  else if(p->type==Parameter::NUMBER) {double d=real(v,"/effects",0,1);ok=instance.set_parameter_value(index,&d);}
+  else {
+    double values[3]{};auto &a=std::get<Json::Array>(v.value);
+    for(std::size_t n=0;n<a.size();++n) values[n]=real(a[n],"/effects",0,1);
+    ok=instance.set_parameter_value(index,values);
+  }
+  if(!ok) throw Error("unavailable_capability","/effects","native parameter setter rejected a validated value");
+  p->changed=false;
+}
+std::unique_ptr<FilterInstance> instance(const std::shared_ptr<Filter> &prototype,unsigned w,unsigned h) {
+  auto result=std::make_unique<FilterInstance>(prototype.get());
+  if(!result->prepare_frame(w,h)) return nullptr;return result;
+}
+Json parameters(FilterInstance *instance,Freior &prototype) {
+  Json::Array out;
+  for(int n=0;n<prototype.info.num_params;++n) {
+    auto &info=prototype.param_infos[n];auto type=Parameter::type_name(static_cast<Parameter::Type>(info.type));
+    bool supported=info.type!=F0R_PARAM_STRING;
+    out.emplace_back(Json::Object{{"id","p"+std::to_string(n+1)},{"index",n+1},{"display_name",info.name},{"type",type},
+      {"domain",supported ? Json(Json::Object{{"min",0},{"max",1},{"components",info.type==F0R_PARAM_COLOR ? 3:info.type==F0R_PARAM_POSITION ? 2:1}}) : Json()},
+      {"default",instance && supported ? read_parameter(*instance,n+1):Json()},
+      {"supported",supported},{"interpolation",info.type==F0R_PARAM_DOUBLE ? Json(Json::Array{"hold","linear"}):Json(Json::Array{"hold"})},
+      {"unavailable_reason",supported ? Json():Json("native string ABI unsupported")}});
+  }
+  return out;
+}
+struct CatalogEntry {std::shared_ptr<Filter> prototype;Json description;};
+std::map<std::string,CatalogEntry> catalog() {
+  std::map<std::string,CatalogEntry> out;
+#ifdef WITH_FREI0R
+  Plugger plugger;
+#ifdef FREEJ_STRICT_STATIC
+  const auto builtin_build=hash_file("/proc/self/exe");
+#endif
+  for(auto &[identity,prototype]:plugger.catalog()) {
+    auto fr=dynamic_cast<Freior *>(prototype.get());if(!fr) continue;
+#ifdef FREEJ_STRICT_STATIC
+    auto provider="frei0r.builtin";auto id="builtin:"+identity;auto build=builtin_build;auto plugin_key=identity;
+#else
+    auto provider="frei0r.directory";auto build=hash_file(identity);auto id="directory:"+build;auto plugin_key=build;
+#endif
+    auto defaults=instance(prototype,8,8);
+    Json description=Json::Object{{"id",id},{"provider_id",provider},{"plugin_id",plugin_key},{"registration",identity},
+      {"display_name",fr->info.name},{"author",fr->author()},{"description",fr->description()},
+      {"plugin_type",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER ? "filter":fr->info.plugin_type==F0R_PLUGIN_TYPE_SOURCE ? "source":
+        fr->info.plugin_type==F0R_PLUGIN_TYPE_MIXER2 ? "mixer2":"mixer3"},{"color_model",fr->info.color_model},
+      {"plugin_version",Json::Array{fr->info.major_version,fr->info.minor_version}}, {"build_sha256",build},
+      {"render_supported",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER && bool(defaults)},
+      {"default_geometry",Json::Object{{"width",8},{"height",8}}},{"parameters",parameters(defaults.get(),*fr)}};
+    out.emplace(id,CatalogEntry{prototype,std::move(description)});
+  }
+#endif
+  return out;
+}
+void apply_parameters(const Effect &effect,FilterInstance &inst,Rational t) {
+  for(const auto &[id,control]:effect.parameters) set_parameter(inst,std::stoi(id.substr(1)),evaluated(control,t));
+}
+}
+
+Json edit_capabilities() {
+  Json::Array effects;for(auto &[id,entry]:catalog()) effects.push_back(entry.description);
+  return Json::Object{{"ok",true},{"version",1},{"profile",FREEJ_NATIVE_PROFILE},{"host_version",VERSION},
+    {"executable_sha256",hash_file("/proc/self/exe")},{"effects",std::move(effects)},
+    {"effect_scope","ordered post-composition filters after titles"},
+    {"effect_geometry",Json::Object{{"min",8},{"max",2048},{"multiple",8}}},
+    {"clip_controls",Json::Object{{"opacity",Json::Object{{"min",0},{"max",1},{"default",1}}},
+      {"x",Json::Object{{"min",-32768},{"max",32768},{"default",0}}},{"y",Json::Object{{"min",-32768},{"max",32768},{"default",0}}},
+      {"scale",Json::Object{{"min",0.0625},{"max",16},{"default",1}}}}}};
+}
+std::map<std::string,Automation> load_clip_controls(const Json &v,const std::string &field) {
+  auto object=std::get_if<Json::Object>(&v.value);if(!object) bad(field,"expected clip control object");
+  std::map<std::string,Automation> result;
+  for(auto &[name,value]:*object) {
+    if(name!="opacity" && name!="x" && name!="y" && name!="scale") bad(field+"/"+name,"unknown clip control");
+    double low=name=="scale" ? 0.0625:name=="opacity" ? 0:-32768,high=name=="scale" ? 16:name=="opacity" ? 1:32768;
+    result.emplace(name,automation(value,"number",field+"/"+name,low,high));
+  }
+  return result;
+}
+double clip_control(const SequenceClip &c,const std::string &name,Rational t,double fallback) {
+  auto it=c.controls.find(name);return it==c.controls.end() ? fallback:real(evaluated(it->second,t),"/controls",-32768,32768);
+}
+void load_effects(Project &p) {
+  for(std::size_t n=0;n<p.clips.size();++n) for(auto &[name,control]:p.clips[n].controls) for(auto &key:control.keys)
+    if(p.finish<key.at) bad("/clips/"+std::to_string(n)+"/transform/controls/"+name,"keyframe exceeds project duration");
+  if(!p.document.has("effects")) return;
+  auto list=std::get_if<Json::Array>(&p.document.at("effects").value);if(!list || list->size()>64) bad("/effects","expected at most 64 ordered effects");
+  if(list->empty()) return;
+  auto installed=catalog();std::set<std::string> ids;
+  ids.insert(str(p.document.at("id"),"/id"));
+  for(auto name:{"assets","tracks","clips","titles"}) if(p.document.has(name))
+    for(auto &v:std::get<Json::Array>(p.document.at(name).value)) ids.insert(str(v.at("id"),"/id"));
+  for(std::size_t n=0;n<list->size();++n) {
+    auto f="/effects/"+std::to_string(n);const auto &v=(*list)[n];fields(v,f,{"id","plugin","bypass","parameters"});
+    Effect effect;effect.id=str(v.at("id"),f+"/id");if(!ids.insert(effect.id).second) bad(f+"/id","IDs must be globally unique");
+    effect.plugin=str(v.at("plugin"),f+"/plugin");effect.bypass=boolean(v.at("bypass"),f+"/bypass");
+    auto entry=installed.find(effect.plugin);
+    if(entry==installed.end()) throw Error("unavailable_effect",f+"/plugin","stable plugin ID is not installed");
+    effect.prototype=entry->second.prototype;effect.descriptor=entry->second.description;
+    if(!std::get<bool>(effect.descriptor.at("render_supported").value)) throw Error("unavailable_capability",f+"/plugin","only constructible one-input filters are supported");
+    auto prepared=instance(effect.prototype,p.width,p.height);
+    if(!prepared) throw Error("unavailable_capability",f+"/plugin","filter construction failed; canvas must be 8..2048 and a multiple of 8");
+    auto actual=parameters(prepared.get(),*static_cast<Freior *>(effect.prototype.get()));
+    std::get<Json::Object>(effect.descriptor.value)["parameters"]=actual;
+    std::get<Json::Object>(effect.descriptor.value)["default_geometry"]=Json::Object{{"width",p.width},{"height",p.height}};
+    auto supplied=std::get_if<Json::Object>(&v.at("parameters").value);if(!supplied) bad(f+"/parameters","expected parameter IDs mapped to controls");
+    for(auto &[id,value]:*supplied) {
+      auto &descriptors=std::get<Json::Array>(actual.value);
+      auto found=std::find_if(descriptors.begin(),descriptors.end(),[&](auto &d){return str(d.at("id"),f)==id;});
+      if(found==descriptors.end()) bad(f+"/parameters/"+id,"unknown stable parameter ID");
+      auto control=automation(value,str(found->at("type"),f),f+"/parameters/"+id);
+      for(auto &key:control.keys) if(p.finish<key.at) bad(f+"/parameters/"+id,"keyframe exceeds project duration");
+      effect.parameters.emplace(id,std::move(control));
+    }
+    apply_parameters(effect,*prepared,{});p.effects.push_back(std::move(effect));
+  }
+}
+Json effect_explain(const Project &p,Rational t) {
+  Json::Array result;
+  for(auto &effect:p.effects) {
+    auto inst=instance(effect.prototype,p.width,p.height);
+    if(!inst) throw Error("unavailable_capability","/effects","could not reconstruct effect instance");
+    apply_parameters(effect,*inst,t);Json::Object values;
+    for(int n=1;n<=int(inst->parameters.len());++n) values["p"+std::to_string(n)]=read_parameter(*inst,n);
+    result.emplace_back(Json::Object{{"id",effect.id},{"plugin",effect.plugin},{"bypass",effect.bypass},
+      {"time",t.json()},{"parameters",std::move(values)},{"descriptor",effect.descriptor}});
+  }
+  return result;
+}
+
+namespace {
+class EffectSource final : public freej_engine::CompositionSource {
+  const Project &p_;
+  std::shared_ptr<freej_engine::CompositionSource> source_;
+  std::vector<std::unique_ptr<FilterInstance>> instances_;
+  void initialize() {
+    instances_.clear();for(auto &effect:p_.effects) {
+      auto inst=instance(effect.prototype,p_.width,p_.height);
+      if(!inst) throw Error("unavailable_capability","/effects","filter construction failed");instances_.push_back(std::move(inst));
+    }
+  }
+  freej_engine::FrameLease process(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,const std::function<void()> &check) {
+    auto out=std::make_shared<freej_engine::Frame>(*input);
+    for(std::size_t n=0;n<p_.effects.size();++n) {
+      const auto &effect=p_.effects[n];if(effect.bypass) continue;if(check) check();
+      apply_parameters(effect,*instances_[n],r.begin);
+      bool rgba=static_cast<Freior *>(effect.prototype.get())->info.color_model==F0R_COLOR_MODEL_RGBA8888;
+      auto swap=[](std::uint32_t p){return (p&0xff00ff00)|((p&255)<<16)|((p>>16)&255);};
+      if(rgba) for(auto &pixel:out->pixels) pixel=swap(pixel);
+      auto pixels=instances_[n]->process_at(r.seconds(),out->pixels.data());
+      for(std::size_t i=0;i<out->pixels.size();++i) out->pixels[i]=rgba ? swap(pixels[i]):pixels[i];
+    }
+    return out;
+  }
+public:
+  EffectSource(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source):p_(p),source_(std::move(source)) {initialize();}
+  freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override {return source_->resolve(r);}
+  freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s) override {return process(r,source_->prepare(r,s),{});}
+  freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s,const freej_engine::Preparation &c) override {
+    c.checkpoint();auto result=process(r,source_->prepare(r,s,c),[&]{c.checkpoint();});c.checkpoint();return result;
+  }
+  freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s,const freej_engine::Preparation &c) override {return source_->audio(r,s,c);}
+  bool stateful() const override {return true;}
+  void reset(const freej_engine::Preparation &c) override {c.checkpoint();source_->reset(c);initialize();c.checkpoint();}
+};
+}
+std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source) {
+  if(p.effects.empty()) return source;return std::make_shared<EffectSource>(p,std::move(source));
+}
+}

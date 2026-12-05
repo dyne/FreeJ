@@ -303,3 +303,138 @@ Every request checks `expected_revision`; stale requests and repeated retries
 return `stale_revision` without applying twice. From two competing writers on
 one revision, one publishes and the other must reread and revise its request.
 Any invalid operation leaves the entire original project intact.
+
+## Pinned titles and subtitles
+
+Version-2 projects may add a `titles` array (up to 256 entries). Titles are
+composited in array order above the video tracks in the normal timeline source,
+including previews and in-process playback. Each title follows
+`editor/editor-title.schema.json`, for example:
+
+```json
+{"id":"caption-1","text":"Été à Zürich\nÀ bientôt!",
+ "begin":{"num":1,"den":25},"end":{"num":3,"den":25},
+ "font":{"path":"fonts/DejaVuSans.ttf","sha256":"57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e"},
+ "size":48,"wrap_width":600,"align":"center","padding":12,
+ "foreground":"#ffffffff","background":"#000000c8",
+ "outline":{"width":2,"color":"#000000ff"},
+ "safe":{"left":50,"top":50,"right":50,"bottom":50},
+ "transform":{"x":100,"y":800,"scale":{"num":1,"den":1},"rotation":0}}
+```
+
+Times are project-relative and half-open: the example appears on frames 1 and 2
+at 25 fps and disappears exactly on frame 3. Cues must fit inside the sequence.
+IDs are globally unique across the project. Font paths are project-relative
+local files with an exact SHA-256; no fontconfig substitution or system fallback
+occurs. Rasterization consumes the exact digest-verified byte snapshot through
+a memory-backed font stream; replacing the path after its read cannot change
+that cue's pixels. A later project load verifies the path's current bytes again.
+Missing files, mismatched digests, unsupported Unicode glyphs and invalid
+UTF-8 have explicit errors. The test font is redistributable with its license;
+applications must supply their own licensed font assets.
+
+Text uses the pinned SDL_ttf/FreeType stack. `size` is pixel height; `wrap_width`
+is the text raster width before padding, outline or transforms. Alignment applies
+within the wrapped raster; hard newlines are retained. Padding surrounds the
+glyph raster and outline. Colors use `#RRGGBBAA`. Outline is a square-radius
+expansion of glyph coverage, then foreground is composited over it. Background
+covers the padded rectangle. Position is the transformed rectangle's top-left;
+rotation is counterclockwise in quarter turns, followed by rational scale
+(1/16 through 16), sampled at nearest pixel centers. Output clips to the canvas.
+
+`validate` returns each cue under `resolved.titles`; `explain --frame N` returns
+the active cues under `titles`. `painted_bounds` is the smallest half-open
+canvas rectangle with nonzero title alpha after rotation, scaling and clipping;
+`unclipped_painted_bounds` retains its extent before canvas clipping. Empty
+paint is `null`. `safe_overflow_edges` and `clipped_edges` identify the cue and
+edges needing adjustment. Safe margins report overflow without changing layout.
+Raster sizes, font digests and the exact text accompany the bounds. Bounds
+describe each cue's contribution before later cues occlude it and before
+post-composition effects. Text is limited
+to 16384 UTF-8 bytes and each intermediate/transformed raster to 8192 pixels per
+edge and 16 megapixels (32 megapixels across stored project title rasters);
+larger text returns `text_overflow` before rendering.
+
+```sh
+freej edit import-srt captions.srt --json
+```
+
+The strict importer returns `cues` containing stable `srt-N` IDs, exact rational
+`begin`/`end` values and UTF-8 `text`, plus the source digest. Combine each cue
+with the explicit font and style fields above in `titles`. Numbered cues,
+`HH:MM:SS,mmm --> HH:MM:SS,mmm` clocks, LF/CRLF and a leading UTF-8 BOM are
+supported. Duplicate IDs, empty/reversed cues, malformed clocks, invalid UTF-8
+and extra timestamp settings are rejected. Overlapping cues remain in file
+order; no implicit translation, markup interpretation or font substitution is
+performed. Font assets are protected against render output replacement.
+
+## Installed effects and timeline controls
+
+`freej edit capabilities --json` inspects the actual installed native providers
+without opening a display or audio device. `effects` includes stable `id`,
+`provider_id`, `plugin_id`, display name, author, type, color model, plugin
+version and build SHA-256. Directory modules use `directory:MODULE_SHA256` IDs;
+their `plugin_id` is the module digest, and `registration` reports its current
+path. Builtins use `builtin:DESCRIPTOR_ID`; their build digest identifies the
+static executable containing the bundle. Moving an unchanged directory module
+does not change its ID. Display names can repeat and never select a plugin.
+Only the existing Plugger registration locations are searched; static builds
+expose their closed builtin registry and do not load directory modules.
+
+Parameter IDs (`p1`, `p2`, ...) use one-based ABI order within the pinned plugin.
+Descriptors report type, normalized domain/components, default, support and
+interpolation modes. Catalog defaults are queried from a fresh 8×8 instance;
+project validation reports defaults from the actual canvas geometry. Boolean
+values are JSON booleans. Numbers are normalized 0..1; colors are `[r,g,b]`
+and positions `[x,y]`, with every component in 0..1. String parameters are
+listed with `supported:false`, `default:null` and an explicit native adapter
+limitation. Assigning them fails before output. Source/mixer plugins cannot be
+used as one-input timeline filters; only filters with successful construction
+are renderable. Effect canvases must be multiples of 8 within 8..2048 per edge.
+
+Version-2 projects may add an ordered `effects` array. The list runs after the
+video tracks and titles, with format conversion for the plugin's channel order.
+For example, after selecting a real installed brightness ID:
+
+```json
+"effects":[{"id":"grade","plugin":"builtin:brightness","bypass":false,
+ "parameters":{"p1":{"value":0.5,"interpolation":"linear","keys":[
+   {"at":{"num":0,"den":1},"value":0.5},
+   {"at":{"num":1,"den":1},"value":0.75}]}}}]
+```
+
+Every control has `value`, `interpolation` and `keys`, following
+`editor/editor-control.schema.json`. Key times are absolute project times in
+strictly increasing order, within the project duration. `value` holds before
+the first key; values hold after the last key. `linear` interpolates between
+explicit numeric keys; boolean, color and position controls use `hold` and
+switch exactly at each key. Missing parameters retain the plugin's actual
+defaults. `bypass:true` skips processing while preserving the ordered entry;
+the dependency and its supplied parameters must still validate. Unknown IDs,
+invalid types/domains, unsupported interpolation and failed construction are
+reported before an output is opened. `explain --frame N` reports the exact
+presentation time, bypass state, descriptor and values read back from fresh
+native parameter setters, including plugin quantization.
+
+Video clips may also add `transform.controls` with numeric controls named
+`opacity`, `x`, `y` and `scale`, using the same keyframe objects. Defaults are
+1, 0, 0 and 1. Opacity is constrained to 0..1, position offsets to ±32768 canvas
+pixels and scale to 1/16..16. Scale multiplies the existing fit/fill sizing
+around the canvas center; x/y then translate it. Opacity multiplies the fade
+envelope and is quantized to a rational grid of 1/1,000,000,000 before the
+existing exact rounded blend. `explain` reports evaluated controls and effective
+rational alpha. Clip controls affect the video contribution; title geometry
+retains its own explicit transforms and clipping diagnostics.
+
+```sh
+freej edit swatch project.json --frame 37 -o swatch-37 --json
+```
+
+This publishes a new immutable directory containing `before.bmp`, `after.bmp`
+and `swatch.json`, with a maximum image edge of 256 pixels. Both pictures use
+the normal project evaluator at the selected exact frame, replaying earlier
+ticks for stateful effects. Before preserves clip controls/titles and removes
+the effect list; after retains it. The JSON includes the chosen frame/time and
+its explanation. Existing destinations and source assets are preserved. Normal
+renders and cut previews use the same presentation-time effect path; live
+scheduling and its native ABI keep their existing entry points.

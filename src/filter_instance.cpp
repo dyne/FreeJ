@@ -25,6 +25,7 @@ $Id:$
 #include <config.h>
 #include <layer.h>
 #include <filter.h>
+#include <frei0r_freej.h>
 
 #include <jutils.h>
 
@@ -100,6 +101,17 @@ uint32_t *FilterInstance::process_at(double seconds, uint32_t *inframe) {
   if (!proto) return inframe;
   proto->update(this, seconds, inframe, outframe);
   return outframe;
+}
+
+bool FilterInstance::prepare_frame(unsigned width,unsigned height) {
+#ifdef WITH_FREI0R
+  auto *effect=dynamic_cast<Freior *>(proto);
+  if(!effect || width<8 || height<8 || width>2048 || height>2048 || width%8 || height%8 ||
+      !effect->construct(this,width,height)) return false;
+  if(allocate_output(std::size_t(width)*height*4)) return true;
+  effect->destruct(this);
+#endif
+  return false;
 }
 
 bool FilterInstance::set_parameter(int idx) {

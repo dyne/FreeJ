@@ -18,7 +18,8 @@ void fields(const Json &v,const std::string &path,std::initializer_list<const ch
   if (!obj) bad(path,"expected an object");
   for (const auto &[k,value]:*obj) {
     (void)value;
-    if (std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
+    bool optional=(path.empty() && (k=="titles" || k=="effects")) || (path.ends_with("/transform") && k=="controls");
+    if (!optional && std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
   }
   for (const auto *key:keys) if (!v.has(key)) bad(path+"/"+key,"required field is missing");
 }
@@ -147,9 +148,9 @@ private:
       const auto rotated=c.rotation==90 || c.rotation==270;
       const double w=rotated ? c.crop_height : c.crop_width*real(c.aspect);
       const double h=rotated ? c.crop_width*real(c.aspect) : c.crop_height;
-      const double scale=c.fit=="fit" ? std::min(p_.width/w,p_.height/h) : std::max(p_.width/w,p_.height/h);
-      const double left=(p_.width-w*scale)/2,top=(p_.height-h*scale)/2;
-      const auto alpha=weight(c,r.begin);
+      const double scale=(c.fit=="fit" ? std::min(p_.width/w,p_.height/h) : std::max(p_.width/w,p_.height/h))*clip_control(c,"scale",r.begin,1);
+      const double left=(p_.width-w*scale)/2+clip_control(c,"x",r.begin,0),top=(p_.height-h*scale)/2+clip_control(c,"y",r.begin,0);
+      const auto alpha=weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000);
       for (int y=0;y<p_.height;++y) {
         if (check && y%64==0) check();
         for (int x=0;x<p_.width;++x) {
@@ -263,6 +264,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
       if (!description || description->comp[0].depth>8 || transfer=="smpte2084" || transfer=="arib-std-b67")
         throw Error("unavailable_capability",f,"sequence requires 8-bit SDR sources");
       const auto &t=v.at("transform"); fields(t,f+"/transform",{"fit","rotation","crop"});
+      if(t.has("controls")) c.controls=load_clip_controls(t.at("controls"),f+"/transform/controls");
       c.fit=str(t.at("fit"),f+"/transform/fit"); if(c.fit!="fit" && c.fit!="fill") bad(f+"/transform/fit","expected fit or fill");
       c.rotation=num(t.at("rotation"),f+"/transform/rotation",0,270);
       if (c.rotation%90) bad(f+"/transform/rotation","expected counterclockwise quarter turns");
@@ -288,6 +290,8 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   auto video=std::find_if(p.clips.begin(),p.clips.end(),[](const auto &c){return c.kind=="video";});
   if(video==p.clips.end()) bad("/clips","a sequence requires a video clip");
   p.source=video->source; p.video_stream=video->stream;
+  load_titles(p);
+  load_effects(p);
   return p;
 }
 
@@ -296,7 +300,7 @@ Json sequence_report(const Project &p) {
   for(const auto &c:p.clips) sources.emplace_back(Json::Object{{"source",identity(c)},{"at",c.at.json()},
       {"end",(c.at+duration(c)).json()},{"handles",handles(c)}});
   return Json::Object{{"ok",true},{"version",2},{"project",p.document},{"resolved",Json::Object{
-      {"sources",std::move(sources)},{"output_frame_count",p.output_count()},
+      {"sources",std::move(sources)},{"titles",title_report(p)},{"effects",effect_explain(p,{})},{"output_frame_count",p.output_count()},
       {"output_sample_count",p.sample_at(p.finish)},{"duration",p.finish.json()},
       {"sampling","picture interval hold; nearest pixel center; PCM zero-order hold"},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}}}};
@@ -306,7 +310,9 @@ Json sequence_explain(const Project &p,std::int64_t index) {
   for (const auto &c:p.clips) {
     if (c.kind=="video" && active(c,r.begin)) video.emplace_back(Json::Object{{"source",identity(c)},
         {"frame",c.frames[frame_at(c,r.begin)].json()},{"source_time",(c.begin+r.begin-c.at).json()},
-        {"alpha",weight(c,r.begin).json()},{"handles",handles(c)}});
+        {"alpha",(weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000)).json()},
+        {"controls",Json::Object{{"opacity",clip_control(c,"opacity",r.begin,1)},{"x",clip_control(c,"x",r.begin,0)},
+          {"y",clip_control(c,"y",r.begin,0)},{"scale",clip_control(c,"scale",r.begin,1)}}},{"handles",handles(c)}});
     if (c.kind=="audio") {
       auto first=std::max(r.first_sample,ceiling(c.at*Rational(p.sample_rate)));
       auto end=std::min(r.end_sample,ceiling((c.at+duration(c))*Rational(p.sample_rate)));
@@ -318,7 +324,7 @@ Json sequence_explain(const Project &p,std::int64_t index) {
   }
   return Json::Object{{"ok",true},{"version",2},{"frame",index},{"output",Json::Object{{"begin",r.begin.json()},
       {"end",r.end.json()},{"first_sample",r.first_sample},{"end_sample",r.end_sample},{"frame_count",p.output_count()}}},
-      {"video",std::move(video)},{"audio",std::move(audio)}};
+      {"video",std::move(video)},{"audio",std::move(audio)},{"titles",title_explain(p,r.begin)},{"effects",effect_explain(p,r.begin)}};
 }
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p) {return std::make_shared<SequenceSource>(p);}
 }

@@ -48,6 +48,7 @@ class Parameter : public Entry {
   };
 
   Parameter(Type param_type);
+  static const char *type_name(Type type);
   ~Parameter();
 
   bool set(void *val);

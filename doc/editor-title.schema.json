@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-title.schema.json",
+  "title": "Pinned timed UTF-8 title",
+  "type": "object", "additionalProperties": false,
+  "required": ["id", "text", "begin", "end", "font", "size", "wrap_width", "align", "padding", "foreground", "background", "outline", "safe", "transform"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "text": {"type": "string", "minLength": 1, "$comment": "CLI limit is 16384 UTF-8 bytes."},
+    "begin": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"},
+    "font": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"], "properties": {
+      "path": {"type": "string", "minLength": 1}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
+    "size": {"type": "integer", "minimum": 1, "maximum": 512},
+    "wrap_width": {"type": "integer", "minimum": 1, "maximum": 8192},
+    "align": {"enum": ["left", "center", "right"]},
+    "padding": {"type": "integer", "minimum": 0, "maximum": 128},
+    "foreground": {"$ref": "#/$defs/color"}, "background": {"$ref": "#/$defs/color"},
+    "outline": {"type": "object", "additionalProperties": false, "required": ["width", "color"], "properties": {
+      "width": {"type": "integer", "minimum": 0, "maximum": 8}, "color": {"$ref": "#/$defs/color"}}},
+    "safe": {"type": "object", "additionalProperties": false, "required": ["left", "top", "right", "bottom"], "properties": {
+      "left": {"$ref": "#/$defs/margin"}, "top": {"$ref": "#/$defs/margin"},
+      "right": {"$ref": "#/$defs/margin"}, "bottom": {"$ref": "#/$defs/margin"}}},
+    "transform": {"type": "object", "additionalProperties": false, "required": ["x", "y", "scale", "rotation"], "properties": {
+      "x": {"type": "integer", "minimum": -32768, "maximum": 32768},
+      "y": {"type": "integer", "minimum": -32768, "maximum": 32768},
+      "scale": {"$ref": "#/$defs/time"}, "rotation": {"enum": [0, 90, 180, 270]}}}
+  },
+  "$defs": {
+    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{8}$"},
+    "margin": {"type": "integer", "minimum": 0, "maximum": 16384},
+    "time": {"type": "object", "additionalProperties": false, "required": ["num", "den"], "properties": {
+      "num": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+      "den": {"type": "integer", "minimum": 1, "maximum": 2147483647}}}
+  },
+  "$comment": "CLI additionally validates relative font path, digest, glyphs, byte/raster limits, global ID uniqueness, cue duration, safe margins inside canvas, and scale 1/16..16. Bounds are measured after transforms and clipping."
+}

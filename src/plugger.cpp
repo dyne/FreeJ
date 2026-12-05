@@ -98,16 +98,17 @@ bool Plugger::register_builtin(Context *env, const f0r_plugin_descriptor_t *desc
   const char *id = descriptor_id(descriptor);
   if (!id || state->effects.count(id)) return false;
 
-  std::shared_ptr<Freior> fr(static_cast<Freior *>(Factory<Filter>::new_instance("Frei0rFilter")));
+  std::shared_ptr<Freior> fr(static_cast<Freior *>(env ? Factory<Filter>::new_instance("Frei0rFilter") :
+      Factory<Filter>::new_instance("Frei0rFilter","core")));
   if (!fr || !fr->open_descriptor(descriptor)) return false;
-  if (fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
+  if (env && fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
     func("frei0r mixer %s (type %d) unsupported", fr->name, fr->info.plugin_type);
     return false;
   }
   const bool source = fr->info.plugin_type == F0R_PLUGIN_TYPE_SOURCE;
   state->effects.emplace(id, State::Registration{fr, source});
   fr->registry_owner_ = fr;
-  (source ? env->generators : env->filters).append(fr.get());
+  if(env) (source ? env->generators : env->filters).append(fr.get());
   return true;
 }
 #endif
@@ -148,9 +149,10 @@ int Plugger::refresh(Context *env) {
         reg = old->second;
       } else {
 #ifdef WITH_FREI0R
-        std::shared_ptr<Freior> fr(static_cast<Freior *>(Factory<Filter>::new_instance("Frei0rFilter")));
+        std::shared_ptr<Freior> fr(static_cast<Freior *>(env ? Factory<Filter>::new_instance("Frei0rFilter") :
+            Factory<Filter>::new_instance("Frei0rFilter","core")));
         if (fr && fr->open(&file[0])) {
-          if (fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
+          if (env && fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
             func("frei0r mixer %s (type %d) unsupported", fr->name, fr->info.plugin_type);
             continue;
           }
@@ -160,15 +162,16 @@ int Plugger::refresh(Context *env) {
       }
       if (reg.effect) {
         reg.effect->registry_owner_ = reg.effect;
-        auto &list = reg.source ? env->generators : env->filters;
-        list.append(reg.effect.get());
+        if(env) (reg.source ? env->generators : env->filters).append(reg.effect.get());
         state->effects.emplace(file, reg);
       }
     }
     free(files);
   }
-  act("filters found: %u", env->filters.len());
-  act("generators found: %u", env->generators.len());
+  if(env) {
+    act("filters found: %u", env->filters.len());
+    act("generators found: %u", env->generators.len());
+  }
 
   return 0;
 #endif
@@ -177,4 +180,11 @@ int Plugger::refresh(Context *env) {
 
 void Plugger::addsearchdir(const char *dir) {
   if (dircheck(dir)) state->directories.emplace_back(dir);
+}
+
+std::vector<std::pair<std::string,std::shared_ptr<Filter>>> Plugger::catalog() {
+  if(state->effects.empty()) refresh(nullptr);
+  std::vector<std::pair<std::string,std::shared_ptr<Filter>>> result;
+  for(auto &entry:state->effects) result.emplace_back(entry.first,entry.second.effect);
+  return result;
 }

@@ -27,6 +27,14 @@
 #include <stdlib.h>
 #include <jutils.h>
 
+const char *Parameter::type_name(Type type) {
+  switch(type) {
+    case BOOL:return "boolean";case NUMBER:return "number";case COLOR:return "color";
+    case POSITION:return "position";case STRING:return "string";
+  }
+  return "unknown";
+}
+
 Parameter::Parameter(Parameter::Type param_type)
   : Entry()
 {

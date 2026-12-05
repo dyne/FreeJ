@@ -140,6 +140,11 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
       throw Error("invalid_request","/output","output must not replace the source asset or saved project");
     for (const auto &clip:p.clips) if (std::filesystem::equivalent(final,clip.source.path,ec))
       throw Error("invalid_request","/output","output must not replace a sequence source asset");
+    for (const auto &title:p.titles) if (std::filesystem::equivalent(final,title.font,ec))
+      throw Error("invalid_request","/output","output must not replace a pinned font asset");
+    for (const auto &effect:p.effects) if (std::get<std::string>(effect.descriptor.at("provider_id").value)=="frei0r.directory" &&
+        std::filesystem::equivalent(final,std::get<std::string>(effect.descriptor.at("registration").value),ec))
+      throw Error("invalid_request","/output","output must not replace an effect dependency");
   }
   return final;
 }
@@ -233,14 +238,14 @@ struct Signals {
 }
 
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project) {
-  if (project.sequence) return sequence_source(project);
+  if (project.sequence) return effect_source(project,title_source(project,sequence_source(project)));
   auto audio=std::make_shared<AudioData>();
   if (project.audio_stream>=0) *audio=read_audio(project.source.path,project.audio_stream,project.begin,project.finish);
   return project_source(project,std::move(audio));
 }
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project,std::shared_ptr<const AudioData> audio) {
-  if (project.sequence) return sequence_source(project);
-  return std::make_shared<ProjectSource>(project,std::move(audio));
+  if (project.sequence) return effect_source(project,title_source(project,sequence_source(project)));
+  return effect_source(project,title_source(project,std::make_shared<ProjectSource>(project,std::move(audio))));
 }
 
 Json render(const Project &p,const std::filesystem::path &output,const std::function<bool()> &cancelled) {
