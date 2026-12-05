@@ -51,7 +51,17 @@ const SequenceClip &clip(const Project &p,const std::string &id) {
   auto found=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==id;});
   if(found==p.clips.end()) invalid("/clip","unknown stable clip ID"); return *found;
 }
-Json span(const SequenceClip &c) {return Json::Object{{"clip",c.id},{"begin",c.at.json()},{"end",(c.at+c.end-c.begin).json()}};}
+Rational placement(const Project &p,const SequenceClip &c) {
+  if(c.kind=="audio") {
+    auto track=std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
+    if(track!=p.audio_tracks.end()) return c.at+track->delay;
+  }
+  return c.at;
+}
+Json span(const Project &p,const SequenceClip &c) {
+  auto begin=placement(p,c);
+  return Json::Object{{"clip",c.id},{"begin",begin.json()},{"end",(begin+c.end-c.begin).json()}};
+}
 void write_file(const std::filesystem::path &path,const std::string &data) {
   std::ofstream out(path,std::ios::binary); if(!out) io("open preview artifact");
   out.write(data.data(),data.size()); out.close(); if(!out) io("write preview artifact");
@@ -128,14 +138,8 @@ Json preview_edge(const Project &p,const std::filesystem::path &output,const std
   if(edge!="start" && edge!="end") invalid("/around","expected start or end boundary");
   if(context<1 || context>250) invalid("/context_frames","expected 1..250 frames");
   const auto &selected=clip(p,cut);
-  Rational selected_time=selected.at;
-  if(edge=="end") {
-    selected_time=selected_time+selected.end-selected.begin;
-    if(selected.kind=="audio") {
-      auto track=std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==selected.track;});
-      if(track!=p.audio_tracks.end()) selected_time=selected_time+track->delay;
-    }
-  }
+  Rational selected_time=placement(p,selected);
+  if(edge=="end") selected_time=selected_time+selected.end-selected.begin;
   const auto boundary=ceiling(selected_time*p.cadence);
   if(boundary<1 || p.output_count()<boundary || (edge=="start" && boundary==p.output_count()))
     invalid("/around","cut must be after the first tick and within the project; only end previews accept EOS");
@@ -145,8 +149,7 @@ Json preview_edge(const Project &p,const std::filesystem::path &output,const std
   auto low=boundary,high=boundary;
   for(const auto &c:p.clips) if(c.kind=="audio") {
     for(bool finish:{false,true}) {
-      const auto &track=*std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
-      auto at=track.delay+(finish ? c.at+c.end-c.begin : c.at);
+      auto at=placement(p,c)+(finish ? c.end-c.begin : Rational());
       auto n=ceiling(at*p.cadence);
       if(first<=n && n<end) {
         if(boundaries.size()>=64) throw Error("unavailable_capability","/around","too many audio boundaries in preview window");
@@ -297,9 +300,10 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       const auto &right=clip(current,str(op.at("right"),f));
       if(!(after.begin==before.begin) || !(after.end==right.end)) invalid(f,"inverse split must restore the union of source handles");
     }
-    auto begin=std::min(before.at,after.at),end=std::max(before.at+before.end-before.begin,after.at+after.end-after.begin);
+    auto before_at=placement(current,before),after_at=placement(next,after);
+    auto begin=std::min(before_at,after_at),end=std::max(before_at+before.end-before.begin,after_at+after.end-after.begin);
     auto grid=begin*current.cadence;
-    affected.emplace_back(Json::Object{{"clip",id},{"kind",before.kind},{"before",span(before)},{"after",span(after)},
+    affected.emplace_back(Json::Object{{"clip",id},{"kind",before.kind},{"before",span(current,before)},{"after",span(next,after)},
         {"begin",begin.json()},{"end",end.json()},{"first_frame",grid.num/grid.den},{"end_frame",ceiling(end*current.cadence)},
         {"first_sample",ceiling(begin*Rational(current.sample_rate))},{"end_sample",ceiling(end*Rational(current.sample_rate))}});
     inverse.insert(inverse.begin(),std::move(undo));current=std::move(next);

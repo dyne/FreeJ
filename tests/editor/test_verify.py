@@ -131,6 +131,24 @@ def main():
         assert verified["audio"]["leading_discard_samples"] == verified["audio"]["trailing_discard_samples"] == 0
         retain("verified-reference", verified, reference, source, project)
         passes("reference-exact", f"{len(exact_rgb)} RGB bytes / {len(pcm_bytes)} PCM bytes")
+        # Source clocks retain the trim origin; encoded clocks start at zero.
+        # The independent raw fixture contains one flash/click inside the trim.
+        offset_project = root / "offset.json"
+        offset_doc = copy.deepcopy(doc)
+        offset_first, offset_end = 10, 45
+        offset_doc["clips"][0]["range"] = {"unit":"frames","start":offset_first,"end":offset_end}
+        offset_project.write_text(json.dumps(offset_doc))
+        offset_reference = root / "offset.mkv"
+        call("render", offset_project, "-o", offset_reference)
+        offset_result = call("verify", offset_project, offset_reference)
+        frame_bytes = WIDTH * HEIGHT * 3
+        offset_pcm = pcm_bytes[offset_first*RATE//FPS*4:offset_end*RATE//FPS*4]
+        assert decode_rgb(offset_reference) == exact_rgb[offset_first*frame_bytes:offset_end*frame_bytes]
+        assert decode_pcm(offset_reference) == offset_pcm
+        assert offset_result["video"]["first"]["begin"] == document_time(Fraction(0))
+        assert offset_result["video"]["end_time"] == document_time(Fraction(offset_end-offset_first,FPS))
+        retain("verified-offset-reference", offset_result, offset_reference, offset_project)
+        passes("nonzero-source-trim-reference-clock-and-exact-media")
         calibrated = root / "intersample.mov"
         quarter_rate = [0.98*math.cos(math.pi/4+math.pi*i/2) for i in range(len(samples))]
         tone = root / "intersample.f32"
@@ -198,6 +216,23 @@ def main():
             return
 
         assert capabilities["webm-sdr"]["available"], capabilities
+        offset_webm = root / "offset.webm"
+        call("render", offset_project, "--preset", "webm-sdr", "-o", offset_webm)
+        offset_result = call("verify", offset_project, offset_webm)
+        offset_rgb = decode_rgb(offset_webm, vp9=True)
+        offset_floats = [value for value, in struct.iter_unpack("<f", decode_pcm(offset_webm, opus=True))]
+        offset_count = offset_end-offset_first
+        assert len(offset_rgb) == offset_count*frame_bytes and len(offset_floats)*4 == len(offset_pcm)
+        offset_flash = max(range(offset_count), key=lambda i: sum(offset_rgb[i*frame_bytes:(i+1)*frame_bytes]))
+        offset_click = max(range(len(offset_floats)), key=lambda i: abs(offset_floats[i]))
+        assert offset_flash == CUE_FRAME-offset_first
+        assert 0 <= 1000*(offset_click/RATE-offset_flash/FPS) <= 10
+        cue = offset_result["video"]["content"]["cue"]
+        assert cue["expected_frame"] == cue["delivered_frame"] == offset_flash
+        assert cue["expected_at"] == cue["delivered_at"] == q(Fraction(offset_flash,FPS))
+        assert cue["lag"] == q(0) and offset_result["av_sync"]["audio_minus_picture_content_lag"] == q(0)
+        retain("verified-offset-webm", offset_result, offset_webm)
+        passes("nonzero-source-trim-webm-independent-flash-click-and-cue-clock")
         webm = root / "delivery.webm"
         call("validate", project, "--preset", "webm-sdr")
         call("render", project, "--preset", "webm-sdr", "-o", webm)

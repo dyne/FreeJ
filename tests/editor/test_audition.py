@@ -191,6 +191,53 @@ def main():
         assert render("audio-restored") == (pixels,pcm)
         passed("audio-move-trim-split-predictions-and-inverses-match-independent-samples")
 
+        normal = project.read_bytes()
+        delayed = json.loads(normal)
+        delayed["tracks"][1]["mix"] = {"delay":q(F(1,5))}
+        project.write_text(json.dumps(delayed))
+        try:
+            delayed_video, delayed_pcm = render("delayed-whole")
+            assert delayed_video == pixels
+            independent_pcm = bytes(9600*8)+struct.pack("<192000f",*expected_samples[:192000])
+            assert delayed_pcm == independent_pcm
+            for edge,boundary in (("--around",27),("--around-end",52)):
+                bundle = root / ("delayed-start" if edge=="--around" else "delayed-end")
+                report = call("preview",edge,"lead","--context-frames",1,"-o",bundle)
+                assert report["media"]["first_frame"] == boundary-1
+                assert report["media"]["end_frame"] == boundary+2
+                selected = report["boundaries"][0]
+                assert selected["time"] == q(F(boundary,25))
+                verify_preview(bundle,report,delayed_video,independent_pcm)
+            passed("delayed-audio-start-and-end-previews-use-audible-boundaries")
+
+            def affected_audio(answer, before_pcm, after_pcm, begin, end):
+                r = answer["affected"][0]
+                assert r["begin"] == q(begin) and r["end"] == q(end), r
+                assert r["first_frame"] == int(begin*25) and r["end_frame"] == -(-end*25//1), r
+                assert r["first_sample"] == int(begin*48000) and r["end_sample"] == int(end*48000), r
+                changed = [n for n in range(105600) if before_pcm[n*8:(n+1)*8] != after_pcm[n*8:(n+1)*8]]
+                assert changed and all(r["first_sample"]<=n<r["end_sample"] for n in changed)
+
+            moved = patch([{"op":"move","clip":"lead","at":q(F(9,10))}])
+            moved_video, moved_pcm = render("delayed-moved")
+            assert moved_video == delayed_video
+            assert next(c for c in moved["project"]["clips"] if c["id"]=="lead")["at"] == q(F(9,10))
+            affected_audio(moved,independent_pcm,moved_pcm,F(27,25),F(21,10))
+            undone = inverse(moved)
+            assert render("delayed-move-undone") == (delayed_video,independent_pcm)
+            affected_audio(undone,moved_pcm,independent_pcm,F(27,25),F(21,10))
+
+            trimmed = patch([{"op":"trim","clip":"lead","range":{"unit":"time","start":q(F(2,5)),"end":q(F(13,10))}}])
+            trimmed_video, trimmed_pcm = render("delayed-trimmed")
+            assert trimmed_video == delayed_video
+            affected_audio(trimmed,independent_pcm,trimmed_pcm,F(27,25),F(52,25))
+            undone = inverse(trimmed)
+            assert render("delayed-trim-undone") == (delayed_video,independent_pcm)
+            affected_audio(undone,trimmed_pcm,independent_pcm,F(27,25),F(52,25))
+            passed("delayed-audio-move-trim-and-undo-ranges-cover-decoded-sample-changes")
+        finally:
+            project.write_bytes(normal)
+
         before = project.read_bytes()
         patch(move + [{"op":"trim","clip":"out","range":{"unit":"frames","start":0,"end":999}}],error="invalid_request")
         assert project.read_bytes() == before
