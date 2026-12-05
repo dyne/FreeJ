@@ -134,7 +134,7 @@ def main():
         assert validate(wrong)["resolved"]["picture_count"] == 3
         passed("invalid rational denominator has a field path")
         wrong = copy.deepcopy(project)
-        wrong["version"] = 2
+        wrong["version"] = 999
         validate(wrong, code="unsupported_version", field="/version")
         passed("unsupported project version")
         for key, value in [("video_stream", 42), ("audio_stream", 0), ("audio_stream", 42)]:

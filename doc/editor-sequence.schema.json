@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-project-v2.json",
+  "title": "FreeJ SDR sequence, version 2",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
+  "properties": {
+    "format": {"const": "freej-edit"}, "version": {"const": 2},
+    "id": {"$ref": "#/$defs/id"}, "revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+    "assets": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "path"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "path": {"$ref": "#/$defs/id"}}
+    }},
+    "tracks": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["video", "audio"]}}
+    }},
+    "clips": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "asset", "track", "stream", "at", "range", "fade_in", "fade_out", "transform"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "asset": {"$ref": "#/$defs/id"}, "track": {"$ref": "#/$defs/id"},
+        "stream": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "at": {"$ref": "#/$defs/nonnegativeTime"}, "fade_in": {"$ref": "#/$defs/nonnegativeTime"}, "fade_out": {"$ref": "#/$defs/nonnegativeTime"},
+        "range": {"oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["unit", "start", "end"], "properties": {
+            "unit": {"const": "frames"}, "start": {"$ref": "#/$defs/index"}, "end": {"$ref": "#/$defs/index"}}},
+          {"type": "object", "additionalProperties": false, "required": ["unit", "start", "end"], "properties": {
+            "unit": {"const": "time"}, "start": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"}}}
+        ]},
+        "transform": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
+          "required": ["fit", "rotation", "crop"], "properties": {
+            "fit": {"enum": ["fit", "fill"]}, "rotation": {"enum": [0, 90, 180, 270]},
+            "crop": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
+              "required": ["x", "y", "width", "height"], "properties": {
+                "x": {"$ref": "#/$defs/index"}, "y": {"$ref": "#/$defs/index"},
+                "width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}}]}
+          }}]}
+      }
+    }},
+    "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
+      "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
+    "cadence": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 1}}}]},
+    "audio": {"type": "object", "additionalProperties": false, "required": ["sample_rate", "channels"],
+      "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}}}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+    "index": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "time": {"type": "object", "additionalProperties": false, "required": ["num", "den"], "properties": {
+      "num": {"type": "integer", "minimum": -9223372036854775807, "maximum": 9223372036854775807},
+      "den": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807}}},
+    "nonnegativeTime": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 0}}}]}
+  },
+  "$comment": "CLI checks global ID uniqueness/references, relative asset paths, decoder capability, stream kind, SDR, handles, crop bounds and cadence <=240. Audio uses time ranges and null transform; video uses a transform. Fades may not exceed trimmed duration in sum. Source audio rate/channel count must match output."
+}

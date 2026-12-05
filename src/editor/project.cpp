@@ -69,12 +69,15 @@ Project load_project(const std::filesystem::path &path) {
   }
   if (!input.eof()) invalid("/project","could not read complete project");
   Project p; p.document=Json::parse(text);
+  if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
+      std::get<std::int64_t>(p.document.at("version").value)==2)
+    return load_sequence(std::move(p.document),path);
   p.project_path=std::filesystem::canonical(path);
   const auto &doc=p.document;
   object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
   if (string(doc.at("format"),"/format")!="freej-edit") invalid("/format","expected freej-edit");
   if (integer(doc.at("version"),"/version",1)!=1)
-    throw Error("unsupported_version","/version","only project version 1 is supported");
+    throw Error("unsupported_version","/version","supported project versions are 1 and 2");
   integer(doc.at("revision"),"/revision",1);
   std::set<std::string> ids;
   auto id=[&](const Json &v,const std::string &field) {
@@ -168,6 +171,7 @@ Project movie_project(const std::filesystem::path &path,Rational cadence) {
 }
 
 Json Project::report() const {
+  if (sequence) return sequence_report(*this);
   const bool has_audio=std::any_of(source.streams.begin(),source.streams.end(),[](const Json &stream) {
     return std::get<std::string>(stream.at("type").value)=="audio";
   });
@@ -206,6 +210,7 @@ freej_engine::CompositionRequest Project::request(std::int64_t index,std::uint64
 }
 
 OutputFrame Project::resolve(std::int64_t index) const {
+  if (sequence) throw Error("unavailable_capability","/frame","sequence frames have multiple sources; use explain or project_source");
   auto tick=request(index);
   OutputFrame result;
   result.index=index;
@@ -226,6 +231,7 @@ OutputFrame Project::resolve(std::int64_t index) const {
 }
 
 Json Project::explain(std::int64_t index) const {
+  if (sequence) return sequence_explain(*this,index);
   auto resolved=resolve(index);
   const auto &stamp=frames[resolved.source_index];
   auto picture=read_picture(source.path,video_stream,frames,resolved.source_index);
@@ -283,16 +289,29 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
       std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
+          "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
+          "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
       return 0;
     }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
-    std::string output,scheduler;
+    std::string output,scheduler,around,patch; bool dry_run=false,context_given=false;
+    std::int64_t context=12;
     for (int i=3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
+      else if (command=="patch" && option=="--patch" && patch.empty() && i+1<argc) patch=argv[++i];
+      else if (command=="patch" && option=="--dry-run" && !dry_run) dry_run=true;
+      else if (command=="preview" && option=="--around" && around.empty() && i+1<argc) {
+        around=argv[++i];if(around.empty()) invalid("/around","expected a stable clip ID");
+      }
+      else if (command=="preview" && option=="--context-frames" && !context_given && i+1<argc) {
+        context_given=true;
+        context=argument(argv[++i],"/context_frames");
+        if (context<1 || context>250) invalid("/context_frames","expected 1..250 context frames");
+      }
       else if ((command=="render" || command=="preview") && option=="--scheduler" && scheduler.empty() && i+1<argc) {
         scheduler=argv[++i];
         if (scheduler!="live" && scheduler!="timeline") invalid("/scheduler","expected live or timeline scheduler");
@@ -313,11 +332,15 @@ int cli(int argc,char **argv) {
       } else invalid("/arguments","unknown or repeated option: "+option);
     }
     if (scheduler=="live") throw Error("unavailable_capability","/scheduler","exact preview/render requires timeline scheduler; live output is unavailable");
+    if(context_given && around.empty()) invalid("/around","context frames require --around CLIP_ID");
     if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
     if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
       result=probe(argv[2],stream,first,end);
+    } else if (command=="patch") {
+      if (patch.empty()) invalid("/patch","patch requires --patch FILE");
+      result=patch_project(argv[2],patch,dry_run);
     } else if (command=="validate") result=load_project(argv[2]).report();
     else if (command=="explain") {
       if (frame<0) invalid("/frame","explain requires --frame N");
@@ -325,7 +348,8 @@ int cli(int argc,char **argv) {
     }
     else if (command=="render" || command=="preview") {
       if (output.empty()) invalid("/output","preview/render requires -o FILE");
-      result=render_command(load_project(argv[2]),output);
+      result=command=="preview" && !around.empty() ? preview_command(load_project(argv[2]),output,around,context) :
+          render_command(load_project(argv[2]),output);
       std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);

@@ -1,4 +1,10 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME edit-audition COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_audition.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-audition PROPERTIES TIMEOUT 120)
+add_test(NAME edit-tracks COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_tracks.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-tracks PROPERTIES TIMEOUT 120)
 
 add_test(NAME edit-probe COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_probe.py" "${PROJECT_BINARY_DIR}")

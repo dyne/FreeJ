@@ -203,3 +203,103 @@ it does not preserve the old file's mode or owner.
 
 Tests declare `/usr/bin/ffmpeg` and `ffprobe` as test-only tools for independent
 fixture generation/decoding; they are never runtime editor dependencies.
+
+## Version 2 sequences
+
+`editor/editor-sequence.schema.json` and `editor/editor-sequence-example.json`
+describe the sequence format. Version 1 keeps its existing extraction behavior.
+A version 2 clip selects one stream on a video or audio track. Audio clips are
+independent of picture clips: separate source trims and rational `at` placements
+express J/L cuts without altering media. Times use seconds on the original source
+clock; video also accepts presentation-order frame ranges. All intervals are
+half-open. The project begins at zero and ends at the latest clip end. Gaps are
+opaque black and silent. The output sample grid starts at zero.
+
+Tracks compose bottom to top in array order. Within a track, clips compose in
+document order, with later entries on top. At each output tick, video holds the
+source picture whose displayed interval contains the requested source time.
+`fade_in` and `fade_out` are nonnegative rational durations within the trimmed
+clip. Their sum cannot exceed its duration. Alpha is elapsed/fade-in or
+remaining/fade-out, otherwise one. A dissolve overlaps an opaque outgoing clip
+with an incoming clip whose fade-in equals the overlap. For a fade to black,
+use fade-out with no picture below. No source frames are consumed outside the
+declared trim. Validation rejects ranges and transitions beyond source handles.
+Reports preserve source digest, stream, original frame/PTS, trim and remaining
+video handles. Explain lists every active picture and audio sample span.
+
+Video transforms crop in decoded source pixel coordinates, correct source pixel
+aspect, apply the source display matrix plus explicit counterclockwise quarter
+turns, then center the image on the common square-pixel canvas. `fit` preserves
+the whole crop; `fill` crops its centered excess. Sampling chooses the nearest
+source pixel at each destination pixel center. Uncovered pixels reveal lower
+layers. Compositing interpolates SDR RGB code values with exact rational alpha,
+rounding each component to nearest integer (halves upward). HDR and unsupported
+display matrices are capability errors. There is no linear-light grading or
+color-primary conversion in this format.
+
+Audio samples use zero-order hold at each output sample instant, linear fades
+and additive float32 mixing in track/clip order, without clipping. Sources must
+share the declared sample rate and channel count (1–8); channel conversion,
+resampling and mix processing are later capabilities. Explain reports the
+first/end output sample indices, source time and endpoint gains for each span.
+Render and preview consume this same evaluator and verify all participating
+asset digests again before atomic publication.
+
+## Audition and revise a cut
+
+```
+freej edit preview project.json --around incoming-clip -o audition-a --context-frames 12
+freej edit patch project.json --patch move.json --dry-run --json
+freej edit patch project.json --patch move.json --json
+freej edit preview project.json --around incoming-clip -o audition-b
+```
+
+`--around` names a stable clip ID in a version-2 sequence. Its start must fall
+inside the project, after the first output tick. The command creates a new
+immutable directory containing `preview.mkv`, paired `frame-N.bmp` stills,
+`contact-sheet.html` with frame numbers and absolute rational timestamps, and
+`preview.json` with source explanations and sample/frame ranges. The same
+evaluator prepares the stills, preview and full export. Preview timestamps start
+at zero in the media file; reported frame/sample indices retain project time.
+The requested context (1–250 frames, default 12) surrounds the picture cut and
+nearby audio starts/ends, including each side of a J/L cut. At most 64 boundaries
+are admitted per bundle. Use separate directories for A/B alternatives; an
+existing bundle is preserved. The complete bundle is published in one directory
+rename. Handled failures remove staging artifacts. An untrappable termination
+can leave an unpublished staging directory.
+
+A patch uses `editor/editor-patch.schema.json`. For example, at 25 fps this moves
+an incoming clip from 1 second to 27/25 seconds, two frames later:
+
+```json
+{"format":"freej-edit-patch","version":1,"expected_revision":1,
+ "operations":[{"op":"move","clip":"incoming-clip","at":{"num":27,"den":25}}]}
+```
+
+`move` sets the absolute project placement. `trim` replaces the source `range`
+using the sequence's frame/time range syntax. `split` takes an absolute project
+`time` strictly inside the clip and a fresh `new_clip` ID for its right half.
+The left half keeps the original ID. Source handles and geometry are preserved;
+outer fades remain at the outer edges. A split inside an existing fade is
+rejected if either resulting half lacks its fade handles. `restore_split` is
+the generated inverse operation, requiring adjacent matching stable IDs and
+contiguous source/timeline ranges.
+
+The command locks `.PROJECT.freej-lock`, rereads the saved revision under that
+lock, validates every operation, and publishes one complete new project via a
+synced sibling temporary file and atomic rename. The persistent lock file must
+remain in place so cooperating writers share one lock across project renames.
+Project symlinks are rejected. Assets are read only. The lock coordinates CLI
+writers using the same canonical project path; external writers must honor it.
+The new project file has private permissions and normalized JSON formatting.
+Atomic visibility does not promise persistence through a filesystem/power loss.
+
+Dry-run returns the predicted new project, conservative half-open affected
+frame/sample ranges and an `inverse` patch without replacing the saved project.
+The same prediction is returned by a successful apply. Revision numbers increase
+by one, including when an inverse restores the previous timeline. Save the
+returned `inverse` as a patch file and apply it against its expected revision.
+Every request checks `expected_revision`; stale requests and repeated retries
+return `stale_revision` without applying twice. From two competing writers on
+one revision, one publishes and the other must reread and revise its request.
+Any invalid operation leaves the entire original project intact.

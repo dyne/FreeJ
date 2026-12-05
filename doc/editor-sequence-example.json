@@ -1,0 +1,16 @@
+{
+  "format": "freej-edit", "version": 2, "id": "sequence", "revision": 1,
+  "assets": [{"id": "interview", "path": "interview.mov"}],
+  "tracks": [{"id": "picture", "kind": "video"}, {"id": "dialogue", "kind": "audio"}],
+  "clips": [
+    {"id": "picture-cut", "asset": "interview", "track": "picture", "stream": 0,
+     "at": {"num": 0, "den": 1}, "range": {"unit": "frames", "start": 100, "end": 150},
+     "fade_in": {"num": 0, "den": 1}, "fade_out": {"num": 0, "den": 1},
+     "transform": {"fit": "fit", "rotation": 0, "crop": null}},
+    {"id": "dialogue-cut", "asset": "interview", "track": "dialogue", "stream": 1,
+     "at": {"num": 0, "den": 1}, "range": {"unit": "time", "start": {"num": 4, "den": 1}, "end": {"num": 6, "den": 1}},
+     "fade_in": {"num": 1, "den": 100}, "fade_out": {"num": 1, "den": 100}, "transform": null}
+  ],
+  "canvas": {"width": 1280, "height": 720}, "cadence": {"num": 25, "den": 1},
+  "audio": {"sample_rate": 48000, "channels": 2}
+}
