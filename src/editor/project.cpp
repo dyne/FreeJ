@@ -1,0 +1,299 @@
+#include "project.h"
+#include "render.h"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <set>
+
+namespace freej_edit {
+namespace {
+[[noreturn]] void invalid(const std::string &field,const std::string &message) {
+  throw Error("invalid_request",field,message);
+}
+void object(const Json &v,const std::string &path,std::initializer_list<const char *> keys) {
+  auto *o=std::get_if<Json::Object>(&v.value);
+  if (!o) invalid(path,"expected an object");
+  for (const auto &[key,value]:*o) {
+    (void)value;
+    if (std::none_of(keys.begin(),keys.end(),[&](const char *k){ return key==k; }))
+      invalid(path+"/"+key,"unknown field");
+  }
+  for (auto *key:keys) if (!o->count(key)) invalid(path+"/"+key,"required field is missing");
+}
+std::string string(const Json &v,const std::string &field) {
+  const auto *s=std::get_if<std::string>(&v.value);
+  if (!s || s->empty() || s->find('\0')!=std::string::npos) invalid(field,"expected a nonempty string without NUL");
+  return *s;
+}
+std::int64_t integer(const Json &v,const std::string &field,std::int64_t min=0,std::int64_t max=std::numeric_limits<std::int64_t>::max()) {
+  const auto *n=std::get_if<std::int64_t>(&v.value);
+  if (!n || *n<min || *n>max) invalid(field,"integer is outside the permitted range");
+  return *n;
+}
+Rational rational(const Json &v,const std::string &field,bool positive=false) {
+  object(v,field,{"num","den"});
+  auto num=integer(v.at("num"),field+"/num",positive ? 1 : -std::numeric_limits<std::int64_t>::max());
+  auto den=integer(v.at("den"),field+"/den",1);
+  return Rational(num,den);
+}
+const Json &one(const Json &v,const std::string &field) {
+  const auto *a=std::get_if<Json::Array>(&v.value);
+  if (!a || a->size()!=1) invalid(field,"this document version requires exactly one entry");
+  return a->front();
+}
+int stream_index(const Json &v,const MediaInfo &info,const std::string &kind,const std::string &field) {
+  int index=int(integer(v,field,0,std::numeric_limits<int>::max()));
+  if (std::size_t(index)>=info.streams.size() || string(info.streams[index].at("type"),field)!=kind)
+    invalid(field,"selected stream index does not identify a "+kind+" stream");
+  if (!std::get<bool>(info.streams[index].at("decodable").value))
+    throw Error("unavailable_capability",field,"selected "+kind+" decoder is unavailable");
+  return index;
+}
+std::int64_t argument(const std::string &text,const std::string &field) {
+  try { return integer(Json::parse(text),field); }
+  catch (const Error &) { invalid(field,"expected a nonnegative decimal integer"); }
+}
+}
+
+Project load_project(const std::filesystem::path &path) {
+  std::ifstream input(path,std::ios::binary);
+  if (!input) invalid("/project","could not open project file");
+  // Bound untrusted document size independently of media size.
+  std::string text;
+  char c;
+  while (input.get(c)) {
+    if (text.size()>=4*1024*1024) invalid("/project","project exceeds 4 MiB");
+    text+=c;
+  }
+  if (!input.eof()) invalid("/project","could not read complete project");
+  Project p; p.document=Json::parse(text);
+  p.project_path=std::filesystem::canonical(path);
+  const auto &doc=p.document;
+  object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
+  if (string(doc.at("format"),"/format")!="freej-edit") invalid("/format","expected freej-edit");
+  if (integer(doc.at("version"),"/version",1)!=1)
+    throw Error("unsupported_version","/version","only project version 1 is supported");
+  integer(doc.at("revision"),"/revision",1);
+  std::set<std::string> ids;
+  auto id=[&](const Json &v,const std::string &field) {
+    auto value=string(v,field);
+    if (!ids.insert(value).second) invalid(field,"IDs must be unique in the document");
+    return value;
+  };
+  id(doc.at("id"),"/id");
+  const auto &asset=one(doc.at("assets"),"/assets");
+  object(asset,"/assets/0",{"id","path"});
+  p.asset_id=id(asset.at("id"),"/assets/0/id");
+  auto relative=std::filesystem::path(string(asset.at("path"),"/assets/0/path"));
+  if (relative.is_absolute()) invalid("/assets/0/path","asset path must be relative to the project file");
+  auto source_path=std::filesystem::absolute(path).parent_path()/relative;
+  const auto &track=one(doc.at("tracks"),"/tracks");
+  object(track,"/tracks/0",{"id","kind"});
+  auto track_id=id(track.at("id"),"/tracks/0/id");
+  if (string(track.at("kind"),"/tracks/0/kind")!="video") invalid("/tracks/0/kind","expected video");
+  const auto &clip=one(doc.at("clips"),"/clips");
+  object(clip,"/clips/0",{"id","asset","track","video_stream","audio_stream","range"});
+  p.clip_id=id(clip.at("id"),"/clips/0/id");
+  if (string(clip.at("asset"),"/clips/0/asset")!=p.asset_id) invalid("/clips/0/asset","unknown asset ID");
+  if (string(clip.at("track"),"/clips/0/track")!=track_id) invalid("/clips/0/track","unknown track ID");
+  const auto &canvas=doc.at("canvas"); object(canvas,"/canvas",{"width","height"});
+  p.width=int(integer(canvas.at("width"),"/canvas/width",1,16384));
+  p.height=int(integer(canvas.at("height"),"/canvas/height",1,16384));
+  p.cadence=rational(doc.at("cadence"),"/cadence",true);
+  if (Rational(240)<p.cadence) invalid("/cadence","maximum output cadence is 240 pictures per second");
+  const auto &audio=doc.at("audio"); object(audio,"/audio",{"sample_rate"});
+  p.sample_rate=int(integer(audio.at("sample_rate"),"/audio/sample_rate",8000,192000));
+  const auto &range=clip.at("range"); object(range,"/clips/0/range",{"unit","start","end"});
+  auto unit=string(range.at("unit"),"/clips/0/range/unit");
+  // Validate all document clocks and references before opening any media.
+  if (unit=="frames") {
+    p.first=integer(range.at("start"),"/clips/0/range/start");
+    p.end=integer(range.at("end"),"/clips/0/range/end");
+    if (p.end<=p.first) invalid("/clips/0/range/end","range must be nonempty and half-open");
+  } else if (unit=="time") {
+    p.begin=rational(range.at("start"),"/clips/0/range/start");
+    p.finish=rational(range.at("end"),"/clips/0/range/end");
+    if (!(p.begin<p.finish)) invalid("/clips/0/range/end","range must be nonempty and half-open");
+  } else invalid("/clips/0/range/unit","expected frames or time");
+  try { p.source=inspect(source_path); }
+  catch (Error &e) { e.field="/assets/0/path"; throw; }
+  p.video_stream=stream_index(clip.at("video_stream"),p.source,"video","/clips/0/video_stream");
+  if (!clip.at("audio_stream").null()) {
+    p.audio_stream=stream_index(clip.at("audio_stream"),p.source,"audio","/clips/0/audio_stream");
+    const auto &start=p.source.streams[p.audio_stream].at("start");
+    if (start.null()) throw Error("unavailable_capability","/clips/0/audio_stream","exact audio requires a known stream start");
+    p.audio_origin=rational(start,"/clips/0/audio_stream");
+  }
+  p.frames=scan_video(p.source.path,p.video_stream);
+  if (p.frames.empty()) invalid("/clips/0/range","selected video contains no displayed pictures");
+  if (unit=="frames") {
+    if (std::uint64_t(p.end)>p.frames.size()) invalid("/clips/0/range/end","frame range exceeds the decoded source");
+    p.begin=p.frames[p.first].begin; p.finish=p.frames[p.end-1].end;
+  } else {
+    if (p.begin<p.frames.front().begin || p.frames.back().end<p.finish)
+      invalid("/clips/0/range","time range exceeds displayed source intervals");
+    auto first=std::find_if(p.frames.begin(),p.frames.end(),[&](const FrameStamp &f){ return p.begin<f.end; });
+    auto end=std::find_if(first,p.frames.end(),[&](const FrameStamp &f){ return !(f.begin<p.finish); });
+    p.first=first-p.frames.begin(); p.end=end-p.frames.begin();
+  }
+  return p;
+}
+
+Json Project::report() const {
+  const bool has_audio=std::any_of(source.streams.begin(),source.streams.end(),[](const Json &stream) {
+    return std::get<std::string>(stream.at("type").value)=="audio";
+  });
+  return Json::Object{{"ok",true},{"version",1},{"project",document},
+      {"resolved",Json::Object{{"asset",asset_id},{"clip",clip_id},{"path",source.path.string()},
+          {"sha256",source.digest},{"video_stream",video_stream},
+          {"audio_stream",audio_stream<0 ? Json() : Json(audio_stream)},
+          {"audio_status",audio_stream>=0 ? "selected" : has_audio ? "omitted" : "absent"},
+          {"first_frame",first},{"end_frame",end},{"picture_count",end-first},
+          {"output_frame_count",output_count()},
+          {"output_sample_count",sample_at(finish-begin)},
+          {"audio_grid_origin",audio_origin.json()},
+          {"boundary_holds",Json::Array{
+              Json::Object{{"source_frame",first},{"begin",begin.json()},
+                  {"end",std::min(frames[first].end,finish).json()}},
+              Json::Object{{"source_frame",end-1},{"begin",std::max(frames[end-1].begin,begin).json()},
+                  {"end",finish.json()}}}},
+          {"begin",begin.json()},{"end",finish.json()},{"duration",(finish-begin).json()}}}};
+}
+
+std::int64_t Project::output_count() const { return ceiling((finish-begin)*cadence); }
+
+std::int64_t Project::sample_at(Rational elapsed) const {
+  auto first=ceiling((begin-audio_origin)*Rational(sample_rate));
+  auto end=ceiling((begin+elapsed-audio_origin)*Rational(sample_rate));
+  return (Rational(end)-Rational(first)).num;
+}
+
+OutputFrame Project::resolve(std::int64_t index) const {
+  if (index<0 || index>=output_count()) invalid("/frame","output frame is outside the half-open project interval");
+  OutputFrame result;
+  result.index=index;
+  const Rational period(cadence.den,cadence.num);
+  result.begin=Rational(index)*period;
+  result.end=std::min(Rational(index+1)*period,finish-begin);
+  result.source_time=begin+result.begin;
+  auto selected=std::upper_bound(frames.begin()+first,frames.begin()+end,result.source_time,
+      [](Rational time,const FrameStamp &frame){ return time<frame.begin; });
+  if (selected==frames.begin()+first) invalid("/frame","no displayed source picture covers this output time");
+  --selected;
+  if (!(result.source_time<selected->end)) invalid("/frame","source interval contains a picture gap");
+  result.source_index=selected-frames.begin();
+  // Both boundaries are measured from the integer project origin. Adjacent
+  // ticks share exactly one boundary; no rounded duration is accumulated.
+  result.first_sample=sample_at(result.begin);
+  result.end_sample=sample_at(result.end);
+  return result;
+}
+
+Json Project::explain(std::int64_t index) const {
+  auto resolved=resolve(index);
+  const auto &stamp=frames[resolved.source_index];
+  auto picture=read_picture(source.path,video_stream,frames,resolved.source_index);
+  Json::Object result{{"ok",true},{"version",1},{"frame",index},
+      {"source",Json::Object{{"asset",asset_id},{"clip",clip_id},{"sha256",source.digest},
+          {"path",source.path.string()},{"video_stream",video_stream}}},
+      {"output",Json::Object{{"cadence",cadence.json()},{"begin",resolved.begin.json()},
+          {"end",resolved.end.json()},{"frame_count",output_count()}}},
+      {"source_time",resolved.source_time.json()},
+      {"video",Json::Object{{"frame",stamp.json()},
+          {"selected_begin",std::max(stamp.begin,begin).json()},
+          {"selected_end",std::min(stamp.end,finish).json()},
+          {"width",picture.width},{"height",picture.height},{"pixel_format","rgb24"},
+          {"pixel_sha256",digest_bytes(picture.rgb.data(),picture.rgb.size())},
+          {"seek",Json::Object{{"requested_pts",picture.seek_pts},
+              {"first_decoded_pts",picture.first_decoded_pts},{"decoded_count",picture.decoded_count}}}}}};
+  Json::Object audio{{"output_rate",sample_rate},{"output_first_sample",resolved.first_sample},
+      {"output_end_sample",resolved.end_sample},{"source_stream",audio_stream<0 ? Json() : Json(audio_stream)}};
+  audio["sample_grid_origin"]=audio_origin.json();
+  audio["first_sample_phase"]=(audio_origin+
+      Rational(ceiling((begin-audio_origin)*Rational(sample_rate)),sample_rate)-begin).json();
+  Json::Array spans;
+  std::int64_t total=0;
+  if (audio_stream>=0) {
+    auto data=read_audio(source.path,audio_stream,begin+resolved.begin,begin+resolved.end);
+    audio["source_origin"]=data.has_samples ? data.origin.json() : Json();
+    audio["source_end"]=data.has_samples ? data.end.json() : Json();
+    audio["leading_discard"]=data.leading_discard; audio["trailing_discard"]=data.trailing_discard;
+    for (const auto &block:data.blocks) {
+      Json::Array first_values,last_values;
+      for (int c=0;c<block.channels;++c) {
+        first_values.emplace_back(double(block.samples[c]));
+        last_values.emplace_back(double(block.samples[block.samples.size()-block.channels+c]));
+      }
+      const auto first=ceiling((block.begin-data.origin)*Rational(block.sample_rate));
+      spans.emplace_back(Json::Object{{"pts",block.pts},{"time_base",block.time_base.json()},
+          {"frame_offset",block.offset},{"first_sample",first},{"end_sample",first+block.count()},
+          {"sample_rate",block.sample_rate},{"channels",block.channels},
+          {"begin",block.begin.json()},{"end",(block.begin+Rational(block.count(),block.sample_rate)).json()},
+          {"pcm_f32le_sha256",digest_pcm(block.samples.data(),block.samples.size())},
+          {"first_values",std::move(first_values)},{"last_values",std::move(last_values)}});
+      total+=block.count();
+    }
+  }
+  audio["source_sample_count"]=total; audio["spans"]=std::move(spans);
+  result["audio"]=std::move(audio);
+  return result;
+}
+
+int cli(int argc,char **argv) {
+  try {
+    if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
+      std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
+          "       freej edit validate PROJECT --json\n";
+      std::cout<<"       freej edit explain PROJECT --frame N --json\n";
+      std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
+      return 0;
+    }
+    if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
+    std::string command=argv[1]; bool json=false;
+    int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
+    std::string output;
+    for (int i=3;i<argc;++i) {
+      std::string option=argv[i];
+      if (option=="--json" && !json) json=true;
+      else if (command=="render" && option=="-o" && output.empty() && i+1<argc)
+        output=argv[++i];
+      else if (command=="explain" && option=="--frame" && frame<0 && i+1<argc)
+        frame=argument(argv[++i],"/frame");
+      else if (command=="probe" && option=="--video-stream" && stream<0 && i+1<argc) {
+        auto value=argument(argv[++i],"/video_stream");
+        if (value>std::numeric_limits<int>::max()) invalid("/video_stream","stream index is too large");
+        stream=int(value);
+      } else if (command=="probe" && option=="--frames" && first<0 && i+1<argc) {
+        std::string value=argv[++i]; auto colon=value.find(':');
+        if (colon==std::string::npos) invalid("/frames","expected START:END");
+        first=argument(value.substr(0,colon),"/frames/start");
+        end=argument(value.substr(colon+1),"/frames/end");
+      } else invalid("/arguments","unknown or repeated option: "+option);
+    }
+    if (!json && command!="render") invalid("/arguments","--json is required");
+    Json result;
+    if (command=="probe") {
+      if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
+      result=probe(argv[2],stream,first,end);
+    } else if (command=="validate") result=load_project(argv[2]).report();
+    else if (command=="explain") {
+      if (frame<0) invalid("/frame","explain requires --frame N");
+      result=load_project(argv[2]).explain(frame);
+    }
+    else if (command=="render") {
+      if (output.empty()) invalid("/output","render requires -o FILE");
+      result=render_command(load_project(argv[2]),output);
+    }
+    else throw Error("unavailable_capability","/command","unsupported edit command: "+command);
+    std::cout<<result.dump()<<'\n'; return 0;
+  } catch (const Error &e) {
+    std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code",e.code},{"field",e.field},{"message",e.message}}}}).dump()<<'\n';
+    return 2;
+  } catch (const std::exception &e) {
+    std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code","internal_error"},{"field",""},{"message",e.what()}}}}).dump()<<'\n';
+    return 3;
+  }
+}
+}

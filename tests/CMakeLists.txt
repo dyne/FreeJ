@@ -1,5 +1,36 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+add_test(NAME edit-probe COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_probe.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(edit-probe PROPERTIES TIMEOUT 90)
+add_test(NAME edit-resolve COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_resolve.py" "${PROJECT_BINARY_DIR}"
+    "$<TARGET_FILE:editor-resolve-driver>")
+set_tests_properties(edit-resolve PROPERTIES TIMEOUT 120)
+if(FREEJ_STRICT_STATIC)
+    add_executable(editor-publication-driver editor/publication-driver.cpp editor/publication-barrier.c)
+    target_include_directories(editor-publication-driver PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_definitions(editor-publication-driver PRIVATE FREEJ_TEST_WRAP)
+    target_link_options(editor-publication-driver PRIVATE -Wl,--wrap=fsync,--wrap=close)
+    freej_link_static_profile(editor-publication-driver)
+    set(publication_test "$<TARGET_FILE:editor-publication-driver>" inprocess)
+else()
+    add_library(editor-publication-barrier MODULE editor/publication-barrier.c)
+    target_link_libraries(editor-publication-barrier PRIVATE ${CMAKE_DL_LIBS})
+    set(publication_test "$<TARGET_FILE:editor-publication-barrier>" preload)
+endif()
+add_test(NAME edit-reference-export COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_reference_export.py" "${PROJECT_BINARY_DIR}"
+    ${publication_test})
+set_tests_properties(edit-reference-export PROPERTIES TIMEOUT 120)
+add_executable(editor-resolve-driver editor/resolve-driver.cpp)
+target_include_directories(editor-resolve-driver PRIVATE "${PROJECT_SOURCE_DIR}/src")
+if(FREEJ_STRICT_STATIC)
+    freej_link_static_profile(editor-resolve-driver)
+else()
+    target_link_libraries(editor-resolve-driver PRIVATE libfreej)
+endif()
+
 function(freej_engine_test target source)
     add_executable(${target} "${source}")
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/engine"

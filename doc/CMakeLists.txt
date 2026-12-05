@@ -1,7 +1,10 @@
 install(FILES freej.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
 install(FILES legacy-reference.md capabilities.md native-dependencies.md native-profiles.md
     native-ci.md scripting-contracts.md spidermonkey-port.md wasm-portability.md
+    editor.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+install(FILES editor-project.schema.json editor-example.json
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 configure_file(freej.dox.in freej.dox @ONLY)
 
 find_package(Perl QUIET)
