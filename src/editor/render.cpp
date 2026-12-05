@@ -1,5 +1,7 @@
 #include "render.h"
+#include "../engine/composition_tick.h"
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -140,18 +142,101 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
   return final;
 }
 
-volatile std::sig_atomic_t interrupted=0;
-void interrupt(int) { interrupted=1; }
+class ProjectSource final : public freej_engine::CompositionSource {
+public:
+  ProjectSource(const Project &project,std::shared_ptr<const AudioData> audio)
+    : project_(project),audio_(std::move(audio)) {
+    if (project_.audio_stream>=0) channels_=int(number(project_.source.streams[project_.audio_stream].at("channels")));
+  }
+  freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &request) override {
+    auto frame=project_.resolve(request.frame);
+    return {frame.source_index,frame.source_time,{}};
+  }
+  freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &,
+                                 const freej_engine::SourceSnapshot &snapshot) override {
+    return produce(snapshot,{});
+  }
+  freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &,
+                                 const freej_engine::SourceSnapshot &snapshot,
+                                 const freej_engine::Preparation &control) override {
+    control.checkpoint();
+    try {
+      auto result=produce(snapshot,[&] { return control.cancelled(); });
+      control.checkpoint(); return result;
+    } catch (...) { control.checkpoint(); throw; }
+  }
+  void reset(const freej_engine::Preparation &control) override {
+    control.checkpoint(); last_source_=-1; picture_={};
+  }
+  freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &request,
+      const freej_engine::SourceSnapshot &,const freej_engine::Preparation &control) override {
+    if (!audio_ || !channels_) return {};
+    freej_engine::PreparedAudio result;
+    result.channels=channels_;
+    auto count=request.end_sample-request.first_sample;
+    if (std::uint64_t(count)>std::numeric_limits<std::size_t>::max()/channels_)
+      throw Error("unavailable_capability","/audio","requested PCM exceeds addressable storage");
+    result.samples.resize(std::size_t(count)*channels_,0.0f);
+    const auto origin=ceiling((project_.begin-project_.audio_origin)*Rational(project_.sample_rate));
+    for (const auto &block:audio_->blocks) {
+      control.checkpoint();
+      if (block.channels!=channels_ || block.sample_rate!=project_.sample_rate)
+        throw Error("unavailable_capability","/audio","source PCM geometry changed during extraction");
+      auto first=ceiling((block.begin-project_.audio_origin)*Rational(project_.sample_rate))-origin;
+      auto begin=std::max(request.first_sample,first),end=std::min(request.end_sample,first+block.count());
+      if (begin<end) std::copy(block.samples.begin()+(begin-first)*channels_,block.samples.begin()+(end-first)*channels_,
+          result.samples.begin()+(begin-request.first_sample)*channels_);
+      if (request.end_sample<=first) break;
+    }
+    return result;
+  }
+private:
+  freej_engine::FrameLease produce(const freej_engine::SourceSnapshot &snapshot,
+                                 const std::function<bool()> &cancelled) {
+    if (snapshot.frame!=last_source_) {
+      picture_=read_picture(project_.source.path,project_.video_stream,project_.frames,snapshot.frame,false,cancelled);
+      last_source_=snapshot.frame;
+    }
+    if (picture_.width!=project_.width || picture_.height!=project_.height)
+      throw Error("unavailable_capability","/canvas","source dimensions changed during extraction");
+    auto result=std::make_shared<freej_engine::Frame>();
+    result->layout={unsigned(picture_.width),unsigned(picture_.height),std::size_t(picture_.width)*4,
+                   freej_engine::FrameFormat::rgba32};
+    result->pixels.resize(std::size_t(picture_.width)*picture_.height);
+    for (std::size_t i=0;i<result->pixels.size();++i)
+      result->pixels[i]=0xff000000u|(std::uint32_t(picture_.rgb[i*3])<<16)|
+          (std::uint32_t(picture_.rgb[i*3+1])<<8)|picture_.rgb[i*3+2];
+    return result;
+  }
+  const Project &project_;
+  std::int64_t last_source_=-1;
+  VideoPicture picture_;
+  std::shared_ptr<const AudioData> audio_;
+  int channels_=0;
+};
+
+static_assert(std::atomic<std::sig_atomic_t>::is_always_lock_free);
+std::atomic<std::sig_atomic_t> interrupted{0};
+void interrupt(int) { interrupted.store(1,std::memory_order_relaxed); }
 struct Signals {
   struct sigaction old_int{},old_term{};
   Signals() {
-    interrupted=0;
+    interrupted.store(0,std::memory_order_relaxed);
     struct sigaction action{}; action.sa_handler=interrupt; sigemptyset(&action.sa_mask);
     if (sigaction(SIGINT,&action,&old_int)<0) io_error("install interrupt handler");
     if (sigaction(SIGTERM,&action,&old_term)<0) { sigaction(SIGINT,&old_int,nullptr); io_error("install termination handler"); }
   }
   ~Signals() { sigaction(SIGINT,&old_int,nullptr); sigaction(SIGTERM,&old_term,nullptr); }
 };
+}
+
+std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project) {
+  auto audio=std::make_shared<AudioData>();
+  if (project.audio_stream>=0) *audio=read_audio(project.source.path,project.audio_stream,project.begin,project.finish);
+  return project_source(project,std::move(audio));
+}
+std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project,std::shared_ptr<const AudioData> audio) {
+  return std::make_shared<ProjectSource>(project,std::move(audio));
 }
 
 Json render(const Project &p,const std::filesystem::path &output,const std::function<bool()> &cancelled) {
@@ -237,10 +322,11 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   Frame pcm(av_frame_alloc());
   if (!pcm) throw std::bad_alloc();
   std::int64_t next_sample=0;
-  std::size_t block_index=0;
-  const auto absolute_first=ceiling((p.begin-p.audio_origin)*Rational(p.sample_rate));
-  auto emit_audio=[&](std::int64_t target) {
+  auto emit_audio=[&](const freej_engine::CompletedComposition &tick) {
     if (!sound.context) return;
+    if (next_sample!=tick.request.first_sample || tick.audio.channels!=channels)
+      throw Error("output_error","/audio","completed composition has a discontinuous PCM span");
+    const auto target=tick.request.end_sample;
     while (next_sample<target) {
       cancellation(cancelled);
       pcm->format=AV_SAMPLE_FMT_FLT; pcm->sample_rate=p.sample_rate;
@@ -248,52 +334,44 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
       pcm->nb_samples=int(std::min<std::int64_t>(4096,target-next_sample));
       checked(av_frame_get_buffer(pcm.get(),0),"allocate reference PCM");
       auto *samples=reinterpret_cast<float *>(pcm->data[0]);
-      std::fill(samples,samples+std::size_t(pcm->nb_samples)*channels,0.0f);
       const auto end=next_sample+pcm->nb_samples;
-      while (block_index<audio.blocks.size()) {
-        const auto &block=audio.blocks[block_index];
-        if (block.channels!=channels || block.sample_rate!=p.sample_rate)
-          throw Error("unavailable_capability","/audio","source PCM geometry changed during extraction");
-        auto source_first=ceiling((block.begin-p.audio_origin)*Rational(p.sample_rate))-absolute_first;
-        auto source_end=source_first+block.count();
-        if (end<=source_first) break;
-        auto begin=std::max(next_sample,source_first),finish=std::min(end,source_end);
-        if (begin<finish) std::copy(block.samples.begin()+(begin-source_first)*channels,
-            block.samples.begin()+(finish-source_first)*channels,samples+(begin-next_sample)*channels);
-        if (end<source_end) break;
-        ++block_index;
-      }
+      std::copy(tick.audio.samples.begin()+(next_sample-tick.request.first_sample)*channels,
+          tick.audio.samples.begin()+(end-tick.request.first_sample)*channels,samples);
       pcm->pts=next_sample; pcm->duration=pcm->nb_samples;
       sound.write(mux.context,pcm.get());
       next_sample=end; av_frame_unref(pcm.get());
     }
   };
-  std::int64_t last_source=-1;
-  VideoPicture picture;
+  freej_engine::CompositionOptions scheduling;
+  scheduling.workers=4; scheduling.interrupted=cancelled;
+  scheduling.request_at=[&](std::int64_t n,const auto &r) { return p.request(n,r.epoch); };
+  freej_engine::CompositionClock composition({project_source(p,std::make_shared<const AudioData>(std::move(audio)))},
+      {{unsigned(p.width),unsigned(p.height),{0}}},scheduling);
   for (std::int64_t n=0;n<p.output_count();++n) {
     cancellation(cancelled);
-    auto tick=p.resolve(n);
-    if (tick.source_index!=last_source) {
-      picture=read_picture(p.source.path,p.video_stream,p.frames,tick.source_index);
-      last_source=tick.source_index;
+    freej_engine::CompositionLease completed;
+    try { completed=composition.evaluate(p.request(n)); }
+    catch (const freej_engine::CompositionFailure &failure) {
+      throw Error(failure.code==freej_engine::CompositionError::cancelled ? "interrupted" : "output_error","/output",failure.what());
     }
-    if (picture.width!=p.width || picture.height!=p.height)
-      throw Error("unavailable_capability","/canvas","source dimensions changed during extraction");
+    const auto &tick=completed->request;
+    const auto &picture=*completed->views.front();
+    cancellation(cancelled);
     checked(av_frame_make_writable(frame.get()),"prepare reference picture");
     for (int y=0;y<p.height;++y) for (int x=0;x<p.width;++x) {
       auto *out=frame->data[0]+y*frame->linesize[0]+x*4;
-      const auto *in=picture.rgb.data()+(std::size_t(y)*p.width+x)*3;
-      out[0]=in[2]; out[1]=in[1]; out[2]=in[0]; out[3]=0;
+      auto in=picture.pixels[std::size_t(y)*p.width+x];
+      out[0]=in&255; out[1]=(in>>8)&255; out[2]=(in>>16)&255; out[3]=0;
     }
     auto pts=tick.begin*Rational(clock.den),duration=(tick.end-tick.begin)*Rational(clock.den);
     if (pts.den!=1 || duration.den!=1) throw Error("unavailable_capability","/cadence","encoder clock cannot represent this output interval");
     frame->pts=pts.num; frame->duration=duration.num;
     video.write(mux.context,frame.get());
-    emit_audio(tick.end_sample);
+    emit_audio(*completed);
   }
   video.write(mux.context,nullptr);
   if (sound.context) {
-    emit_audio(p.sample_at(p.finish-p.begin));
+    if (next_sample!=p.sample_at(p.finish-p.begin)) throw Error("output_error","/audio","composition omitted final PCM samples");
     sound.write(mux.context,nullptr);
   }
   cancellation(cancelled);
@@ -303,6 +381,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
     throw Error("media_error","/assets/0/path","source changed during extraction; destination preserved");
   cancellation(cancelled);
   Json result=Json::Object{{"ok",true},{"version",1},{"output",final.string()},
+      {"scheduler","timeline"},
       {"container","matroska"},{"video_codec","ffv1"},{"pixel_format","bgr0"},
       {"audio_codec",p.audio_stream<0 ? Json() : Json("pcm_f32le")},
       {"frames",p.output_count()},{"samples",p.audio_stream<0 ? Json(0) : Json(p.sample_at(p.finish-p.begin))},
@@ -315,6 +394,6 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
 
 Json render_command(const Project &project,const std::filesystem::path &output) {
   Signals signals;
-  return render(project,output,[]{ return interrupted!=0; });
+  return render(project,output,[]{ return interrupted.load(std::memory_order_relaxed)!=0; });
 }
 }

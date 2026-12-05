@@ -95,6 +95,13 @@ uint32_t *FilterInstance::process(float fps, uint32_t *inframe) {
   return outframe;
 }
 
+uint32_t *FilterInstance::process_at(double seconds, uint32_t *inframe) {
+  std::lock_guard<Linklist<Parameter>> lock(parameters);
+  if (!proto) return inframe;
+  proto->update(this, seconds, inframe, outframe);
+  return outframe;
+}
+
 bool FilterInstance::set_parameter(int idx) {
   std::lock_guard<Linklist<Parameter>> lock(parameters);
   Parameter *param;

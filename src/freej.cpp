@@ -21,10 +21,12 @@
 
 #include <config.h>
 #include "editor/project.h"
+#include "engine/playback.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <getopt.h>
 #include <dirent.h>
 #include <assert.h>
 #include <errno.h>
@@ -62,6 +64,8 @@ static const char *help =
 " .         freej edit --help   headless local editing commands\n"
 " .\n"
 " .   -h   print this help\n"
+" .   --scheduler live|timeline   startup policy (default live)\n"
+" .       timeline accepts one local movie; select live next launch to roll back\n"
 " .   -v   version information\n"
 " .   -D   debug verbosity level - default 1\n"
 " .   -s   size of screen - default 400x300\n"
@@ -78,8 +82,11 @@ static const char *help =
 " .   -p   <processing.pde> execute a processing script (experimental)\n"
 " .\n";
 
-// we use only getopt, no _long
 static const char *short_options = "-hvD:gas:S:nj:p:cgf:F";
+static const option long_options[]={{"scheduler",required_argument,nullptr,1000},{nullptr,0,nullptr,0}};
+freej_engine::SchedulerMode scheduler=freej_engine::SchedulerMode::live;
+bool scheduler_selected=false,size_selected=false;
+std::vector<std::string> input_files;
 
 /* this is the global FreeJ context */
 Context *freej = NULL;
@@ -123,8 +130,12 @@ void cmdline(int argc, char **argv) {
 
   do {
 //    res = getopt_long (argc, argv, short_options); TODO getopt_long
-    res = getopt(argc, argv, short_options);
+    res = getopt_long(argc, argv, short_options,long_options,nullptr);
     switch(res) {
+    case 1000:
+      if (scheduler_selected) throw freej_edit::Error("invalid_request","/scheduler","scheduler may be selected only once at startup");
+      scheduler=freej_engine::parse_scheduler(optarg); scheduler_selected=true;
+      break;
     case 'h':
       fprintf(stdout, "%s", help);
       fprintf(stdout,
@@ -149,6 +160,7 @@ void cmdline(int argc, char **argv) {
       break;
 
     case 's':
+      size_selected=true;
       sscanf(optarg,"%ux%u",&width,&height);
 //      freej.screen->resize(width,height);
       /* what the fuck ???
@@ -224,6 +236,7 @@ void cmdline(int argc, char **argv) {
 
       
     case '?':
+      if (optopt==1000) throw freej_edit::Error("invalid_request","/scheduler","scheduler requires live or timeline");
       warning("unrecognized option: %s",optarg);
       break;
 
@@ -236,6 +249,7 @@ void cmdline(int argc, char **argv) {
       }
 
       optlen = strlen(optarg);
+      input_files.emplace_back(optarg);
       if( (cli_chars+optlen) < MAX_CLI_CHARS ) {
 	sprintf(p,"%s#",optarg);
 	cli_chars+=optlen+1;
@@ -326,8 +340,22 @@ int main (int argc, char **argv) {
   act("2001-2009 RASTASOFT :: %s", PACKAGE_URL);
   act("----------------------------------------------");
 
-  cmdline(argc,argv);
+  std::shared_ptr<const freej_edit::Project> timeline_project;
+  try {
+    cmdline(argc,argv);
+    if (scheduler==freej_engine::SchedulerMode::timeline) {
+      if (input_files.size()!=1 || processing[0])
+        throw freej_edit::Error("unavailable_capability","/input","timeline playback requires exactly one local movie; live shows/devices require live scheduler");
+      auto project=std::make_shared<freej_edit::Project>(freej_edit::movie_project(input_files.front(),freej_edit::Rational(fps)));
+      if (size_selected && (width!=project->width || height!=project->height))
+        throw freej_edit::Error("unavailable_capability","/canvas","timeline playback currently requires the movie's native dimensions");
+      width=project->width; height=project->height; timeline_project=std::move(project);
+    }
+  } catch (const std::exception &failure) {
+    error("Scheduler startup: %s",failure.what()); delete freej; freej=nullptr; return 2;
+  }
   set_debug(debug_level);
+  notice("Scheduler: %s",freej_engine::scheduler_name(scheduler));
 
   ViewPort *viewport = freej->script_screen(screen_name);
   if (!viewport) {
@@ -342,6 +370,33 @@ int main (int argc, char **argv) {
   screen = viewport;
 
   if(fullscreen) screen->fullscreen();
+
+  if (scheduler==freej_engine::SchedulerMode::timeline) {
+    int status=0;
+    try {
+      freej_engine::PlaybackSession playback(std::unique_ptr<Context>(freej),scheduler,timeline_project);
+      // Declared after playback so console/controller teardown precedes Context.
+      std::unique_ptr<ConsoleController> console;
+      if (!noconsole && getenv("TERM")) {
+        console=std::make_unique<SlwConsole>();
+        freej->register_controller(console.get()); console->console_init(); set_console(console.get());
+      }
+      freej->config_check("keyboard.js");
+      if (javascript[0]) {
+        freej->interactive=false; freej->open_script(javascript); freej->interactive=true;
+      }
+      freej->fps.set(fps);
+      freej->pause=!startstate;
+      while (!freej->quit) playback.cafudda();
+      fflush(stdout); freej=nullptr;
+    } catch (const std::exception &failure) {
+      freej=nullptr; error("Timeline playback: %s",failure.what()); status=2;
+    }
+#ifdef WITH_AUDIO
+    PipeWireClient::PackUpAndGoHome();
+#endif
+    return status;
+  }
 
   /* sets realtime priority to maximum allowed for SCHED_RR (POSIX.1b)
      this hangs on some linux kernels - darwin doesn't even bothers with it

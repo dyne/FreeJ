@@ -2,6 +2,7 @@
 #define FREEJ_EDITOR_MEDIA_H
 #include "json.h"
 #include <filesystem>
+#include <functional>
 
 namespace freej_edit {
 struct Rational {
@@ -50,6 +51,9 @@ MediaInfo inspect(const std::filesystem::path &path);
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path, int stream);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear=false);
+VideoPicture read_picture(const std::filesystem::path &path,int stream,
+                          const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
+                          const std::function<bool()> &cancelled);
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end);
 std::string digest_bytes(const std::uint8_t *bytes,std::size_t count);
 std::string digest_pcm(const float *samples,std::size_t count);
