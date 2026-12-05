@@ -14,12 +14,16 @@ store=$prefix/share/freej
 skills=$HOME/.agents/skills
 checkout=$(cd -- "$(dirname -- "$0")" && pwd -P)
 mkdir -p -- "$store" "$prefix/bin" "$skills"
-for link in "$store/current" "$prefix/bin/freej" "$skills/freej-edit"; do
-    [[ ! -e $link || -L $link ]] || die "Move the existing $link aside before installing."
-done
+runtime=$store/current
 
 work=$(mktemp -d "$store/.install.XXXXXXXX")
-trap 'rm -r -- "$work"' EXIT
+cleanup() {
+    if [[ ( -e $work/previous || -L $work/previous ) && ! -e $runtime && ! -L $runtime ]]; then
+        mv -T -- "$work/previous" "$runtime" || return 1
+    fi
+    rm -r -- "$work"
+}
+trap cleanup EXIT
 cd "$work"
 base=https://github.com/dyne/FreeJ/releases/latest/download
 for file in "$asset" SHA256SUMS; do
@@ -39,13 +43,29 @@ if [[ ! -f freej/$skill/SKILL.md ]]; then
     cp -R -- "$checkout/$skill" "freej/$skill"
 fi
 
-# Install the intact tree first so the demo can locate its media and binary.
-if [[ ! -d $store/$version ]]; then
-    # A concurrent installer may publish the same version first.
-    mv -nT -- freej "$store/$version" || [[ -d $store/$version ]] || die "Cannot install at $store/$version."
+# Serialize publication after the complete replacement is ready on the same filesystem.
+exec 9<"$store"
+flock -x 9
+for link in "$prefix/bin/freej" "$skills/freej-edit"; do
+    [[ ! -e $link || -L $link ]] || die "Move the existing $link aside before installing."
+done
+if [[ -e $runtime && ! -L $runtime && ! -f $runtime/VERSION ]]; then
+    die "Move the existing $runtime aside before installing."
 fi
-[[ -x $store/$version/bin/freej && -f $store/$version/$skill/SKILL.md ]] || die "Incomplete installation at $store/$version."
-ln -sfnT -- "$store/current/bin/freej" "$prefix/bin/freej"
-ln -sfnT -- "$store/current/$skill" "$skills/freej-edit"
-ln -sfnT -- "$version" "$store/current"
-printf 'Installed FreeJ %s at %s\nExecutable: %s\nSkill: %s\n' "$version" "$store/current" "$prefix/bin/freej" "$skills/freej-edit"
+ln -sfnT -- "$runtime/bin/freej" "$prefix/bin/freej"
+ln -sfnT -- "$runtime/$skill" "$skills/freej-edit"
+if [[ -e $runtime || -L $runtime ]]; then
+    mv -T -- "$runtime" "$work/previous"
+fi
+mv -T -- freej "$runtime"
+
+# Remove complete release directories left by the former versioned installer.
+for prior in "$store"/[0-9]*; do
+    name=${prior##*/}
+    [[ $name =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! -L $prior && -f $prior/VERSION &&
+       -x $prior/bin/freej && -f $prior/$skill/SKILL.md ]] || continue
+    if [[ $(cat "$prior/VERSION") == "$name" ]]; then
+        rm -r -- "$prior"
+    fi
+done
+printf 'Installed FreeJ %s at %s\nExecutable: %s\nSkill: %s\n' "$version" "$runtime" "$prefix/bin/freej" "$skills/freej-edit"

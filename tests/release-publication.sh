@@ -71,15 +71,46 @@ STUB
 chmod +x bin/curl
 (cd packages && sha256sum freej-linux-amd64-static.tar.gz > SHA256SUMS)
 test_home="$work/home with spaces"
-for _ in 1 2; do
-    env HOME="$test_home" "$scripts/../../install.sh"
+store="$test_home/.local/share/freej"
+runtime=$store/current
+install_fixture() { env HOME="$test_home" "$scripts/../../install.sh"; }
+check_install() {
+    [[ -d $runtime && ! -L $runtime ]]
+    diff -r extracted/freej "$runtime"
     "$test_home/.local/bin/freej" -v
-    diff -r extracted/freej "$test_home/.local/share/freej/current"
     cmp extracted/freej/.agents/skills/freej-edit/SKILL.md "$test_home/.agents/skills/freej-edit/SKILL.md"
-done
+}
+install_fixture
+check_install
+printf 'damaged binary\n' > "$runtime/bin/freej"
+touch "$runtime/obsolete-example"
+install_fixture
+check_install
+
+# Recreate the former layout with two installed releases and an unrelated directory.
+mv "$runtime" "$store/2.0.1"
+cp -R "$store/2.0.1" "$store/2.0.0"
+echo 2.0.0 > "$store/2.0.0/VERSION"
+ln -s 2.0.1 "$runtime"
+mkdir "$store/4.5.6"
+cp "$archive" original.tar.gz
+echo 2.0.2 > extracted/freej/VERSION
+sed -i 's/2.0.1/2.0.2/' extracted/freej/bin/freej
+tar -C extracted -czf "$archive" freej
+(cd packages && sha256sum freej-linux-amd64-static.tar.gz > SHA256SUMS)
+install_fixture
+check_install
+[[ ! -e $store/2.0.0 && ! -e $store/2.0.1 && ! -e $store/2.0.2 && -d $store/4.5.6 ]]
+
+# A different release also replaces an existing unversioned installation.
+mv original.tar.gz "$archive"
+tar -xzf "$archive" -C extracted
+(cd packages && sha256sum freej-linux-amd64-static.tar.gz > SHA256SUMS)
+install_fixture
+check_install
 sed -i 's/^./x/' packages/SHA256SUMS
-if env HOME="$test_home" "$scripts/../../install.sh"; then exit 1; fi
-"$test_home/.local/bin/freej" -v
+if install_fixture; then exit 1; fi
+check_install
 
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash

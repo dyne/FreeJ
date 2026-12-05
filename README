@@ -218,9 +218,9 @@ Agent-assisted editing
 
 Run ./install.sh from a FreeJ checkout to download and verify the latest
 prebuilt release for your platform. Linux amd64 is currently available.
-The installer keeps the complete package in ~/.local/share/freej/, exposes
+The installer keeps the complete package in ~/.local/share/freej/current/, exposes
 the executable at ~/.local/bin/freej and the skill at ~/.agents/skills/freej-edit.
-Add ~/.local/bin to PATH if needed. Run the same command to upgrade.
+Add ~/.local/bin to PATH if needed. Each run replaces the previous package, including same-version reinstalls.
 For a release that predates the bundled skill, the installer uses the skill
 from the checkout. Use freej edit --help to check which commands that binary supports.
 
