@@ -377,7 +377,7 @@ Content compare_content(const MediaInfo &media,const Project &p,const DeliveryVi
       max_luma_error=std::max(max_luma_error,error);
       if (error>luma_error_limit)
         issues.add("/video/content","decoded picture differs from the composed frame in coarse luma",stamp.begin.json());
-      picture_samples.push_back({stamp.index,frame.begin-p.begin,stamp.begin,expected_luma/weight,actual_luma/weight});
+      picture_samples.push_back({stamp.index,frame.begin,stamp.begin,expected_luma/weight,actual_luma/weight});
     }
     if (mismatch) issues.add("/video/pixels","decoded RGB differs from the lossless reference",stamp.begin.json());
     const auto mean=double(actual_sum)/picture.rgb.size(),expected_mean=double(expected_sum)/picture.rgb.size();
@@ -465,7 +465,7 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
   for (const auto &frame:frames) {
     if (frame.index>=p.output_count()) break;
     const auto requested=p.request(frame.index);
-    if (tick<absolute(frame.begin-(requested.begin-p.begin)))
+    if (tick<absolute(frame.begin-requested.begin))
       issues.add("/video/clock","decoded picture is off the expected presentation clock",frame.begin.json());
   }
   AudioObservation audio;
