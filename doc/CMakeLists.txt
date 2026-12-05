@@ -9,6 +9,17 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     editor-boundaries.schema.json editor-words.schema.json
     editor-suggestions.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
+set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
+install(FILES editor-demo/interview.py editor-demo/interview.mov editor-demo/river-bed.wav editor-demo/README.md
+    "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
+    "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
+    DESTINATION "${freej_editor_demo}")
+if(NOT FREEJ_STRICT_STATIC AND FREEJ_FREI0R_BUNDLE)
+    install(FILES "${FREEJ_FREI0R_BUNDLE}/modules/brightness.so"
+        "${PROJECT_SOURCE_DIR}/tests/native-ci.lock" DESTINATION "${freej_editor_demo}")
+    install(FILES "${FREEJ_FREI0R_BUNDLE}/source/COPYING"
+        DESTINATION "${freej_editor_demo}" RENAME LICENSE-frei0r.txt)
+endif()
 configure_file(freej.dox.in freej.dox @ONLY)
 
 find_package(Perl QUIET)

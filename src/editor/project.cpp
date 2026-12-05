@@ -61,7 +61,7 @@ std::int64_t argument(const std::string &text,const std::string &field) {
 }
 }
 
-Project load_project(const std::filesystem::path &path) {
+Json read_project_document(const std::filesystem::path &path) {
   std::ifstream input(path,std::ios::binary);
   if (!input) invalid("/project","could not open project file");
   // Bound untrusted document size independently of media size.
@@ -72,7 +72,10 @@ Project load_project(const std::filesystem::path &path) {
     text+=c;
   }
   if (!input.eof()) invalid("/project","could not read complete project");
-  Project p; p.document=Json::parse(text);
+  return Json::parse(text);
+}
+Project load_project(const std::filesystem::path &path) {
+  Project p; p.document=read_project_document(path);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
     return load_sequence(std::move(p.document),path);
@@ -289,7 +292,7 @@ int cli(int argc,char **argv) {
   try {
     if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
       std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
-          "       freej edit validate PROJECT --json\n";
+          "       freej edit validate PROJECT [--preset reference|webm-sdr] --json\n";
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
       std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
       std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
@@ -297,7 +300,8 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
-      std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
+      std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
+          "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
       std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
@@ -312,11 +316,23 @@ int cli(int argc,char **argv) {
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
+    std::string preset_option,target;
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
-    for (int i=3;i<argc;++i) {
+    if (command=="verify") {
+      if (argc<5 || std::string(argv[3]).empty() || std::string(argv[3]).starts_with("--"))
+        invalid("/output","verify requires an output filename after the project");
+      output=argv[3];
+    }
+    for (int i=command=="verify" ? 4 : 3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
+      else if ((command=="render" || command=="validate") && option=="--preset" && preset_option.empty() && i+1<argc) {
+        preset_option=argv[++i];if (preset_option.empty()) invalid("/preset","expected reference or webm-sdr");
+      }
+      else if (command=="verify" && option=="--target" && target.empty() && i+1<argc) {
+        target=argv[++i];if (target!="technical" && target!="web") invalid("/target","expected technical or web");
+      }
       else if((command=="audio-tap" || command=="analyze") && option=="--tap" && tap.empty() && i+1<argc) tap=argv[++i];
       else if((command=="analyze" || command=="index-boundaries") && option=="--settings" && analysis_settings.empty() && i+1<argc) analysis_settings=argv[++i];
       else if((command=="index-boundaries" || command=="suggest-cuts") && option=="--clip" && boundary_clip.empty() && i+1<argc) boundary_clip=argv[++i];
@@ -362,6 +378,8 @@ int cli(int argc,char **argv) {
     if(!proposal.empty() && around.empty()) invalid("/proposal","proposal requires an explicit --around or --around-end boundary");
     if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
+    const auto preset=delivery_preset(preset_option);
+    if (!preset_option.empty()) require_delivery(preset);
     if (command=="import-srt") result=import_srt(argv[2]);
     else if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
@@ -384,7 +402,17 @@ int cli(int argc,char **argv) {
     } else if(command=="audio-tap") {
       if(frame<0 || tap.empty()) invalid("/arguments","audio-tap requires --tap NAME and --frame N");
       result=audio_tap(load_project(argv[2]),tap,frame);
-    } else if (command=="validate") result=load_project(argv[2]).report();
+    } else if (command=="validate") {
+      auto project=load_project(argv[2]);
+      if (!preset_option.empty()) validate_delivery(project,preset);
+      result=project.report();
+      if (!preset_option.empty()) std::get<Json::Object>(result.value)["preset"]=delivery_name(preset);
+    }
+    else if (command=="verify") {
+      result=verify_delivery(load_project(argv[2]),output,target);
+      std::cout<<result.dump()<<'\n';
+      return std::get<bool>(result.at("ok").value) ? 0 : 2;
+    }
     else if (command=="explain") {
       if (frame<0) invalid("/frame","explain requires --frame N");
       result=load_project(argv[2]).explain(frame);
@@ -397,7 +425,7 @@ int cli(int argc,char **argv) {
         else candidate=load_sequence(patch_project(argv[2],proposal,true).at("project"),std::filesystem::canonical(argv[2]));
         result=preview_edge_command(candidate,output,around,context,around_end ? "end":"start");
         if(!proposal.empty()) std::get<Json::Object>(result.value)["proposal"]=Json::Object{{"path",proposal},{"applied",false}};
-      } else result=render_command(load_project(argv[2]),output);
+      } else result=render_command(load_project(argv[2]),output,preset);
       std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);

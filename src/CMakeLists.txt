@@ -3,7 +3,7 @@ set_target_properties(freej_movie_decoder PROPERTIES POSITION_INDEPENDENT_CODE O
 target_include_directories(freej_movie_decoder PRIVATE include "${PROJECT_BINARY_DIR}")
 target_link_libraries(freej_movie_decoder PRIVATE freej_dependencies)
 
-add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/titles.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
+add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(freej_editor PRIVATE "${PROJECT_BINARY_DIR}" include)
 target_link_libraries(freej_editor PRIVATE freej_dependencies)

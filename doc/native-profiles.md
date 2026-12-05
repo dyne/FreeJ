@@ -135,8 +135,8 @@ reuse them by checksum. The build uses ccache when available.
 
 The compatibility package installs `libmozjs-161.so` beside
 `libfreej.so.1`. FreeJ uses relative loader paths within the package
-and the compatibility profile's external runtime libraries from the SDK or
-system. The static package includes the engine, Rust and pure-virtual
+and the compatibility profile's external SDL, PipeWire and other runtime
+libraries from the SDK or system. The static package includes the engine, Rust and pure-virtual
 support archives with the profile's link group. The Mozilla license texts,
 source lock and patch ship under `share/doc/freej/spidermonkey`.
 [Engine lock](../tests/mozjs-probe/engine.lock)
@@ -144,9 +144,18 @@ source lock and patch ship under `share/doc/freej/spidermonkey`.
 Both profiles use [FFmpeg 7.1.5](https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz)
 for movie decoding. The [movie SDK lock](../tests/movie-linux-sdk.lock)
 pins the release source and the recipe builds the decoder and native
-demuxer libraries, plus only the FFV1/float32 PCM encoders and Matroska muxer for
+demuxer libraries, plus FFV1/float32 PCM encoders and Matroska muxing for
 [headless reference extraction](editor.md). Programs and avfilter remain
-disabled. Both profiles provide this same reference export subset.
+disabled. The compatibility recipe also builds WebM muxing and links pinned
+libvpx 1.17.0 and libopus 1.6.1 into libavcodec using the
+[WebM SDK lock](../tests/webm-linux-sdk.lock). It stages the five FFmpeg
+runtime libraries beside libfreej along with the source locks and notices
+under `share/doc/freej/movie-runtime/`. The static preset reports reference
+delivery only. Use `freej edit capabilities --json` for the actual editor
+capabilities of a running installation.
+The packages install the [interview recipe and fixtures](editor-demo/README.md)
+under `share/doc/freej/editor/demo/`. Compatibility stages the pinned
+Brightness module there. Static uses its built-in Brightness effect.
 The historical FFmpeg 0.8.15 SDK remains available for
 reproducing the reference observations.
 

@@ -33,6 +33,7 @@ export LD_LIBRARY_PATH="$work/sdl/sdk/lib:$work/movie/sdk/lib:$work/pipewire/sdk
 export FREEJ_CI_JOBS="$jobs" FREEJ_BUILD_WORK="$build_work"
 configure=("-DFREEJ_NATIVE_PROFILE=$profile"
            "-DFREEJ_MOZJS_OBJDIR=$work/mozjs/obj"
+           "-DFREEJ_FREI0R_BUNDLE=$effects"
            "-DCMAKE_C_COMPILER_LAUNCHER=$ccache_bin"
            "-DCMAKE_CXX_COMPILER_LAUNCHER=$ccache_bin")
 if [[ $profile == static ]]; then
@@ -44,9 +45,12 @@ if [[ $profile == static ]]; then
     done
     export PKG_CONFIG_LIBDIR="$work/no-host-pkgconfig"
     mkdir -p -- "$PKG_CONFIG_LIBDIR"
-    configure+=("-DFREEJ_NATIVE_SDK=$native" "-DFREEJ_FREI0R_BUNDLE=$effects")
-elif [[ -n $extra_pkg_config_path ]]; then
-    PKG_CONFIG_PATH="$PKG_CONFIG_PATH:$extra_pkg_config_path"
+    configure+=("-DFREEJ_NATIVE_SDK=$native")
+else
+    configure+=("-DFREEJ_MOVIE_RUNTIME_SDK=$work/movie/sdk")
+    if [[ -n $extra_pkg_config_path ]]; then
+        PKG_CONFIG_PATH="$PKG_CONFIG_PATH:$extra_pkg_config_path"
+    fi
 fi
 
 {
@@ -178,6 +182,7 @@ for pass in cold warm; do
     if [[ $status != 0 ]]; then
         exit "$status"
     fi
+    cp -a -- "$build/tests/edit-verify-evidence" "$out/"
     python3 - "$out/test-suite.xml" <<'PY' | tee "$out/checks.txt"
 import sys
 import xml.etree.ElementTree as ET
@@ -216,11 +221,16 @@ PY
         fi
     else
         grep -q '(NEEDED)' "$out/freej.elf.txt"
-        ldd "$stage/bin/freej" > "$out/freej.ldd.txt"
+        LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" ldd "$stage/bin/freej" > "$out/freej.ldd.txt"
         readelf -dW "$stage/lib/libfreej.so" "$stage/lib/libmozjs-"*.so > "$out/shared-sdk.elf.txt"
         grep -Eq 'SONAME.*\[libfreej\.so\.1\]' "$out/shared-sdk.elf.txt"
         mozjs_loaded=$(awk '$1 ~ /^libmozjs-[0-9]+\.so$/ && $2 == "=>" { print $3 }' "$out/freej.ldd.txt")
         test "$(realpath -- "$mozjs_loaded")" = "$(realpath -- "$stage/lib/libmozjs-"*.so)"
+        for library in avcodec avformat avutil swscale swresample; do
+            movie_loaded=$(awk -v prefix="lib$library.so." 'index($1,prefix)==1 && $2=="=>" {print $3}' "$out/freej.ldd.txt")
+            test "$(realpath -- "$movie_loaded")" = "$(realpath -- "$stage/lib/${movie_loaded##*/}")"
+            cmp -- "$movie_loaded" "$work/movie/sdk/lib/${movie_loaded##*/}"
+        done
         grep -Fq "Library runpath: [\$ORIGIN/../lib]" "$out/freej.elf.txt"
         grep -Fq "Library runpath: [\$ORIGIN]" "$out/shared-sdk.elf.txt"
         grep -Eq '^libpipewire-0\.3\.so\.0[[:space:]]' \

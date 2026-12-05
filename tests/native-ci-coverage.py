@@ -66,6 +66,10 @@ def report(args):
         print("- Staged CLI: built-in effects rendered on Xvfb with zero external effect lookups.")
         print("- Installed factory: native PipeWire capture at 48 kHz / 2,048 frames.")
         print("- OSC and PCM observer fixtures: compatibility job only.")
+    checks_file = work / "checks.txt"
+    if checks_file.is_file() and "run edit-demo" in checks_file.read_text().splitlines():
+        delivery = "WebM and reference delivery" if args.profile == "compatibility" else "reference delivery"
+        print(f"- Installed interview recipe: two revisions, {delivery}, decoded parity and join-cache checks passed.")
     print(f"- Disabled backends: {', '.join(disabled) if disabled else 'none'}.")
     print("- Physical display present-to-photon, display input and fullscreen, audio loopback and A/V sync, "
           "V4L2/camera and DV capture, physical MIDI/joystick/Wii/ViMo controls: rig checks pending.")

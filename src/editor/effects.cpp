@@ -151,6 +151,7 @@ Json edit_capabilities() {
   Json::Array effects;for(auto &[id,entry]:catalog()) effects.push_back(entry.description);
   return Json::Object{{"ok",true},{"version",1},{"profile",FREEJ_NATIVE_PROFILE},{"host_version",VERSION},
     {"executable_sha256",hash_file("/proc/self/exe")},{"effects",std::move(effects)},
+    {"delivery",delivery_capabilities()},
     {"effect_scope","ordered post-composition filters after titles"},
     {"effect_geometry",Json::Object{{"min",8},{"max",2048},{"multiple",8}}},
     {"clip_controls",Json::Object{{"opacity",Json::Object{{"min",0},{"max",1},{"default",1}}},

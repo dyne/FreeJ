@@ -1,0 +1,5 @@
+# Upstream sources statically linked into the compatibility profile's libavcodec.
+# libvpx 1.17.0, resolved from the upstream annotated tag to its commit.
+libvpx 073bd6202e4c55c8cb759abbb123aecd4cc8d99f52ba27af790178cfb1108423 https://codeload.github.com/webmproject/libvpx/tar.gz/6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
+# Opus 1.6.1, SHA-256 published by opus-codec.org.
+opus 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz

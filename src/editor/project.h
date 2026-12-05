@@ -65,6 +65,7 @@ struct Project {
   Json explain(std::int64_t index) const;
 };
 Project load_project(const std::filesystem::path &path);
+Json read_project_document(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path);
 void load_titles(Project &project);
 Json title_report(const Project &project);
