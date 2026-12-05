@@ -11,14 +11,95 @@ freej edit probe interview.mov --json --video-stream 0 --frames 100:150
 freej edit validate project.json --json
 freej edit explain project.json --frame 0 --json
 freej edit render project.json -o reference.mkv
+freej edit validate project.json --preset webm-sdr --json
+freej edit render project.json --preset webm-sdr -o delivery.webm --json
+freej edit verify project.json delivery.webm --json
 freej edit preview project.json -o preview.mkv --scheduler timeline
 ```
 
-Exact preview and render default to `timeline`; an explicit `--scheduler timeline`
-selects the same policy. Both create a lossless A/V artifact for the project's
-declared interval, without display pacing. Trim that interval to make a short
-preview. Results identify the command and effective scheduler. Explicit `live`
-is rejected before opening the project or admitting an output destination.
+Preview and render use the `timeline` scheduler by default. An explicit
+`--scheduler timeline` selects the same policy. The default `reference` preset
+creates a lossless A/V artifact for the project's declared interval. Trim that
+interval to make a short preview. Results identify the command and scheduler.
+An explicit `live` scheduler is rejected before the project or output is opened.
+
+## Shareable SDR delivery
+
+The installed `editor/demo` directory contains a two-revision interview
+recipe, its media and a compact CLI reference. [River at dawn](editor-demo/README.md)
+
+The Linux compatibility package provides `webm-sdr`, an 8-bit VP9 4:2:0 and
+48 kHz Opus preset. Run `freej edit capabilities --json` to see the loaded
+FFmpeg version, encoder names and muxer availability. The packaged static
+profile supports the Matroska FFV1/float32 PCM `reference` preset. A preset
+missing from the loaded runtime returns `unavailable_capability` at
+`/preset` before opening the project. Validate a known preset with
+`freej edit validate PROJECT --preset webm-sdr --json` to check the resolved
+project against its limits.
+
+WebM accepts even canvas dimensions from 2 to 1920 pixels per side, 1 to 60
+pictures per second and up to 300 seconds. A project with audio requires a
+48 kHz mono or stereo mix. Version 1 audio must already be 48 kHz. Video-only
+projects omit the audio stream. The VP9 encoder uses constant-quality mode
+at CRF 20. The Opus encoder uses 20 ms packets and 96 kb/s for mono or
+160 kb/s for stereo. Rendering stages the file beside its destination and
+publishes it only after successful drain and input identity checks.
+
+FreeJ converts the selected SDR stream's range and matrix into full-range RGB
+for composition, then encodes limited-range BT.709 matrix YUV. An untagged
+YUV input is treated as limited-range BT.601. Untagged primaries and transfer
+are treated as BT.709. The preset preserves one common primary/transfer
+pair across participating clips and writes both tags. Supported primaries
+are BT.709, SMPTE 170M and BT.470BG. Supported transfer curves are BT.709,
+SMPTE 170M and sRGB. PQ, HLG, higher bit depths and mixed primary/transfer
+pairs need conversion to a common SDR format before delivery. A version 1
+project uses the source raster, materializes quarter-turn rotation and tags
+the resulting sample aspect ratio. A sequence applies source aspect and
+rotation when fitting its clips to its square-pixel canvas.
+
+## Verify the delivered file
+
+`freej edit verify PROJECT OUTPUT --json` decodes the published file and
+reports its SHA-256, actual container and stream properties, requested and
+decoded rational clocks, decoded first and last RGB frame digests, exact
+audio sample count and Opus pre-skip and final discard. Files made by a
+full `render` carry a digest of the canonical project and its resolved
+assets, fonts and effects. The report lists these identities and checks them
+against the supplied project. Earlier untagged outputs and clip-range
+previews need a full render for verification.
+
+The verifier checks picture timing within one Matroska or WebM millisecond
+tick. Audio timestamps have the same container quantization, and decoded
+sample counts use the exact sample grid. WebM's container duration may
+include the last partial Opus packet before discard. Decoded stream ends,
+clock offsets and a 10 ms audio envelope alignment estimate are reported
+separately. The audio alignment estimate is null when the material lacks
+a distinct correlation cue. For WebM, the verifier compares the luma of
+each decoded picture against the corresponding composed frame using up to
+8×8 tiles. It flags a frame if the area-weighted average of the tile mean
+differences exceeds 16 levels on the 8-bit scale. It also measures the
+timing of a distinct full-picture luma pulse when both versions contain
+one, with the picture cadence and timestamp quantum setting the time
+resolution. The picture cue and the combined audio-minus-picture content
+lag are null for steady or ambiguous pictures. The report counts black
+and silent spans against the composed timeline, including intentional
+gaps. The reference preset checks decoded RGB and PCM bytes against the
+composition.
+
+The WebM default target `web` requires integrated loudness of −16 ±2 LUFS
+and true peak at or below −1 dBTP when audio is present. Select
+`--target technical` to measure without a loudness or peak limit, as the
+reference preset does by default. The meter handles 48 kHz mono or
+stereo, using 400 ms windows with 100 ms hops and 4× true-peak interpolation.
+Silent material and audio shorter than a complete gating window have no
+integrated loudness reading. The report also includes the sample peak.
+[ITU-R BS.1770-5](https://www.itu.int/rec/R-REC-BS.1770-5-202311-I/en)
+Verification returns 2 for a failed check, with `error` for invalid input or
+an `issues` array naming the affected property and first observed time
+where applicable. It supports files up to 2 GiB and projects up to
+300 seconds, 18,000 pictures and 1920 pixels per side.
+
+## Timeline and project commands
 
 Interactive movie playback uses `freej --scheduler live clip.mov` or
 `freej --scheduler timeline clip.mov`. Existing invocations and native `Context`

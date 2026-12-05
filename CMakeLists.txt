@@ -65,6 +65,26 @@ pkg_check_modules(XIPH REQUIRED IMPORTED_TARGET ogg>=1.1 vorbis vorbisenc theora
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libavcodec>=61.19.100 libavformat>=61.7.100 libavutil>=59.39.100
     libswscale>=8.3.100 libswresample>=5.3.100)
+set(FREEJ_MOVIE_RUNTIME_SDK "" CACHE PATH "Install the pinned compatibility movie runtime from this SDK")
+if(FREEJ_MOVIE_RUNTIME_SDK)
+    if(FREEJ_STRICT_STATIC)
+        message(FATAL_ERROR "FREEJ_MOVIE_RUNTIME_SDK is only for the compatibility profile")
+    endif()
+    foreach(library IN ITEMS avcodec avformat avutil swscale swresample)
+        pkg_get_variable(movie_libdir "lib${library}" libdir)
+        if(NOT movie_libdir STREQUAL "${FREEJ_MOVIE_RUNTIME_SDK}/lib" OR
+           NOT "${movie_libdir}/lib${library}.so" IN_LIST FFMPEG_LINK_LIBRARIES)
+            message(FATAL_ERROR "The installed and linked lib${library} must come from the same movie SDK")
+        endif()
+        file(GLOB movie_files "${movie_libdir}/lib${library}.so.*")
+        if(NOT movie_files)
+            message(FATAL_ERROR "Missing pinned shared lib${library} runtime")
+        endif()
+        install(FILES ${movie_files} DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    endforeach()
+    install(DIRECTORY "${FREEJ_MOVIE_RUNTIME_SDK}/share/freej-movie/"
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}/movie-runtime")
+endif()
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3>=0.3.65)
 pkg_check_modules(FFTW REQUIRED IMPORTED_TARGET fftw3)
 pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)

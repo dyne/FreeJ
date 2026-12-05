@@ -78,7 +78,8 @@ Json handles(const SequenceClip &c) {
 
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
-  explicit SequenceSource(const Project &p):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),mix_(p) {}
+  SequenceSource(const Project &p,bool delivery_color):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),
+      mix_(p),delivery_color_(delivery_color) {}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override { return {r.frame,r.begin,{}}; }
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &) override {
     return picture(r,{});
@@ -112,7 +113,7 @@ private:
       if (check) check();
       auto index=frame_at(c,r.begin);
       if (index!=indices_[n]) {
-        pictures_[n]=read_picture(c.source.path,c.stream,c.frames,index,false,[&]{if(check) check();return false;});
+        pictures_[n]=read_picture(c.source.path,c.stream,c.frames,index,false,[&]{if(check) check();return false;},delivery_color_);
         indices_[n]=index;
       }
       const auto &pic=pictures_[n];
@@ -156,6 +157,7 @@ private:
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
   AudioMix mix_;
+  bool delivery_color_;
 };
 }
 
@@ -195,6 +197,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     tracks.emplace(name,std::make_pair(kind,n));
   }
   const auto &cc=array(d.at("clips"),"/clips");
+  std::map<std::pair<std::string,int>,std::vector<FrameStamp>> picture_indexes;
   for (std::size_t n=0;n<cc.size();++n) {
     auto f="/clips/"+std::to_string(n); const auto &v=cc[n];
     fields(v,f,{"id","asset","track","stream","at","range","fade_in","fade_out","transform"});
@@ -210,7 +213,11 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     c.at=time(v.at("at"),f+"/at"); c.fade_in=time(v.at("fade_in"),f+"/fade_in"); c.fade_out=time(v.at("fade_out"),f+"/fade_out");
     if (c.at<Rational() || c.fade_in<Rational() || c.fade_out<Rational()) bad(f,"negative placement or fade");
     const auto &range=v.at("range"); fields(range,f+"/range",{"unit","start","end"}); auto unit=str(range.at("unit"),f+"/range/unit");
-    if (c.kind=="video") c.frames=scan_video(c.source.path,c.stream);
+    if (c.kind=="video") {
+      const auto [index,inserted]=picture_indexes.try_emplace({c.asset,c.stream});
+      if (inserted) index->second=scan_video(c.source.path,c.stream);
+      c.frames=index->second;
+    }
     if (unit=="frames" && c.kind=="video") {
       auto begin=num(range.at("start"),f+"/range/start"),end=num(range.at("end"),f+"/range/end");
       if (end<=begin || std::uint64_t(end)>c.frames.size()) bad(f+"/range","invalid displayed frame handles");
@@ -270,11 +277,19 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
 
 Json sequence_report(const Project &p) {
   Json::Array sources;
+  std::set<std::pair<std::string,int>> picture_indexes;
+  std::int64_t picture_clip_count=0;
+  for (const auto &clip:p.clips) if (clip.kind=="video") {
+    ++picture_clip_count;
+    picture_indexes.emplace(clip.asset,clip.stream);
+  }
   for(const auto &c:p.clips) sources.emplace_back(Json::Object{{"source",identity(c)},{"at",c.at.json()},
       {"end",(c.at+duration(c)).json()},{"handles",handles(c)}});
   return Json::Object{{"ok",true},{"version",2},{"project",p.document},{"resolved",Json::Object{
       {"sources",std::move(sources)},{"titles",title_report(p)},{"effects",effect_explain(p,{})},{"output_frame_count",p.output_count()},
       {"output_sample_count",p.sample_at(p.finish)},{"duration",p.finish.json()},
+      {"picture_indexes",Json::Object{{"built",std::int64_t(picture_indexes.size())},
+          {"reused",picture_clip_count-std::int64_t(picture_indexes.size())}}},
       {"sampling","picture interval hold; nearest pixel center; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
       {"audio_reactions",p.reactions},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}}}};
@@ -305,5 +320,8 @@ Json sequence_explain(const Project &p,std::int64_t index) {
       {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(p,r.begin)},{"effects",effect_explain(p,r.begin)},
       {"audio_reactions",reaction_explain(p,r.begin)}};
 }
-std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p) {return std::make_shared<SequenceSource>(p);}
+std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p) {return sequence_source(p,false);}
+std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p,bool delivery_color) {
+  return std::make_shared<SequenceSource>(p,delivery_color);
+}
 }

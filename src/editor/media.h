@@ -49,15 +49,24 @@ struct MediaInfo {
   int first_video=-1;
 };
 MediaInfo inspect(const std::filesystem::path &path);
-std::vector<FrameStamp> scan_video(const std::filesystem::path &path, int stream);
+MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata);
+std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream);
+std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream,std::size_t limit);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear=false);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
                           const std::function<bool()> &cancelled);
+VideoPicture read_picture(const std::filesystem::path &path,int stream,
+                          const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
+                          const std::function<bool()> &cancelled,bool delivery_color);
 void read_measurement_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
                               const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
+void read_delivery_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                            bool webm,const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end);
+AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end,std::int64_t sample_limit);
+std::string digest_file(const std::filesystem::path &path);
 std::string digest_bytes(const std::uint8_t *bytes,std::size_t count);
 std::string digest_pcm(const float *samples,std::size_t count);
 Json probe(const std::filesystem::path &path, int stream=-1,

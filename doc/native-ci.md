@@ -76,8 +76,33 @@ Both profiles also run the installed modern JavaScript example and compile
 an external C++20 consumer against the staged package. The normal and
 `--static` pkg-config queries are logged and checked against each other.
 The shared loader must resolve `libfreej.so.1` and the staged SpiderMonkey
-library through package-relative paths. The selected compatibility SDK and
-system supply the remaining shared libraries.
+and FFmpeg libraries from the package. The loader audit checks the movie
+libraries against the pinned SDK binaries. The selected compatibility SDK
+and system supply the remaining shared libraries.
+
+The `edit-verify` CTest installs into a private prefix and runs the CLI with
+a fresh home and no display or audio server. On Debian 13 it uses the
+independent FFmpeg CLI with libvpx and libopus decoders, libx264 for a
+display-matrix fixture and the `ebur128` meter. Both profiles compare exact
+reference RGB and PCM bytes. The compatibility run also checks 8-bit SDR
+color-bar interiors within eight RGB levels, an audio click within 10 ms of
+the flash frame and exact audible sample counts after Opus delay and tail
+discard. Separate controls shift the audio or reverse the picture while
+keeping the other track intact. The verifier must identify both shifts.
+FreeJ's loudness and true-peak readings must agree with the
+independent meter within 0.2 LU and 0.35 dB, respectively, on the line-up
+and intersample fixtures where applicable. The static test checks that an
+unsupported WebM preset fails before project load or output publication.
+
+The `edit-demo` check runs the installed interview recipe with a fresh home
+from two directories, then repeats the edit with an empty cache. It
+compares decoded reference RGB and PCM and all four A/V join windows with
+independent FFmpeg. The edit moves the first exit by two frames and changes
+Brightness intensity. The completed return window reuses its A/V preview
+because its active clips, audio history and sampled effect values match.
+The test records the preview commands actually run, cache decisions,
+independent media digests, the time to the first cut preview and the
+capabilities selected by the installed package.
 
 Each profile uploads its own artifact named with the checkout SHA, run ID and
 attempt. It contains the warm `stage.tar.gz`, SDK build logs, cold and warm

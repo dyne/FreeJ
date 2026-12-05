@@ -140,7 +140,8 @@ void decode(const std::filesystem::path &path,int index,std::optional<std::int64
   if (status<0) fail("drain decoder",status);
   receive();
 }
-void fill_picture(VideoPicture &picture,const AVFrame &frame,bool measurement) {
+enum class PictureColor { legacy, measurement, delivery };
+void fill_picture(VideoPicture &picture,const AVFrame &frame,PictureColor color,const AVCodecParameters *stream=nullptr) {
   if (frame.width<=0 || frame.height<=0 || frame.width>16384 || frame.height>16384)
     throw Error("unavailable_capability","/frame","unsupported source picture dimensions");
   picture.width=frame.width; picture.height=frame.height;
@@ -148,21 +149,32 @@ void fill_picture(VideoPicture &picture,const AVFrame &frame,bool measurement) {
   Scaler scaler(sws_getContext(frame.width,frame.height,static_cast<AVPixelFormat>(frame.format),
       frame.width,frame.height,AV_PIX_FMT_RGB24,SWS_BICUBIC|SWS_BITEXACT,nullptr,nullptr,nullptr),sws_freeContext);
   if (!scaler) throw Error("unavailable_capability","/frame","source pixel conversion unavailable");
-  if(measurement) {
-    if(frame.color_trc==AVCOL_TRC_SMPTE2084 || frame.color_trc==AVCOL_TRC_ARIB_STD_B67)
-      throw Error("unavailable_capability","/boundaries/video","HDR boundary measurement requires an SDR conversion");
-    if(frame.colorspace!=AVCOL_SPC_UNSPECIFIED && frame.colorspace!=AVCOL_SPC_RGB &&
-        frame.colorspace!=AVCOL_SPC_BT709 && frame.colorspace!=AVCOL_SPC_BT470BG &&
-        frame.colorspace!=AVCOL_SPC_SMPTE170M && frame.colorspace!=AVCOL_SPC_BT2020_NCL)
-      throw Error("unavailable_capability","/boundaries/video","unsupported source color matrix for measurement");
-    int space=frame.colorspace==AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
-        frame.colorspace==AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_ITU601;
+  if(color!=PictureColor::legacy) {
+    const bool delivery=color==PictureColor::delivery;
+    const char *field=delivery ? "/video/color" : "/boundaries/video";
+    const auto transfer=stream && frame.color_trc==AVCOL_TRC_UNSPECIFIED ? stream->color_trc : frame.color_trc;
+    const auto matrix=stream && frame.colorspace==AVCOL_SPC_UNSPECIFIED ? stream->color_space : frame.colorspace;
+    const auto range=stream && frame.color_range==AVCOL_RANGE_UNSPECIFIED ? stream->color_range : frame.color_range;
+    if(transfer==AVCOL_TRC_SMPTE2084 || transfer==AVCOL_TRC_ARIB_STD_B67)
+      throw Error("unavailable_capability",field,"HDR pictures require an SDR conversion");
+    if(matrix!=AVCOL_SPC_UNSPECIFIED && matrix!=AVCOL_SPC_RGB &&
+        matrix!=AVCOL_SPC_BT709 && matrix!=AVCOL_SPC_BT470BG &&
+        matrix!=AVCOL_SPC_SMPTE170M && matrix!=AVCOL_SPC_BT2020_NCL)
+      throw Error("unavailable_capability",field,"unsupported source color matrix");
+    const int space=matrix==AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
+        matrix==AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_ITU601;
     auto *description=av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame.format));
-    bool rgb=description && (description->flags&AV_PIX_FMT_FLAG_RGB);
-    int full=rgb || frame.color_range==AVCOL_RANGE_JPEG;
+    const bool rgb=description && (description->flags&AV_PIX_FMT_FLAG_RGB);
+    if(delivery && (!description || description->comp[0].depth>8 || frame.width>4096 || frame.height>4096 ||
+        (frame.color_primaries!=AVCOL_PRI_UNSPECIFIED && frame.color_primaries!=stream->color_primaries &&
+         !(stream->color_primaries==AVCOL_PRI_UNSPECIFIED && frame.color_primaries==AVCOL_PRI_BT709)) ||
+        (frame.color_trc!=AVCOL_TRC_UNSPECIFIED && frame.color_trc!=stream->color_trc &&
+         !(stream->color_trc==AVCOL_TRC_UNSPECIFIED && frame.color_trc==AVCOL_TRC_BT709))))
+      throw Error("unavailable_capability",field,"decoded picture exceeds the SDR raster limits or changes primaries or transfer");
+    int full=rgb || range==AVCOL_RANGE_JPEG;
     auto coefficients=sws_getCoefficients(space);
     if(sws_setColorspaceDetails(scaler.get(),coefficients,full,coefficients,1,0,1<<16,1<<16)<0)
-      throw Error("unavailable_capability","/boundaries/video","cannot normalize source pixel range");
+      throw Error("unavailable_capability",field,"cannot normalize source pixel range");
     picture.measurement_metadata=Json::Object{{"pixel_format",av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame.format))},
       {"range",av_color_range_name(frame.color_range)},{"space",av_color_space_name(frame.colorspace)},
       {"transfer",av_color_transfer_name(frame.color_trc)},{"normalized_range","full RGB 0..255"},
@@ -199,10 +211,20 @@ Json FrameStamp::json() const {
 }
 
 MediaInfo inspect(const std::filesystem::path &path) {
+  return inspect(path,nullptr);
+}
+MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata) {
   auto input=open(path);
   MediaInfo info;
   info.path=std::filesystem::canonical(path);
   info.digest=hash(path);
+  const auto tag=[&](const char *key) -> Json {
+    const auto *entry=av_dict_get(input->metadata,key,nullptr,0);
+    return entry ? Json(entry->value) : Json();
+  };
+  if (format_metadata) *format_metadata=Json::Object{{"format",input->iformat->name},
+      {"duration",input->duration==AV_NOPTS_VALUE ? Json() : Rational(input->duration,AV_TIME_BASE).json()},
+      {"preset",tag("FREEJ_DELIVERY_PRESET")},{"identity_sha256",tag("FREEJ_DELIVERY_IDENTITY")}};
   for (unsigned i=0;i<input->nb_streams;++i) {
     auto *s=input->streams[i]; auto *p=s->codecpar;
     const char *type=av_get_media_type_string(p->codec_type);
@@ -236,9 +258,14 @@ MediaInfo inspect(const std::filesystem::path &path) {
 }
 
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index) {
+  return scan_video(path,index,0);
+}
+std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,std::size_t limit) {
   std::vector<FrameStamp> frames;
   Rational stream_end;
   decode(path,index,std::nullopt,[&](const AVFrame &frame,const AVStream &stream) {
+    if (limit && frames.size()>=limit)
+      throw Error("media_error","/video/duration","decoded frame count exceeds the verification limit");
     if (stream.codecpar->codec_type!=AVMEDIA_TYPE_VIDEO)
       throw Error("invalid_request","/video_stream","selected stream is not video");
     if (frame.pts==AV_NOPTS_VALUE)
@@ -275,6 +302,7 @@ std::string digest_bytes(const std::uint8_t *bytes,std::size_t count) {
   for (auto v:digest) result<<std::hex<<std::setw(2)<<std::setfill('0')<<int(v);
   return result.str();
 }
+std::string digest_file(const std::filesystem::path &path) { return hash(path); }
 std::string digest_pcm(const float *samples,std::size_t count) {
   std::vector<std::uint8_t> bytes(count*4);
   for (std::size_t i=0;i<count;++i) {
@@ -291,6 +319,11 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
                           const std::function<bool()> &cancelled) {
+  return read_picture(path,stream,frames,index,linear,cancelled,false);
+}
+VideoPicture read_picture(const std::filesystem::path &path,int stream,
+                          const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
+                          const std::function<bool()> &cancelled,bool delivery_color) {
   if (index<0 || std::uint64_t(index)>=frames.size())
     throw Error("invalid_request","/frame","source frame is outside decoded source");
   // Start one random-access point before the latest one. Container seek indexes
@@ -301,35 +334,51 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
   VideoPicture picture;
   picture.seek_pts=frames[previous].pts;
   bool found=false;
-  decode(path,stream,linear ? std::nullopt : std::optional<std::int64_t>(picture.seek_pts),[&](const AVFrame &frame,const AVStream &) {
+  decode(path,stream,linear ? std::nullopt : std::optional<std::int64_t>(picture.seek_pts),[&](const AVFrame &frame,const AVStream &info) {
     if (!picture.decoded_count) picture.first_decoded_pts=frame.pts;
     ++picture.decoded_count;
     if (frame.pts!=frames[index].pts) return false;
-    fill_picture(picture,frame,false);
+    fill_picture(picture,frame,delivery_color ? PictureColor::delivery : PictureColor::legacy,info.codecpar);
     found=true; return true;
   },cancelled);
   if (!found) throw Error("media_error","/frame","seek/drain did not reproduce the indexed presentation frame");
   return picture;
 }
-void read_measurement_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
-                              const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
+static void read_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                          PictureColor color,const char *field,
+                          const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
   std::size_t next=0;
   decode(path,stream,std::nullopt,[&](const AVFrame &frame,const AVStream &info) {
     if(next>=frames.size() || frames[next].index!=std::int64_t(next) || frame.pts!=frames[next].pts ||
         !(Rational(info.time_base.num,info.time_base.den)==frames[next].time_base))
-      throw Error("media_error","/boundaries/video","linear decode did not reproduce the indexed presentation clock");
-    VideoPicture picture;fill_picture(picture,frame,true);
+      throw Error("media_error",field,"linear decode did not reproduce the indexed presentation clock");
+    VideoPicture picture;fill_picture(picture,frame,color,color==PictureColor::delivery ? info.codecpar : nullptr);
     picture.first_decoded_pts=frames.front().pts;picture.decoded_count=next+1;
     consume(frames[next],picture);++next;return false;
   });
-  if(next!=frames.size()) throw Error("media_error","/boundaries/video","linear decode ended before the indexed pictures");
+  if(next!=frames.size()) throw Error("media_error",field,"linear decode ended before the indexed pictures");
+}
+void read_measurement_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                              const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
+  read_pictures(path,stream,frames,PictureColor::measurement,"/boundaries/video",consume);
+}
+void read_delivery_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                            bool webm,const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
+  read_pictures(path,stream,frames,webm ? PictureColor::delivery : PictureColor::legacy,"/video",consume);
 }
 
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish) {
+  return read_audio(path,stream,begin,finish,0);
+}
+AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,std::int64_t sample_limit) {
   AudioData audio;
   bool timed=false;
   Rational next;
+  std::int64_t decoded_samples=0;
   decode(path,stream,std::nullopt,[&](const AVFrame &frame,const AVStream &info) {
+    decoded_samples+=frame.nb_samples;
+    if (sample_limit && decoded_samples>sample_limit)
+      throw Error("media_error","/audio/duration","decoded audio exceeds the verification sample limit");
     if (info.codecpar->codec_type!=AVMEDIA_TYPE_AUDIO || frame.sample_rate<=0 ||
         !av_channel_layout_check(&frame.ch_layout))
       throw Error("unavailable_capability","/audio_stream","unsupported audio sample clock/layout");
