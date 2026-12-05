@@ -40,7 +40,10 @@ if [[ ! -f freej/$skill/SKILL.md ]]; then
 fi
 
 # Install the intact tree first so the demo can locate its media and binary.
-mv -nT -- freej "$store/$version"
+if [[ ! -d $store/$version ]]; then
+    # A concurrent installer may publish the same version first.
+    mv -nT -- freej "$store/$version" || [[ -d $store/$version ]] || die "Cannot install at $store/$version."
+fi
 [[ -x $store/$version/bin/freej && -f $store/$version/$skill/SKILL.md ]] || die "Incomplete installation at $store/$version."
 ln -sfnT -- "$store/current/bin/freej" "$prefix/bin/freej"
 ln -sfnT -- "$store/current/$skill" "$skills/freej-edit"
