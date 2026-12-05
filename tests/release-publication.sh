@@ -61,6 +61,26 @@ tar -xzf "$archive" -C extracted
 test "$(cat extracted/freej/VERSION)" = 2.0.1
 extracted/freej/bin/freej -v
 
+# Exercise installation from the exact published tree, including a repeat and a failed download check.
+cat > bin/curl <<'STUB'
+#!/usr/bin/env bash
+set -eu
+file=${!#}
+cp -- "$FIXTURE/packages/${file##*/}" "${file##*/}"
+STUB
+chmod +x bin/curl
+(cd packages && sha256sum freej-linux-amd64-static.tar.gz > SHA256SUMS)
+test_home="$work/home with spaces"
+for _ in 1 2; do
+    env HOME="$test_home" "$scripts/../../install.sh"
+    "$test_home/.local/bin/freej" -v
+    diff -r extracted/freej "$test_home/.local/share/freej/current"
+    cmp extracted/freej/.agents/skills/freej-edit/SKILL.md "$test_home/.agents/skills/freej-edit/SKILL.md"
+done
+sed -i 's/^./x/' packages/SHA256SUMS
+if env HOME="$test_home" "$scripts/../../install.sh"; then exit 1; fi
+"$test_home/.local/bin/freej" -v
+
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 set -eu
