@@ -298,6 +298,7 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
       std::cout<<"       freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json\n";
       std::cout<<"       freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json\n";
+      std::cout<<"       freej edit schema [NAME] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
@@ -307,6 +308,25 @@ int cli(int argc,char **argv) {
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
+      return 0;
+    }
+    if (std::string(argv[1]) == "schema") {
+      static constexpr struct { const char *name; const char *document; } schemas[] = {
+#include "editor-schemas.inc"
+      };
+      if ((argc != 3 && argc != 4) || std::string(argv[argc-1]) != "--json")
+        invalid("/arguments", "expected schema [NAME] --json");
+      Json::Array names;
+      for (const auto &schema : schemas) {
+        if (argc == 4 && argv[2] == std::string(schema.name)) {
+          std::cout << Json(Json::Object{{"ok", true}, {"name", schema.name},
+                        {"schema", Json::parse(schema.document)}}).dump() << '\n';
+          return 0;
+        }
+        names.emplace_back(schema.name);
+      }
+      if (argc == 4) invalid("/name", "unknown schema; list names with freej edit schema --json");
+      std::cout << Json(Json::Object{{"ok", true}, {"names", std::move(names)}}).dump() << '\n';
       return 0;
     }
     if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {

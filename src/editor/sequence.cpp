@@ -266,8 +266,13 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   std::stable_sort(p.clips.begin(),p.clips.end(),[&](const auto &a,const auto &b){return tracks.at(a.track).second<tracks.at(b.track).second;});
   // Keep the legacy metadata anchor for encoder color tags; no implicit audio link.
   auto video=std::find_if(p.clips.begin(),p.clips.end(),[](const auto &c){return c.kind=="video";});
-  if(video==p.clips.end()) bad("/clips","a sequence requires a video clip");
-  p.source=video->source; p.video_stream=video->stream;
+  if (p.clips.empty()) bad("/clips","a sequence requires at least one clip");
+  if (video != p.clips.end()) {
+    p.source = video->source;
+    p.video_stream = video->stream;
+  } else {
+    p.source = p.clips.front().source;
+  }
   load_mix(p);
   load_titles(p);
   load_effects(p);

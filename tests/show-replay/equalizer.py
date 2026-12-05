@@ -41,6 +41,11 @@ for (var i = 0; i < {calls}; ++i) {{
     bang.frame();
     var values = [];
     for (var b = 0; b < 16; ++b) values.push(audio.get_harmonic(b));
+    var snapshot = audio.get_harmonics();
+    if (snapshot.length !== 16 || snapshot.some((v, i) => v !== values[i]))
+        throw new Error("FFT snapshot differs from the individual bands");
+    snapshot[0] = -999;
+    if (audio.get_harmonic(0) !== values[0]) throw new Error("snapshot aliases native storage");
     values.push(audio.get_harmonic(-1), audio.get_harmonic(16));
     values.push(params.PhaseIncrement, params.ZoomRate);
     echo("equalizer: values " + values.join(","));

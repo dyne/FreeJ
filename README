@@ -212,3 +212,10 @@ You should have  received a copy of the GNU  Public License along with
 this source  code; if not,  write to: Free Software  Foundation, Inc.,
 675 Mass Ave, Cambridge, MA 02139, USA.
 
+
+Agent-assisted editing
+----------------------
+
+See .agents/skills/freej-edit/SKILL.md for the headless editing workflow,
+Python recipes and live JavaScript controls. Run freej edit --help for the
+commands supported by your installed binary.

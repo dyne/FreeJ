@@ -23,6 +23,8 @@ printf '%s\n' "$version" > "$runtime/VERSION"
 cp -a -- "$docs/scripts/javascript/examples" "$runtime/examples/javascript"
 cp -a -- "$docs/scripts/javascript/lib" "$runtime/examples/lib"
 cp -a -- "$docs/editor/demo" "$runtime/examples/interview"
+mkdir -p -- "$runtime/.agents/skills"
+cp -a -- "$docs/skills/freej-edit" "$runtime/.agents/skills/"
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
 rm -f -- "$runtime/licenses/spidermonkey/"{engine.lock,native-stack-static.patch,sourcestamp.txt}

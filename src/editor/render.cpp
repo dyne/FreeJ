@@ -281,18 +281,26 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
   const auto *audio_codec=avcodec_find_encoder_by_name(webm ? "libopus" : "pcm_f32le");
   const char *format_name=webm ? "webm" : "matroska";
   auto final=destination(p,output);
-  const auto &source=p.source.streams[p.video_stream];
-  if (!p.sequence && (number(source.at("width"))!=p.width || number(source.at("height"))!=p.height))
-    throw Error("unavailable_capability","/canvas","reference extraction requires the source dimensions");
-  const auto &aspect=source.at("sample_aspect");
-  if (!webm && !p.sequence && ((number(aspect.at("num"))>0 && number(aspect.at("num"))!=number(aspect.at("den"))) ||
-      (!source.at("rotation_degrees").null() && std::get<double>(source.at("rotation_degrees").value)!=0)))
-    throw Error("unavailable_capability","/canvas","reference extraction requires square pixels without rotation");
-  auto format=av_get_pix_fmt(text(source.at("pixel_format")).c_str());
-  const auto *description=av_pix_fmt_desc_get(format);
-  if (!description || description->comp[0].depth>8 ||
-      text(source.at("color").at("transfer"))=="smpte2084" || text(source.at("color").at("transfer"))=="arib-std-b67")
-    throw Error("unavailable_capability","/assets/0/path","reference extraction supports 8-bit SDR sources");
+  auto primaries=settings.primaries;
+  auto transfer=settings.transfer;
+  if (p.video_stream>=0) {
+    const auto &source=p.source.streams[p.video_stream];
+    if (!p.sequence && (number(source.at("width"))!=p.width || number(source.at("height"))!=p.height))
+      throw Error("unavailable_capability","/canvas","reference extraction requires the source dimensions");
+    const auto &aspect=source.at("sample_aspect");
+    if (!webm && !p.sequence && ((number(aspect.at("num"))>0 && number(aspect.at("num"))!=number(aspect.at("den"))) ||
+        (!source.at("rotation_degrees").null() && std::get<double>(source.at("rotation_degrees").value)!=0)))
+      throw Error("unavailable_capability","/canvas","reference extraction requires square pixels without rotation");
+    auto format=av_get_pix_fmt(text(source.at("pixel_format")).c_str());
+    const auto *description=av_pix_fmt_desc_get(format);
+    if (!description || description->comp[0].depth>8 ||
+        text(source.at("color").at("transfer"))=="smpte2084" || text(source.at("color").at("transfer"))=="arib-std-b67")
+      throw Error("unavailable_capability","/assets/0/path","reference extraction supports 8-bit SDR sources");
+    primaries=static_cast<AVColorPrimaries>(av_color_primaries_from_name(text(source.at("color").at("primaries")).c_str()));
+    transfer=static_cast<AVColorTransferCharacteristic>(av_color_transfer_from_name(text(source.at("color").at("transfer")).c_str()));
+    if (int(primaries)<0) primaries=AVCOL_PRI_UNSPECIFIED;
+    if (int(transfer)<0) transfer=AVCOL_TRC_UNSPECIFIED;
+  }
   const AVRational clock=reference_clock(p);
   if ((last.end-last.begin)<Rational(1,1000))
     throw Error("unavailable_capability","/clips/0/range","final picture interval is shorter than the Matroska timestamp precision");
@@ -331,10 +339,8 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
   vc->sample_aspect_ratio={int(settings.sample_aspect.num),int(settings.sample_aspect.den)};
   vc->color_range=webm ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
   vc->colorspace=webm ? AVCOL_SPC_BT709 : AVCOL_SPC_RGB;
-  vc->color_primaries=static_cast<AVColorPrimaries>(av_color_primaries_from_name(text(source.at("color").at("primaries")).c_str()));
-  vc->color_trc=static_cast<AVColorTransferCharacteristic>(av_color_transfer_from_name(text(source.at("color").at("transfer")).c_str()));
-  if (int(vc->color_primaries)<0) vc->color_primaries=AVCOL_PRI_UNSPECIFIED;
-  if (int(vc->color_trc)<0) vc->color_trc=AVCOL_TRC_UNSPECIFIED;
+  vc->color_primaries=primaries;
+  vc->color_trc=transfer;
   vc->thread_count=1; vc->flags|=AV_CODEC_FLAG_BITEXACT;
   if (webm) {
     vc->color_primaries=settings.primaries; vc->color_trc=settings.transfer;

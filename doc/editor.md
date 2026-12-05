@@ -23,6 +23,22 @@ creates a lossless A/V artifact for the project's declared interval. Trim that
 interval to make a short preview. Results identify the command and scheduler.
 An explicit `live` scheduler is rejected before the project or output is opened.
 
+## Agent and scripting entry points
+
+Use the [FreeJ edit skill](../.agents/skills/freej-edit/SKILL.md) to create a
+sequence from local media, automate effects and audition cuts. The static release
+includes it in `.agents/skills/freej-edit` inside the extracted directory.
+To use it in another agent workspace, copy the complete skill folder into
+that workspace’s skills directory and put the FreeJ binary on PATH.
+A normal installation places it in `share/doc/freej/skills/freej-edit`.
+
+Run `freej edit schema --json` to list the built-in contract names or
+`freej edit schema sequence --json` to retrieve a JSON Schema in the
+`schema` result field. These contracts come from the same source documents as
+the SDK. Validate the actual project to check its media, timing and installed
+providers. The skill's Python helper exposes all JSON editor commands and
+preserves structured errors for caller-side recovery.
+
 ## Shareable SDR delivery
 
 The installed `editor/demo` directory contains a two-revision interview
@@ -294,7 +310,9 @@ independent of picture clips: separate source trims and rational `at` placements
 express J/L cuts without altering media. Times use seconds on the original source
 clock; video also accepts presentation-order frame ranges. All intervals are
 half-open. The project begins at zero and ends at the latest clip end. Gaps are
-opaque black and silent. The output sample grid starts at zero.
+opaque black and silent. The output sample grid starts at zero. A sequence containing only audio clips
+renders the declared canvas as black. Titles and visual effects can use this
+canvas, and the audio clips determine its duration.
 
 Tracks compose bottom to top in array order. Within a track, clips compose in
 document order, with later entries on top. At each output tick, video holds the

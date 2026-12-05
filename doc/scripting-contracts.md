@@ -35,6 +35,11 @@ view the scene on a supported display. FreeJ's scripted startup quit
 returns process status 1. In a release package the same file is under
 `share/doc/freej/scripts/javascript/examples/modern-show.js`.
 
+For a live music response, call `audio.fft()` once per update and then
+`const bands = audio.get_harmonics()`. The array contains independent copies
+of the 16 values returned by `audio.get_harmonic(i)` for indices 0 through 15.
+Reading it preserves the current smoothing state.
+
 ### Promise checkpoints
 
 FreeJ takes a checkpoint after the outer script evaluation and on frame
