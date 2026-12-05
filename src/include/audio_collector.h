@@ -37,6 +37,8 @@ public:
 
   int bins() const { return m_FFTLength / 2 + 1; }
   void Impulse2Freq(float *imp, float *out);
+  // Full complex magnitude for offline consumers; legacy real output is unchanged.
+  void Impulse2Magnitude(float *imp, float *out);
 
 private:
   const int m_FFTLength;

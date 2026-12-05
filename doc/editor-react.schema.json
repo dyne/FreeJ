@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-react.schema.json",
+  "title": "Deterministic numeric control from a named PCM tap",
+  "type": "object", "additionalProperties": false,
+  "required": ["id","target","tap","feature","analysis","gain","bias","min","max","attack","release"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1}, "tap": {"type": "string", "minLength": 1},
+    "target": {"type": "object", "additionalProperties": false, "required": ["kind","id","parameter"],
+      "properties": {"kind": {"enum": ["clip","title","effect"]}, "id": {"type": "string", "minLength": 1},
+        "parameter": {"type": "string", "minLength": 1}}},
+    "feature": {"type": "string", "pattern": "^(rms|peak|onset_strength|band:.+)$"},
+    "analysis": {"$ref": "editor-analysis.schema.json"},
+    "gain": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+    "bias": {"type": "number"}, "min": {"type": "number"}, "max": {"type": "number"},
+    "attack": {"$ref": "editor-control.schema.json#/$defs/time"},
+    "release": {"$ref": "editor-control.schema.json#/$defs/time"}
+  },
+  "$comment": "CLI checks global ID uniqueness, known taps/bands/targets, min <= max within target domain and bias within domain. Permitted targets: video clip opacity/x/y/scale, title scale multiplier, installed numeric effect parameter IDs. Duplicate targets and targets with explicit automation are rejected."
+}

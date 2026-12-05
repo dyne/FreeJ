@@ -4,6 +4,12 @@
 #include "../engine/composition_tick.h"
 class Filter;
 namespace freej_edit {
+struct AudioTrack {
+  std::string id, replace, sidechain;
+  double gain=1, threshold=0.1, reduction=0.25;
+  bool mute=false;
+  Rational delay, attack, release;
+};
 struct AutomationKey { Rational at; Json value; };
 struct Automation { Json value; std::string interpolation; std::vector<AutomationKey> keys; };
 struct Effect {
@@ -32,6 +38,7 @@ struct Title {
   int x=0,y=0,width=0,height=0;
   std::vector<std::uint32_t> pixels;
   Json metadata;
+  std::map<std::string,Automation> controls;
 };
 struct Project {
   bool sequence=false;
@@ -39,6 +46,9 @@ struct Project {
   std::vector<SequenceClip> clips;
   std::vector<Title> titles;
   std::vector<Effect> effects;
+  std::vector<AudioTrack> audio_tracks;
+  double master_gain=1;
+  Json::Array reactions;
   Json document;
   MediaInfo source;
   std::vector<FrameStamp> frames;

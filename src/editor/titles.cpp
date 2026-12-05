@@ -1,8 +1,10 @@
 #include "render.h"
+#include "analysis.h"
 #include "../include/text_layout.h"
 #include <config.h>
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <regex>
@@ -158,7 +160,9 @@ void load_titles(Project &p) {
   }
 }
 Json title_report(const Project &p) {Json::Array out;for(auto &c:p.titles) out.push_back(c.metadata);return out;}
-Json title_explain(const Project &p,Rational t) {Json::Array out;for(auto &c:p.titles) if(!(t<c.begin) && t<c.end) out.push_back(c.metadata);return out;}
+Json title_explain(const Project &p,Rational t) {Json::Array out;for(auto &c:p.titles) if(!(t<c.begin) && t<c.end) {
+  auto report=c.metadata;if(!c.controls.empty()) std::get<Json::Object>(report.value)["audio_scale"]=title_control(c,t);out.push_back(report);
+}return out;}
 
 namespace {
 class TitleSource final : public freej_engine::CompositionSource {
@@ -170,11 +174,13 @@ class TitleSource final : public freej_engine::CompositionSource {
     for(auto &c:p_.titles) {
       if(r.begin<c.begin || !(r.begin<c.end)) continue;
       if(!out) out=std::make_shared<freej_engine::Frame>(*input);
-      int left=std::max(0,c.x),top=std::max(0,c.y),right=std::min(p_.width,c.x+c.width),bottom=std::min(p_.height,c.y+c.height);
+      const auto scale=title_control(c,r.begin);
+      int left=std::max(0,c.x),top=std::max(0,c.y),right=std::min(p_.width,c.x+int(std::ceil(c.width*scale))),bottom=std::min(p_.height,c.y+int(std::ceil(c.height*scale)));
       for(int y=top;y<bottom;++y) {
         if(check && y%64==0) check();
         for(int x=left;x<right;++x) {
-          auto src=c.pixels[std::size_t(y-c.y)*c.width+x-c.x];
+          int sx=std::min(c.width-1,int((x-c.x+0.5)/scale)),sy=std::min(c.height-1,int((y-c.y+0.5)/scale));
+          auto src=c.pixels[std::size_t(sy)*c.width+sx];
           auto rgba=((src&0xffffff)<<8)|(src>>24);
           over(out->pixels[std::size_t(y)*p_.width+x],rgba);
         }

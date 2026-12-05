@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-analysis.schema.json",
+  "title": "Offline file PCM feature settings",
+  "type": "object", "additionalProperties": false,
+  "properties": {
+    "window": {"type": "integer", "enum": [64,128,256,512,1024,2048,4096,8192]},
+    "hop": {"type": "integer", "minimum": 1, "maximum": 8192},
+    "channel_mix": {"enum": ["mean", "left", "right"]},
+    "onset_threshold": {"type": "number", "minimum": 0.000001, "maximum": 16},
+    "bands": {"type": "array", "maxItems": 32, "items": {
+      "type": "object", "additionalProperties": false, "required": ["name", "low_hz", "high_hz"],
+      "properties": {"name": {"type": "string", "minLength": 1},
+        "low_hz": {"type": "number", "minimum": 0}, "high_hz": {"type": "number", "minimum": 0}}
+    }}
+  },
+  "$comment": "Defaults window=1024, hop=window/4, channel_mix=mean, onset_threshold=.02; bands bass 20..250, mid 250..2000, high 2000..Nyquist. CLI validates hop <= window, unique names, increasing bounds <= Nyquist and actual right-channel presence."
+}

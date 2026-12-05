@@ -1,4 +1,6 @@
 #include "render.h"
+#include "mix.h"
+#include "analysis.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -18,7 +20,8 @@ void fields(const Json &v,const std::string &path,std::initializer_list<const ch
   if (!obj) bad(path,"expected an object");
   for (const auto &[k,value]:*obj) {
     (void)value;
-    bool optional=(path.empty() && (k=="titles" || k=="effects")) || (path.ends_with("/transform") && k=="controls");
+    bool optional=(path.empty() && (k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache")) || (path.ends_with("/transform") && k=="controls") ||
+        (path.starts_with("/tracks/") && k=="mix") || (path=="/audio" && k=="master_gain");
     if (!optional && std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
   }
   for (const auto *key:keys) if (!v.has(key)) bad(path+"/"+key,"required field is missing");
@@ -75,18 +78,7 @@ Json handles(const SequenceClip &c) {
 
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
-  explicit SequenceSource(const Project &p):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),audio_(p.clips.size()) {
-    for (std::size_t n=0;n<p.clips.size();++n) {
-      const auto &c=p.clips[n];
-      if (c.kind=="audio") {
-        audio_[n]=read_audio(c.source.path,c.stream,c.begin-Rational(1,p.sample_rate),c.end);
-        const auto &data=audio_[n];
-        // A declared trim is a handle, never an implicit pad beyond the source.
-        if (!data.has_samples || c.begin<data.origin || data.end<c.end)
-          bad("/clips/"+std::to_string(n)+"/range","audio trim exceeds decoded source handles");
-      }
-    }
-  }
+  explicit SequenceSource(const Project &p):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),mix_(p) {}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override { return {r.frame,r.begin,{}}; }
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &) override {
     return picture(r,{});
@@ -103,30 +95,11 @@ public:
     auto count=r.end_sample-r.first_sample;
     if (std::uint64_t(count)>std::numeric_limits<std::size_t>::max()/result.channels)
       throw Error("unavailable_capability","/audio","PCM span exceeds addressable storage");
-    result.samples.resize(std::size_t(count)*result.channels,0.0f);
-    for (std::size_t n=0;n<p_.clips.size();++n) {
-      const auto &c=p_.clips[n]; if (c.kind!="audio") continue;
-      const auto first=std::max(r.first_sample,ceiling(c.at*Rational(p_.sample_rate)));
-      const auto end=std::min(r.end_sample,ceiling((c.at+duration(c))*Rational(p_.sample_rate)));
-      std::size_t b=0;
-      for (auto i=first;i<end;++i) {
-        if ((i-first)%4096==0) control.checkpoint();
-        const auto output=Rational(i,p_.sample_rate),source=c.begin+output-c.at;
-        while (b<audio_[n].blocks.size() && !(source<audio_[n].blocks[b].begin+
-            Rational(audio_[n].blocks[b].count(),p_.sample_rate))) ++b;
-        if (b==audio_[n].blocks.size() || source<audio_[n].blocks[b].begin) continue; // timestamped source silence
-        const auto &block=audio_[n].blocks[b];
-        if (block.channels!=result.channels || block.sample_rate!=p_.sample_rate)
-          throw Error("unavailable_capability","/audio","PCM geometry changed");
-        // Zero-order sample hold: choose the sample interval containing source time.
-        auto position=(source-block.begin)*Rational(p_.sample_rate);
-        auto sample=position.num/position.den;
-        auto gain=float(real(weight(c,output)));
-        for (int channel=0;channel<result.channels;++channel)
-          result.samples[std::size_t(i-r.first_sample)*result.channels+channel]+=
-              block.samples[std::size_t(sample)*result.channels+channel]*gain;
-      }
-    }
+    control.checkpoint();
+    const auto &pcm=mix_.tap("master",[&]{control.checkpoint();});
+    result.samples.assign(pcm.begin()+std::size_t(r.first_sample)*result.channels,
+        pcm.begin()+std::size_t(r.end_sample)*result.channels);
+    control.checkpoint();
     return result;
   }
 private:
@@ -182,7 +155,7 @@ private:
   const Project &p_;
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
-  std::vector<AudioData> audio_;
+  AudioMix mix_;
 };
 }
 
@@ -249,8 +222,6 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     if (duration(c)<c.fade_in+c.fade_out) bad(f+"/fade_in","transitions exceed available trimmed handles");
     if (c.kind=="audio") {
       if (!v.at("transform").null()) bad(f+"/transform","audio transform must be null");
-      if (num(stream.at("sample_rate"),f)!=p.sample_rate || num(stream.at("channels"),f)!=channels)
-        throw Error("unavailable_capability",f+"/stream","sequence audio requires common source sample rate and channel count");
       auto data=read_audio(c.source.path,c.stream,c.begin,c.end);
       if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
       c.available_begin=data.origin; c.available_end=data.end;
@@ -290,8 +261,10 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   auto video=std::find_if(p.clips.begin(),p.clips.end(),[](const auto &c){return c.kind=="video";});
   if(video==p.clips.end()) bad("/clips","a sequence requires a video clip");
   p.source=video->source; p.video_stream=video->stream;
+  load_mix(p);
   load_titles(p);
   load_effects(p);
+  load_reactions(p);
   return p;
 }
 
@@ -302,7 +275,8 @@ Json sequence_report(const Project &p) {
   return Json::Object{{"ok",true},{"version",2},{"project",p.document},{"resolved",Json::Object{
       {"sources",std::move(sources)},{"titles",title_report(p)},{"effects",effect_explain(p,{})},{"output_frame_count",p.output_count()},
       {"output_sample_count",p.sample_at(p.finish)},{"duration",p.finish.json()},
-      {"sampling","picture interval hold; nearest pixel center; PCM zero-order hold"},
+      {"sampling","picture interval hold; nearest pixel center; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
+      {"audio_reactions",p.reactions},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}}}};
 }
 Json sequence_explain(const Project &p,std::int64_t index) {
@@ -314,17 +288,22 @@ Json sequence_explain(const Project &p,std::int64_t index) {
         {"controls",Json::Object{{"opacity",clip_control(c,"opacity",r.begin,1)},{"x",clip_control(c,"x",r.begin,0)},
           {"y",clip_control(c,"y",r.begin,0)},{"scale",clip_control(c,"scale",r.begin,1)}}},{"handles",handles(c)}});
     if (c.kind=="audio") {
-      auto first=std::max(r.first_sample,ceiling(c.at*Rational(p.sample_rate)));
-      auto end=std::min(r.end_sample,ceiling((c.at+duration(c))*Rational(p.sample_rate)));
+      const auto &track=*std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
+      auto at=c.at+track.delay;
+      auto first=std::max(r.first_sample,ceiling(at*Rational(p.sample_rate)));
+      auto end=std::min(r.end_sample,ceiling((at+duration(c))*Rational(p.sample_rate)));
       if (first<end) audio.emplace_back(Json::Object{{"source",identity(c)},{"output_first_sample",first},{"output_end_sample",end},
-          {"source_begin",(c.begin+Rational(first,p.sample_rate)-c.at).json()},
-          {"gain_first",weight(c,Rational(first,p.sample_rate)).json()},
-          {"gain_last",weight(c,Rational(end-1,p.sample_rate)).json()},{"handles",handles(c)}});
+          {"source_begin",(c.begin+Rational(first,p.sample_rate)-at).json()},
+          {"gain_first",weight(c,Rational(first,p.sample_rate)-track.delay).json()},
+          {"gain_last",weight(c,Rational(end-1,p.sample_rate)-track.delay).json()},{"handles",handles(c)},
+          {"track_gain",track.gain},{"mute",track.mute},{"delay",track.delay.json()},
+          {"sidechain",track.sidechain.empty() ? Json():Json(track.sidechain)}});
     }
   }
   return Json::Object{{"ok",true},{"version",2},{"frame",index},{"output",Json::Object{{"begin",r.begin.json()},
       {"end",r.end.json()},{"first_sample",r.first_sample},{"end_sample",r.end_sample},{"frame_count",p.output_count()}}},
-      {"video",std::move(video)},{"audio",std::move(audio)},{"titles",title_explain(p,r.begin)},{"effects",effect_explain(p,r.begin)}};
+      {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(p,r.begin)},{"effects",effect_explain(p,r.begin)},
+      {"audio_reactions",reaction_explain(p,r.begin)}};
 }
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p) {return std::make_shared<SequenceSource>(p);}
 }
