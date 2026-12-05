@@ -145,12 +145,13 @@ jobs:
           packages="$RUNNER_TEMP/packages"
           mkdir "$packages"
           name="freej-$FREEJ_BUILD_VERSION"
-          variant=$PROFILE
           if [[ $PROFILE == compatibility ]]; then
-            variant=shared
             cp "$FREEJ_CI_WORK/trial/$name.tar.gz" "$packages/"
+            cp "$FREEJ_CI_EVIDENCE/stage.tar.gz" "$packages/$name-linux-amd64-shared.tar.gz"
+          else
+            trial="$FREEJ_CI_WORK/trial"
+            bash .github/scripts/package-static-runtime.sh "$FREEJ_BUILD_VERSION" "$trial/stage$trial/install" "$packages"
           fi
-          cp "$FREEJ_CI_EVIDENCE/stage.tar.gz" "$packages/$name-linux-amd64-$variant.tar.gz"
       - name: Save release packages for this run
         if: inputs.package_release
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

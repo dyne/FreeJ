@@ -22,6 +22,10 @@ native jobs, frei0r frame comparison and WebAssembly probe pass, the publish
 job downloads the packages from that run, generates SHA-256 checksums, and
 publishes a release tagged at the tested SHA. The source tarball records its
 version for builds outside Git. The libfreej SOVERSION is tracked separately.
+The static release asset, `freej-linux-amd64-static.tar.gz`, packages the
+tested CLI, script examples and licenses under `freej/`. Its `VERSION` file
+and compiled CLI report the release version. The CI stage archive contains
+the full static development install.
 
 GitHub generates the PR and contributor notes from the previous tag. The
 release also lists commits made directly on master and links the CI results.

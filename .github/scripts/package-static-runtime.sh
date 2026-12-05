@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+version=${1:?expected release version}
+stage=${2:?expected staged install prefix}
+packages=${3:?expected output directory}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+docs=$stage/share/doc/freej
+pc=$stage/lib/pkgconfig/freej.pc
+grep -Fxq 'profile=static' "$pc"
+grep -Fxq "Version: $version" "$pc"
+
+work=$(mktemp -d)
+trap 'rm -r -- "$work"' EXIT
+runtime=$work/freej
+mkdir -p -- "$runtime/bin" "$runtime/examples" "$runtime/licenses/spidermonkey"
+install -m 755 -- "$stage/bin/freej" "$runtime/bin/freej"
+reported_version=$("$runtime/bin/freej" -v 2>&1)
+grep -Fq "freej version $version   " <<< "$reported_version"
+printf '%s\n' "$version" > "$runtime/VERSION"
+
+cp -a -- "$docs/scripts/javascript/examples" "$runtime/examples/javascript"
+cp -a -- "$docs/scripts/javascript/lib" "$runtime/examples/lib"
+cp -a -- "$docs/editor/demo" "$runtime/examples/interview"
+cp -- "$docs/COPYING" "$runtime/licenses/"
+cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
+rm -f -- "$runtime/licenses/spidermonkey/"{engine.lock,native-stack-static.patch,sourcestamp.txt}
+
+tar -C "$work" -czf "$packages/freej-linux-amd64-static.tar.gz" freej
