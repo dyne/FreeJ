@@ -1,0 +1,59 @@
+#ifndef FREEJ_EDITOR_MEDIA_H
+#define FREEJ_EDITOR_MEDIA_H
+#include "json.h"
+#include <filesystem>
+
+namespace freej_edit {
+struct Rational {
+  std::int64_t num=0, den=1;
+  Rational(std::int64_t n=0, std::int64_t d=1);
+  Json json() const { return Json::Object{{"num",num},{"den",den}}; }
+};
+Rational operator+(Rational a, Rational b);
+Rational operator-(Rational a, Rational b);
+Rational operator*(Rational a, Rational b);
+bool operator<(Rational a, Rational b);
+bool operator==(Rational a, Rational b);
+std::int64_t ceiling(Rational value);
+
+struct FrameStamp {
+  std::int64_t index=0, pts=0, duration=0;
+  Rational time_base, begin, end;
+  bool key_frame=false;
+  Json json() const;
+};
+struct VideoPicture {
+  std::vector<std::uint8_t> rgb;
+  int width=0, height=0;
+  std::int64_t seek_pts=0, first_decoded_pts=0, decoded_count=0;
+};
+struct AudioBlock {
+  std::int64_t pts=0, offset=0;
+  Rational time_base, begin;
+  int sample_rate=0, channels=0;
+  std::vector<float> samples; // Interleaved source-rate PCM, after codec priming/discard.
+  std::int64_t count() const { return samples.size()/channels; }
+};
+struct AudioData {
+  std::vector<AudioBlock> blocks;
+  Rational origin, end;
+  bool has_samples=false;
+  std::int64_t leading_discard=0, trailing_discard=0;
+};
+struct MediaInfo {
+  std::filesystem::path path;
+  std::string digest;
+  Json::Array streams;
+  int first_video=-1;
+};
+MediaInfo inspect(const std::filesystem::path &path);
+std::vector<FrameStamp> scan_video(const std::filesystem::path &path, int stream);
+VideoPicture read_picture(const std::filesystem::path &path,int stream,
+                          const std::vector<FrameStamp> &frames,std::int64_t index,bool linear=false);
+AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end);
+std::string digest_bytes(const std::uint8_t *bytes,std::size_t count);
+std::string digest_pcm(const float *samples,std::size_t count);
+Json probe(const std::filesystem::path &path, int stream=-1,
+           std::int64_t first=-1, std::int64_t end=-1);
+}
+#endif

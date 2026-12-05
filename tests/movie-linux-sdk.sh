@@ -24,8 +24,15 @@ if [[ $1 == static ]]; then
     linkage=(--enable-static --disable-shared)
 fi
 cd build
+compiler=${CC:-cc}
+compiler_args=("--cc=$compiler" "--ld=$compiler")
+if command -v ccache >/dev/null && [[ $compiler != *ccache* ]]; then
+    compiler_args=("--cc=ccache $compiler" "--ld=$compiler")
+fi
 ../source/configure --prefix="$work/sdk" --enable-pic "${linkage[@]}" \
+    "${compiler_args[@]}" \
     --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-x86asm \
-    --disable-encoders --disable-muxers --disable-avdevice --disable-avfilter --disable-postproc
+    --disable-encoders --disable-muxers --disable-avdevice --disable-avfilter --disable-postproc \
+    --enable-encoder=ffv1,pcm_f32le --enable-muxer=matroska
 make -j"${FREEJ_CI_JOBS:-4}"
 make install

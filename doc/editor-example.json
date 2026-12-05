@@ -1,0 +1,12 @@
+{
+  "format": "freej-edit",
+  "version": 1,
+  "id": "interview-edit",
+  "revision": 1,
+  "assets": [{"id": "interview", "path": "interview.mov"}],
+  "tracks": [{"id": "picture", "kind": "video"}],
+  "clips": [{"id": "answer", "asset": "interview", "track": "picture", "video_stream": 0, "audio_stream": 1, "range": {"unit": "frames", "start": 100, "end": 150}}],
+  "canvas": {"width": 1920, "height": 1080},
+  "cadence": {"num": 25, "den": 1},
+  "audio": {"sample_rate": 48000}
+}

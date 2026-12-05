@@ -144,7 +144,10 @@ source lock and patch ship under `share/doc/freej/spidermonkey`.
 Both profiles use [FFmpeg 7.1.5](https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz)
 for movie decoding. The [movie SDK lock](../tests/movie-linux-sdk.lock)
 pins the release source and the recipe builds the decoder and native
-demuxer libraries. The historical FFmpeg 0.8.15 SDK remains available for
+demuxer libraries, plus only the FFV1/float32 PCM encoders and Matroska muxer for
+[headless reference extraction](editor.md). Programs and avfilter remain
+disabled. Both profiles provide this same reference export subset.
+The historical FFmpeg 0.8.15 SDK remains available for
 reproducing the reference observations.
 
 Both Linux profiles use SDL 3.4.20, SDL3_image 3.4.8 and SDL3_ttf 3.2.2

@@ -3,6 +3,10 @@ set_target_properties(freej_movie_decoder PROPERTIES POSITION_INDEPENDENT_CODE O
 target_include_directories(freej_movie_decoder PRIVATE include "${PROJECT_BINARY_DIR}")
 target_link_libraries(freej_movie_decoder PRIVATE freej_dependencies)
 
+add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/render.cpp)
+set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(freej_editor PRIVATE freej_dependencies)
+
 if(FREEJ_STRICT_STATIC)
     set(engine_library_type STATIC)
 else()
@@ -42,7 +46,7 @@ target_compile_definitions(libfreej PUBLIC
 add_dependencies(libfreej freej_mozjs)
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
-    PRIVATE freej_ccvt freej_slw freej_sdl_gfx freej_movie_decoder)
+    PRIVATE freej_ccvt freej_slw freej_sdl_gfx freej_movie_decoder freej_editor)
 
 if(FREEJ_STRICT_STATIC)
     target_sources(libfreej PRIVATE static_loader.cpp)

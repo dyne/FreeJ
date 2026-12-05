@@ -20,6 +20,7 @@
  */
 
 #include <config.h>
+#include "editor/project.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,7 @@
 
 static const char *help =
 " .  Usage: freej [options] [layers]\n"
+" .         freej edit --help   headless local editing commands\n"
 " .\n"
 " .   -h   print this help\n"
 " .   -v   version information\n"
@@ -309,6 +311,8 @@ int scripts(char *path) {
 //[js]
 
 int main (int argc, char **argv) {
+  if (argc > 1 && strcmp(argv[1], "edit") == 0)
+    return freej_edit::cli(argc - 1, argv + 1);
   ConsoleController *con = NULL;
   
   try {

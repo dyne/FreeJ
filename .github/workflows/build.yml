@@ -85,7 +85,7 @@ jobs:
             libxcursor-dev libxfixes-dev libxss-dev libgl-dev libglu1-mesa-dev \
             libpng-dev libjpeg-dev libtiff-dev libwebp-dev libssl-dev libbz2-dev zlib1g-dev \
             libsndio-dev libtiff6 libgd3 libshout3 libtheoradec1 libtheoraenc1 \
-            xvfb
+            xvfb ffmpeg
           mkdir -p /tmp/freej-ci
           dpkg-query -W > /tmp/freej-ci/packages.txt
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
