@@ -138,6 +138,8 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
     if (std::filesystem::equivalent(final,p.source.path,ec) ||
         std::filesystem::equivalent(final,p.project_path,ec))
       throw Error("invalid_request","/output","output must not replace the source asset or saved project");
+    for (const auto &clip:p.clips) if (std::filesystem::equivalent(final,clip.source.path,ec))
+      throw Error("invalid_request","/output","output must not replace a sequence source asset");
   }
   return final;
 }
@@ -231,26 +233,36 @@ struct Signals {
 }
 
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project) {
+  if (project.sequence) return sequence_source(project);
   auto audio=std::make_shared<AudioData>();
   if (project.audio_stream>=0) *audio=read_audio(project.source.path,project.audio_stream,project.begin,project.finish);
   return project_source(project,std::move(audio));
 }
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project,std::shared_ptr<const AudioData> audio) {
+  if (project.sequence) return sequence_source(project);
   return std::make_shared<ProjectSource>(project,std::move(audio));
 }
 
 Json render(const Project &p,const std::filesystem::path &output,const std::function<bool()> &cancelled) {
+  return render_range(p,output,0,p.output_count(),cancelled);
+}
+Json render_range(const Project &p,const std::filesystem::path &output,std::int64_t first,std::int64_t end,
+                  const std::function<bool()> &cancelled) {
+  if (first<0 || end<=first || p.output_count()<end)
+    throw Error("invalid_request","/frames","render interval is outside the project");
+  const auto initial=p.request(first),last=p.request(end-1);
+  const bool has_audio=p.sequence ? p.audio_channels>0 : p.audio_stream>=0;
   const auto *video_codec=avcodec_find_encoder(AV_CODEC_ID_FFV1);
   const auto *audio_codec=avcodec_find_encoder(AV_CODEC_ID_PCM_F32LE);
-  if (!video_codec || (p.audio_stream>=0 && !audio_codec) || !av_guess_format("matroska",nullptr,nullptr))
+  if (!video_codec || (has_audio && !audio_codec) || !av_guess_format("matroska",nullptr,nullptr))
     throw Error("unavailable_capability","/output","this SDK lacks the Matroska/FFV1/PCM reference export capability");
   auto final=destination(p,output);
   const auto &source=p.source.streams[p.video_stream];
-  if (number(source.at("width"))!=p.width || number(source.at("height"))!=p.height)
+  if (!p.sequence && (number(source.at("width"))!=p.width || number(source.at("height"))!=p.height))
     throw Error("unavailable_capability","/canvas","reference extraction requires the source dimensions");
   const auto &aspect=source.at("sample_aspect");
-  if ((number(aspect.at("num"))>0 && number(aspect.at("num"))!=number(aspect.at("den"))) ||
-      (!source.at("rotation_degrees").null() && std::get<double>(source.at("rotation_degrees").value)!=0))
+  if (!p.sequence && ((number(aspect.at("num"))>0 && number(aspect.at("num"))!=number(aspect.at("den"))) ||
+      (!source.at("rotation_degrees").null() && std::get<double>(source.at("rotation_degrees").value)!=0)))
     throw Error("unavailable_capability","/canvas","reference extraction requires square pixels without rotation");
   auto format=av_get_pix_fmt(text(source.at("pixel_format")).c_str());
   const auto *description=av_pix_fmt_desc_get(format);
@@ -258,11 +270,10 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
       text(source.at("color").at("transfer"))=="smpte2084" || text(source.at("color").at("transfer"))=="arib-std-b67")
     throw Error("unavailable_capability","/assets/0/path","reference extraction supports 8-bit SDR sources");
   const AVRational clock=reference_clock(p);
-  auto last=p.resolve(p.output_count()-1);
   if ((last.end-last.begin)<Rational(1,1000))
     throw Error("unavailable_capability","/clips/0/range","final picture interval is shorter than the Matroska timestamp precision");
   AudioData audio;
-  int channels=0;
+  int channels=p.sequence ? p.audio_channels : 0;
   if (p.audio_stream>=0) {
     const auto &stream=p.source.streams[p.audio_stream];
     if (number(stream.at("sample_rate"))!=p.sample_rate)
@@ -297,7 +308,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   video.stream->time_base=vc->time_base; video.stream->avg_frame_rate=vc->framerate;
   checked(avcodec_parameters_from_context(video.stream->codecpar,vc),"copy FFV1 parameters");
   Encoder sound;
-  if (p.audio_stream>=0) {
+  if (has_audio) {
     sound.context.reset(avcodec_alloc_context3(audio_codec));
     if (!sound.context || !sound.packet) throw std::bad_alloc();
     sound.stream=avformat_new_stream(mux.context,nullptr);
@@ -321,7 +332,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   checked(av_frame_get_buffer(frame.get(),32),"allocate reference picture");
   Frame pcm(av_frame_alloc());
   if (!pcm) throw std::bad_alloc();
-  std::int64_t next_sample=0;
+  std::int64_t next_sample=initial.first_sample;
   auto emit_audio=[&](const freej_engine::CompletedComposition &tick) {
     if (!sound.context) return;
     if (next_sample!=tick.request.first_sample || tick.audio.channels!=channels)
@@ -337,7 +348,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
       const auto end=next_sample+pcm->nb_samples;
       std::copy(tick.audio.samples.begin()+(next_sample-tick.request.first_sample)*channels,
           tick.audio.samples.begin()+(end-tick.request.first_sample)*channels,samples);
-      pcm->pts=next_sample; pcm->duration=pcm->nb_samples;
+      pcm->pts=next_sample-initial.first_sample; pcm->duration=pcm->nb_samples;
       sound.write(mux.context,pcm.get());
       next_sample=end; av_frame_unref(pcm.get());
     }
@@ -347,7 +358,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   scheduling.request_at=[&](std::int64_t n,const auto &r) { return p.request(n,r.epoch); };
   freej_engine::CompositionClock composition({project_source(p,std::make_shared<const AudioData>(std::move(audio)))},
       {{unsigned(p.width),unsigned(p.height),{0}}},scheduling);
-  for (std::int64_t n=0;n<p.output_count();++n) {
+  for (std::int64_t n=first;n<end;++n) {
     cancellation(cancelled);
     freej_engine::CompositionLease completed;
     try { completed=composition.evaluate(p.request(n)); }
@@ -363,7 +374,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
       auto in=picture.pixels[std::size_t(y)*p.width+x];
       out[0]=in&255; out[1]=(in>>8)&255; out[2]=(in>>16)&255; out[3]=0;
     }
-    auto pts=tick.begin*Rational(clock.den),duration=(tick.end-tick.begin)*Rational(clock.den);
+    auto pts=(tick.begin-initial.begin)*Rational(clock.den),duration=(tick.end-tick.begin)*Rational(clock.den);
     if (pts.den!=1 || duration.den!=1) throw Error("unavailable_capability","/cadence","encoder clock cannot represent this output interval");
     frame->pts=pts.num; frame->duration=duration.num;
     video.write(mux.context,frame.get());
@@ -371,7 +382,7 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   }
   video.write(mux.context,nullptr);
   if (sound.context) {
-    if (next_sample!=p.sample_at(p.finish-p.begin)) throw Error("output_error","/audio","composition omitted final PCM samples");
+    if (next_sample!=last.end_sample) throw Error("output_error","/audio","composition omitted final PCM samples");
     sound.write(mux.context,nullptr);
   }
   cancellation(cancelled);
@@ -379,14 +390,18 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
   checked(avio_closep(&mux.context->pb),"close reference output");
   if (inspect(p.source.path).digest!=p.source.digest)
     throw Error("media_error","/assets/0/path","source changed during extraction; destination preserved");
+  for (const auto &clip:p.clips) if (inspect(clip.source.path).digest!=clip.source.digest)
+    throw Error("media_error","/assets","sequence source changed during extraction; destination preserved");
   cancellation(cancelled);
-  Json result=Json::Object{{"ok",true},{"version",1},{"output",final.string()},
+  Json result=Json::Object{{"ok",true},{"version",p.sequence ? 2 : 1},{"output",final.string()},
       {"scheduler","timeline"},
       {"container","matroska"},{"video_codec","ffv1"},{"pixel_format","bgr0"},
-      {"audio_codec",p.audio_stream<0 ? Json() : Json("pcm_f32le")},
-      {"frames",p.output_count()},{"samples",p.audio_stream<0 ? Json(0) : Json(p.sample_at(p.finish-p.begin))},
-      {"duration",(p.finish-p.begin).json()},{"timestamp_quantum",Rational(1,1000).json()},
+      {"audio_codec",has_audio ? Json("pcm_f32le") : Json()},
+      {"frames",end-first},{"samples",has_audio ? Json(last.end_sample-initial.first_sample) : Json(0)},
+      {"first_frame",first},{"end_frame",end},{"first_sample",initial.first_sample},{"end_sample",last.end_sample},
+      {"duration",(last.end-initial.begin).json()},{"timestamp_quantum",Rational(1,1000).json()},
       {"source_sha256",p.source.digest}};
+  if (p.sequence) std::get<Json::Object>(result.value)["sources"]=sequence_report(p).at("resolved").at("sources");
   cancellation(cancelled);
   pending.publish(cancelled);
   return result;
@@ -395,5 +410,9 @@ Json render(const Project &p,const std::filesystem::path &output,const std::func
 Json render_command(const Project &project,const std::filesystem::path &output) {
   Signals signals;
   return render(project,output,[]{ return interrupted.load(std::memory_order_relaxed)!=0; });
+}
+Json preview_command(const Project &project,const std::filesystem::path &output,const std::string &cut,std::int64_t context) {
+  Signals signals;
+  return preview(project,output,cut,context,[]{ return interrupted.load(std::memory_order_relaxed)!=0; });
 }
 }

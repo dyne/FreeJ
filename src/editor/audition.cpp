@@ -1,0 +1,264 @@
+#include "render.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <set>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/fs.h>
+#include <unistd.h>
+
+namespace freej_edit {
+namespace {
+[[noreturn]] void invalid(const std::string &field,const std::string &message) {throw Error("invalid_request",field,message);}
+[[noreturn]] void io(const std::string &operation) {throw Error("output_error","/output",operation+": "+std::strerror(errno));}
+void fields(const Json &v,const std::string &path,std::initializer_list<const char *> keys) {
+  const auto *obj=std::get_if<Json::Object>(&v.value);
+  if (!obj) invalid(path,"expected an object");
+  for (const auto &[key,value]:*obj) {
+    (void)value;
+    if(std::none_of(keys.begin(),keys.end(),[&](const char *k){return key==k;})) invalid(path+"/"+key,"unknown field");
+  }
+  for(auto *key:keys) if(!v.has(key)) invalid(path+"/"+key,"required field is missing");
+}
+std::string str(const Json &v,const std::string &field) {
+  auto *s=std::get_if<std::string>(&v.value);
+  if(!s || s->empty() || s->find('\0')!=std::string::npos) invalid(field,"expected a nonempty string without NUL");
+  return *s;
+}
+std::int64_t number(const Json &v,const std::string &field) {
+  auto *n=std::get_if<std::int64_t>(&v.value); if(!n || *n<1) invalid(field,"expected a positive integer"); return *n;
+}
+Rational time(const Json &v,const std::string &field) {
+  fields(v,field,{"num","den"}); auto *n=std::get_if<std::int64_t>(&v.at("num").value);
+  if(!n || *n<0) invalid(field+"/num","expected nonnegative time");
+  return {*n,number(v.at("den"),field+"/den")};
+}
+Json read_json(const std::filesystem::path &path,const std::string &field) {
+  std::ifstream in(path,std::ios::binary); if(!in) invalid(field,"cannot open JSON file");
+  std::string data; char c;
+  while(in.get(c)) {if(data.size()>=4*1024*1024) invalid(field,"JSON exceeds 4 MiB"); data+=c;}
+  if(!in.eof()) invalid(field,"cannot read complete JSON file");
+  return Json::parse(data);
+}
+void cancelled(const std::function<bool()> &test) {
+  if(test && test()) throw Error("interrupted","/output","preview interrupted; bundle not published");
+}
+const SequenceClip &clip(const Project &p,const std::string &id) {
+  auto found=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==id;});
+  if(found==p.clips.end()) invalid("/clip","unknown stable clip ID"); return *found;
+}
+Json span(const SequenceClip &c) {return Json::Object{{"clip",c.id},{"begin",c.at.json()},{"end",(c.at+c.end-c.begin).json()}};}
+void write_file(const std::filesystem::path &path,const std::string &data) {
+  std::ofstream out(path,std::ios::binary); if(!out) io("open preview artifact");
+  out.write(data.data(),data.size()); out.close(); if(!out) io("write preview artifact");
+}
+struct Directory {
+  std::filesystem::path path;
+  explicit Directory(const std::filesystem::path &final) {
+    auto text=(final.parent_path()/("."+final.filename().string()+".freej-preview-XXXXXX")).string();
+    std::vector<char> name(text.begin(),text.end()); name.push_back(0);
+    if(!mkdtemp(name.data())) io("create preview staging directory"); path=name.data();
+  }
+  ~Directory() {if(!path.empty()) {std::error_code ec;std::filesystem::remove_all(path,ec);}}
+};
+std::string escape(const std::string &text) {
+  std::string out;
+  for(char c:text) switch(c) {case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;
+    case '"':out+="&quot;";break;default:out+=c;}
+  return out;
+}
+std::string bmp(const freej_engine::Frame &frame) {
+  const auto w=frame.layout.width,h=frame.layout.height;
+  const std::size_t row=(std::size_t(w)*3+3)&~std::size_t(3),size=54+row*h;
+  std::string bytes(size,0);
+  auto put=[&](std::size_t at,std::uint32_t value,int count) {for(int i=0;i<count;++i) bytes[at+i]=char(value>>(8*i));};
+  bytes[0]='B';bytes[1]='M'; put(2,size,4);put(10,54,4);put(14,40,4);put(18,w,4);put(22,h,4);put(26,1,2);put(28,24,2);
+  for(unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x) {
+    auto pixel=frame.pixels[std::size_t(y)*w+x]; auto at=54+std::size_t(h-1-y)*row+x*3;
+    bytes[at]=char(pixel);bytes[at+1]=char(pixel>>8);bytes[at+2]=char(pixel>>16);
+  }
+  return bytes;
+}
+struct Lock {
+  int fd=-1;
+  explicit Lock(const std::filesystem::path &project) {
+    auto path=project.parent_path()/("."+project.filename().string()+".freej-lock");
+    fd=::open(path.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0) io("open project lock");
+    struct stat status{};
+    if(fstat(fd,&status)<0 || !S_ISREG(status.st_mode)) {::close(fd);fd=-1;invalid("/project","lock must be a regular file");}
+    if(flock(fd,LOCK_EX)<0) {auto saved=errno;::close(fd);fd=-1;errno=saved;io("lock project");}
+  }
+  ~Lock() {if(fd>=0) ::close(fd);}
+};
+struct PendingProject {
+  std::filesystem::path path;
+  int fd=-1;
+  explicit PendingProject(const std::filesystem::path &project) {
+    auto text=(project.parent_path()/("."+project.filename().string()+".freej-edit-XXXXXX")).string();
+    std::vector<char> name(text.begin(),text.end());name.push_back(0);
+    fd=mkstemp(name.data());if(fd<0) io("create pending project");path=name.data();
+  }
+  ~PendingProject() {if(fd>=0) ::close(fd);if(!path.empty()) ::unlink(path.c_str());}
+  void publish(const std::filesystem::path &project,const std::string &text) {
+    std::size_t offset=0;
+    while(offset<text.size()) {
+      auto n=::write(fd,text.data()+offset,text.size()-offset);
+      if(n<0 && errno==EINTR) continue;
+      if(n<=0) io("write pending project");offset+=std::size_t(n);
+    }
+    if(::fsync(fd)<0) io("sync pending project");
+    auto handle=fd;fd=-1;if(::close(handle)<0) io("close pending project");
+    if(::rename(path.c_str(),project.c_str())<0) io("publish project revision");path.clear();
+  }
+};
+}
+
+Json preview(const Project &p,const std::filesystem::path &output,const std::string &cut,std::int64_t context,
+             const std::function<bool()> &stop) {
+  if(!p.sequence) throw Error("unavailable_capability","/around","cut previews require a version-2 sequence");
+  if(context<1 || context>250) invalid("/context_frames","expected 1..250 frames");
+  const auto &selected=clip(p,cut);
+  const auto boundary=ceiling(selected.at*p.cadence);
+  if(boundary<1 || boundary>=p.output_count()) invalid("/around","cut must be inside the project, after its first tick");
+  auto first=std::max<std::int64_t>(0,boundary-context),end=std::min(p.output_count(),boundary+context+1);
+  Json::Array boundaries{Json::Object{{"clip",cut},{"kind",selected.kind},{"edge","start"},{"time",selected.at.json()}}};
+  std::set<std::int64_t> pairs{boundary-1,boundary};
+  auto low=boundary,high=boundary;
+  for(const auto &c:p.clips) if(c.kind=="audio") {
+    for(bool finish:{false,true}) {
+      auto at=finish ? c.at+c.end-c.begin : c.at;
+      auto n=ceiling(at*p.cadence);
+      if(first<=n && n<end) {
+        if(boundaries.size()>=64) throw Error("unavailable_capability","/around","too many audio boundaries in preview window");
+        boundaries.emplace_back(Json::Object{{"clip",c.id},{"kind","audio"},{"edge",finish ? "end" : "start"},{"time",at.json()}});
+        low=std::min(low,n);high=std::max(high,n);
+        if(n>0) pairs.insert(n-1);if(n<p.output_count()) pairs.insert(n);
+      }
+    }
+  }
+  first=std::max<std::int64_t>(0,low-context);end=std::min(p.output_count(),high+context+1);
+  if(output.empty() || output.filename().empty()) invalid("/output","expected a new preview directory");
+  auto final=std::filesystem::absolute(output);
+  if(!std::filesystem::is_directory(final.parent_path())) invalid("/output","preview parent directory does not exist");
+  final=std::filesystem::canonical(final.parent_path())/final.filename();
+  if(std::filesystem::exists(std::filesystem::symlink_status(final))) invalid("/output","preview directory already exists; choose a new A/B destination");
+  cancelled(stop); Directory staging(final);
+  auto media=render_range(p,staging.path/"preview.mkv",first,end,stop);
+  std::get<Json::Object>(media.value)["output"]=(final/"preview.mkv").string();
+  freej_engine::CompositionOptions options;options.interrupted=stop;
+  freej_engine::CompositionClock clock({project_source(p)},{{unsigned(p.width),unsigned(p.height),{0}}},options);
+  Json::Array snapshots;
+  std::string html="<!doctype html><meta charset=\"utf-8\"><title>Cut preview</title><h1>"+escape(cut)+"</h1><p>Project revision "+
+      std::to_string(number(p.document.at("revision"),"/revision"))+"; absolute project times in seconds.</p>";
+  for(auto n:pairs) {
+    cancelled(stop);auto tick=clock.evaluate(p.request(n));
+    auto filename="frame-"+std::to_string(n)+".bmp";
+    write_file(staging.path/filename,bmp(*tick->views.front()));
+    auto timestamp=std::to_string(tick->request.begin.num)+"/"+std::to_string(tick->request.begin.den);
+    html+="<figure><img style=\"max-width:320px\" src=\""+filename+"\"><figcaption>Frame "+std::to_string(n)+
+        " at "+timestamp+" s</figcaption></figure>";
+    snapshots.emplace_back(Json::Object{{"frame",n},{"time",tick->request.begin.json()},{"file",filename},{"explain",p.explain(n)}});
+  }
+  write_file(staging.path/"contact-sheet.html",html);
+  Json report=Json::Object{{"ok",true},{"version",2},{"command","preview"},{"scheduler","timeline"},{"cut",cut},
+      {"revision",p.document.at("revision")},{"output",final.string()},{"media",std::move(media)},
+      {"boundaries",std::move(boundaries)},{"frames",std::move(snapshots)},{"contact_sheet","contact-sheet.html"}};
+  write_file(staging.path/"preview.json",report.dump()+"\n");
+  for(const auto &c:p.clips) if(inspect(c.source.path).digest!=c.source.digest)
+    throw Error("media_error","/assets","source changed during preview; bundle not published");
+  cancelled(stop);
+  // An immutable bundle becomes visible in one no-replace directory rename.
+  if(syscall(SYS_renameat2,AT_FDCWD,staging.path.c_str(),AT_FDCWD,final.c_str(),RENAME_NOREPLACE)<0) io("publish preview bundle");
+  staging.path.clear();return report;
+}
+
+Json patch_project(const std::filesystem::path &path,const std::filesystem::path &patch_path,bool dry_run) {
+  const auto request=read_json(patch_path,"/patch");
+  fields(request,"/patch",{"format","version","expected_revision","operations"});
+  if(str(request.at("format"),"/patch/format")!="freej-edit-patch" || number(request.at("version"),"/patch/version")!=1)
+    invalid("/patch","expected freej-edit-patch version 1");
+  auto expected=number(request.at("expected_revision"),"/patch/expected_revision");
+  if(expected==INT64_MAX) invalid("/patch/expected_revision","revision is exhausted");
+  auto *operations=std::get_if<Json::Array>(&request.at("operations").value);
+  if(!operations || operations->empty() || operations->size()>256) invalid("/patch/operations","expected 1..256 operations");
+  auto project=std::filesystem::absolute(path);
+  if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(project))) invalid("/project","patch requires a regular project without a symlink");
+  project=std::filesystem::canonical(project);
+  Lock lock(project);
+  auto current=load_project(project);
+  if(!current.sequence) throw Error("unavailable_capability","/project","patch requires a version-2 sequence");
+  if(number(current.document.at("revision"),"/revision")!=expected)
+    throw Error("stale_revision","/patch/expected_revision","saved revision changed; retry is not applied twice");
+  auto document=current.document;
+  Json::Array inverse,affected;
+  for(std::size_t n=0;n<operations->size();++n) {
+    const auto &op=(*operations)[n]; const auto f="/patch/operations/"+std::to_string(n);
+    auto name=str(op.at("op"),f+"/op"),id=str(op.at("clip"),f+"/clip");
+    const auto before=clip(current,id);
+    auto &list=std::get<Json::Array>(std::get<Json::Object>(document.value).at("clips").value);
+    auto found=std::find_if(list.begin(),list.end(),[&](const auto &v){return str(v.at("id"),f)==id;});
+    const auto position=std::size_t(found-list.begin());
+    const auto original=*found;
+    auto &value=std::get<Json::Object>(found->value);
+    Json undo;
+    if(name=="move") {
+      fields(op,f,{"op","clip","at"}); time(op.at("at"),f+"/at");
+      undo=Json::Object{{"op","move"},{"clip",id},{"at",value.at("at")}};value["at"]=op.at("at");
+    } else if(name=="trim") {
+      fields(op,f,{"op","clip","range"});
+      undo=Json::Object{{"op","trim"},{"clip",id},{"range",value.at("range")}};value["range"]=op.at("range");
+    } else if(name=="split") {
+      fields(op,f,{"op","clip","time","new_clip"});
+      auto at=time(op.at("time"),f+"/time");auto new_id=str(op.at("new_clip"),f+"/new_clip");
+      auto source=before.begin+at-before.at;
+      if(!(before.at<at) || !(source<before.end)) invalid(f+"/time","split must be strictly inside the clip");
+      auto right=original;auto &r=std::get<Json::Object>(right.value);
+      value["range"]=Json::Object{{"unit","time"},{"start",before.begin.json()},{"end",source.json()}};
+      value["fade_out"]=Rational().json();
+      r["id"]=new_id;r["at"]=at.json();r["fade_in"]=Rational().json();
+      r["range"]=Json::Object{{"unit","time"},{"start",source.json()},{"end",before.end.json()}};
+      undo=Json::Object{{"op","restore_split"},{"clip",id},{"right",new_id},{"original",original}};
+      list.insert(list.begin()+position+1,std::move(right));
+    } else if(name=="restore_split") {
+      fields(op,f,{"op","clip","right","original"});auto right=str(op.at("right"),f+"/right");
+      if(position+1>=list.size() || str(list[position+1].at("id"),f)!=right || str(op.at("original").at("id"),f)!=id)
+        invalid(f,"inverse split requires adjacent matching stable IDs");
+      const auto &right_clip=clip(current,right);
+      if(before.asset!=right_clip.asset || before.track!=right_clip.track || before.stream!=right_clip.stream ||
+          !(before.end==right_clip.begin) || !(before.at+before.end-before.begin==right_clip.at))
+        invalid(f,"inverse split requires contiguous source and timeline handles");
+      for(const char *key:{"asset","track","stream","at","transform","fade_in"})
+        if(op.at("original").at(key).dump()!=original.at(key).dump()) invalid(f,"inverse split must preserve the left clip identity and geometry");
+      if(op.at("original").at("fade_out").dump()!=list[position+1].at("fade_out").dump())
+        invalid(f,"inverse split must preserve the right outer fade");
+      undo=Json::Object{{"op","split"},{"clip",id},{"time",right_clip.at.json()},{"new_clip",right}};
+      list[position]=op.at("original");list.erase(list.begin()+position+1);
+    } else invalid(f+"/op","expected move, trim, split or generated restore_split");
+    auto next=load_sequence(document,project);
+    const auto &after=clip(next,id);
+    if(name=="restore_split") {
+      const auto &right=clip(current,str(op.at("right"),f));
+      if(!(after.begin==before.begin) || !(after.end==right.end)) invalid(f,"inverse split must restore the union of source handles");
+    }
+    auto begin=std::min(before.at,after.at),end=std::max(before.at+before.end-before.begin,after.at+after.end-after.begin);
+    auto grid=begin*current.cadence;
+    affected.emplace_back(Json::Object{{"clip",id},{"kind",before.kind},{"before",span(before)},{"after",span(after)},
+        {"begin",begin.json()},{"end",end.json()},{"first_frame",grid.num/grid.den},{"end_frame",ceiling(end*current.cadence)},
+        {"first_sample",ceiling(begin*Rational(current.sample_rate))},{"end_sample",ceiling(end*Rational(current.sample_rate))}});
+    inverse.insert(inverse.begin(),std::move(undo));current=std::move(next);
+  }
+  std::get<Json::Object>(document.value)["revision"]=expected+1;
+  auto result=load_sequence(document,project);
+  Json report=Json::Object{{"ok",true},{"version",1},{"dry_run",dry_run},{"applied",!dry_run},
+      {"previous_revision",expected},{"revision",expected+1},{"project",document},{"affected",std::move(affected)},
+      {"inverse",Json::Object{{"format","freej-edit-patch"},{"version",1},{"expected_revision",expected+1},{"operations",std::move(inverse)}}},
+      {"resolved",result.report().at("resolved")}};
+  if(!dry_run) {PendingProject pending(project);pending.publish(project,document.dump()+"\n");}
+  return report;
+}
+}
