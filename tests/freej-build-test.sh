@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+test_suite=${FREEJ_CI_TEST_SUITE:-full}
+case "$test_suite" in
+    full|standard) ;;
+    *)
+        printf 'Invalid FREEJ_CI_TEST_SUITE: %s (expected full or standard)\n' "$test_suite" >&2
+        exit 2
+        ;;
+esac
+
 # Build a disposable copy of this checkout, including unignored local files.
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 if test -n "${FREEJ_BUILD_WORK:-}"; then
@@ -40,7 +49,11 @@ cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
     -DFREEJ_WITH_CPU_ACCEL=OFF "$@"
 cmake --build "$build" --parallel "${FREEJ_CI_JOBS:-4}"
-ctest --test-dir "$build" --output-on-failure --output-junit "$build/tests/test-suite.xml"
+set --
+if [ "$test_suite" = standard ]; then
+    set -- -LE '^nightly$'
+fi
+ctest --test-dir "$build" "$@" --no-tests=error --output-on-failure --output-junit "$build/tests/test-suite.xml"
 cmake --install "$build"
 DESTDIR="$stage" cmake --install "$build"
 

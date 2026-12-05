@@ -2,8 +2,9 @@
 
 The build workflow runs the compatibility and static profiles on the Debian 13
 amd64 image shown in [build.yml](../.github/workflows/build.yml). It runs on pull
-requests, pushes and manual dispatch. Both jobs verify the checked-out event SHA
-before building. Pull request runs normally check the synthetic merge revision.
+requests, pushes, manual dispatch and nightly at 03:17 UTC on the default
+branch. Both jobs verify the checked-out event SHA before building. Pull request
+runs normally check the synthetic merge revision.
 Use a topic-branch push run when the check must identify the topic commit itself.
 Manual dispatch becomes available after the workflow reaches the default branch.
 
@@ -94,8 +95,14 @@ independent meter within 0.2 LU and 0.35 dB, respectively, on the line-up
 and intersample fixtures where applicable. The static test checks that an
 unsupported WebM preset fails before project load or output publication.
 
-The `edit-demo` check runs the installed interview recipe with a fresh home
-from two directories, then repeats the edit with an empty cache. It
+The standard CTest suite on pull requests and topic-branch pushes excludes the
+`nightly` label. Nightly runs, manual build dispatches, tag pushes and release
+builds run the full suite. Both suites include `edit-verify`, the installed
+runtime checks and native frame parity.
+
+The `edit-demo` CTest carries the `nightly` label. It runs the installed
+interview recipe with a fresh home from two directories, then repeats the edit
+with an empty cache. It
 compares decoded reference RGB and PCM and all four A/V join windows with
 independent FFmpeg. The edit moves the first exit by two frames and changes
 Brightness intensity. The completed return window reuses its A/V preview
@@ -135,6 +142,9 @@ export CCACHE_DIR="$scratch/sdk-ccache"
 tests/native-ci-prepare.sh "$profile" "$scratch/sdk"
 tests/native-ci-run.sh "$profile" "$scratch/sdk" "$scratch/evidence"
 ```
+
+The local recipes default to the full suite. Set `FREEJ_CI_TEST_SUITE=standard`
+when running either build script to reproduce the pull request CTest selection.
 
 Both runs start the pinned PipeWire daemon with a dummy driver and a private
 Unix socket, and use Xvfb. The static runtime file audit needs Linux Landlock

@@ -5,6 +5,8 @@ on:
   push:
     branches-ignore: [master]
     tags: ['**']
+  schedule:
+    - cron: '17 3 * * *'
   workflow_call:
     inputs:
       version:
@@ -71,6 +73,8 @@ jobs:
       FREEJ_CI_WORK: /tmp/freej-ci/sdk
       FREEJ_CI_EVIDENCE: /tmp/freej-ci/evidence
       FREEJ_CI_JOBS: '4'
+      # Releases invoke this workflow with a version on the master push event.
+      FREEJ_CI_TEST_SUITE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || inputs.version != '') && 'full' || 'standard' }}
     steps:
       - name: Provision Debian build tools and runtime services
         run: |
@@ -188,6 +192,7 @@ jobs:
           {
             printf '## Linux amd64 %s\n\n' "$PROFILE"
             printf "Checkout \`%s\` · run \`%s\` · attempt \`%s\`\n\n" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf "CTest suite \`%s\`\n\n" "$FREEJ_CI_TEST_SUITE"
             printf "SDK cache exact hit \`%s\` · local build and runtime gates \`%s\`\n\n" "${CACHE_HIT:-false}" "$GATE_OUTCOME"
             for trial in cold warm; do
               if [[ -f "$FREEJ_CI_EVIDENCE/$trial/compile-outcome.txt" ]]; then

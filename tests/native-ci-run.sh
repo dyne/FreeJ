@@ -25,6 +25,7 @@ ccache_bin=$(command -v ccache)
 gcc=$legacy/gcc12/usr/bin/gcc-12
 gxx=$legacy/gcc12/usr/bin/g++-12
 jobs=${FREEJ_CI_JOBS:-4}
+test_suite=${FREEJ_CI_TEST_SUITE:-full}
 export LC_ALL=C
 export CC="$gcc" CXX="$gxx" CFLAGS='-O2 -DNDEBUG' CXXFLAGS='-O2 -DNDEBUG'
 export CPPFLAGS="-I$debian/include" LDFLAGS="-L$debian_lib"
@@ -55,6 +56,7 @@ fi
 
 {
     printf 'profile=%s\n' "$profile"
+    printf 'test_suite=%s\n' "$test_suite"
     printf 'ref=%s\n' "${GITHUB_REF:-local}"
     printf 'checkout_sha=%s\n' "$(git rev-parse HEAD)"
     printf 'event_sha=%s\n' "${GITHUB_SHA:-local}"
@@ -183,13 +185,14 @@ for pass in cold warm; do
         exit "$status"
     fi
     cp -a -- "$build/tests/edit-verify-evidence" "$out/"
-    python3 - "$out/test-suite.xml" <<'PY' | tee "$out/checks.txt"
+    python3 - "$out/test-suite.xml" "$test_suite" <<'PY' | tee "$out/checks.txt"
 import sys
 import xml.etree.ElementTree as ET
 
 tests = ET.parse(sys.argv[1]).getroot().findall("testcase")
-if not tests:
-    raise SystemExit("CTest executed no tests")
+names = {test.get("name") for test in tests}
+if "edit-verify" not in names or ("edit-demo" in names) != (sys.argv[2] == "full"):
+    raise SystemExit(f"Unexpected editor tests for the {sys.argv[2]} CTest suite")
 for test in tests:
     result = test.get("status", "")
     print(f"{result} {test.get('name')}")
