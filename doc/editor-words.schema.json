@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "User-imported source word protection cues",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "version", "source_digest", "stream", "cues"],
+  "properties": {
+    "format": {"const": "freej-word-cues"}, "version": {"const": 1},
+    "source_digest": {"type": "string"}, "stream": {"type": "integer", "minimum": 0},
+    "cues": {"type": "array", "maxItems": 10000, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "text", "begin", "end"],
+      "properties": {"id": {"type": "string", "minLength": 1}, "text": {"type": "string"},
+        "begin": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"}}}}
+  },
+  "$defs": {"time": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
+    "properties": {"num": {"type": "integer", "minimum": 0}, "den": {"type": "integer", "minimum": 1}}}},
+  "$comment": "Source presentation time, half-open cues. CLI checks unique IDs, begin < end, source extent, matching content digest and selected audio stream. No transcription is performed."
+}

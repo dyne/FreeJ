@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source boundary detector settings",
+  "type": "object", "additionalProperties": false,
+  "properties": {
+    "black_luma": {"type": "number", "minimum": 0, "maximum": 0.2, "default": 0.025},
+    "cut_change": {"type": "number", "minimum": 0.05, "maximum": 1, "default": 0.25},
+    "fade_step": {"type": "number", "minimum": 0.001, "maximum": 0.1, "default": 0.005},
+    "persistence": {"type": "integer", "minimum": 2, "maximum": 20, "default": 3},
+    "hop_ms": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+    "quiet_max": {"type": "number", "minimum": 0.00001, "maximum": 0.1, "default": 0.02},
+    "quiet_ratio": {"type": "number", "minimum": 1, "maximum": 8, "default": 2},
+    "transient_rise": {"type": "number", "minimum": 0.001, "maximum": 1, "default": 0.1},
+    "active_picture": {"type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height"],
+      "properties": {"x": {"type": "integer", "minimum": 0}, "y": {"type": "integer", "minimum": 0},
+        "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}
+  },
+  "$comment": "CLI additionally validates active_picture against decoded source dimensions. Coordinates refer to the unrotated decoded active picture after decoder cropping."
+}

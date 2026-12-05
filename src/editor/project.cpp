@@ -2,6 +2,8 @@
 #include "render.h"
 #include "mix.h"
 #include "analysis.h"
+#include "boundaries.h"
+#include "suggestions.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -291,11 +293,14 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
       std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
       std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
+      std::cout<<"       freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json\n";
+      std::cout<<"       freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
       std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
+          "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
       return 0;
@@ -306,18 +311,27 @@ int cli(int argc,char **argv) {
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
-    std::string output,scheduler,around,patch,tap,analysis_settings,cache; bool dry_run=false,context_given=false;
+    std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
+    bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
     for (int i=3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
       else if((command=="audio-tap" || command=="analyze") && option=="--tap" && tap.empty() && i+1<argc) tap=argv[++i];
-      else if(command=="analyze" && option=="--settings" && analysis_settings.empty() && i+1<argc) analysis_settings=argv[++i];
+      else if((command=="analyze" || command=="index-boundaries") && option=="--settings" && analysis_settings.empty() && i+1<argc) analysis_settings=argv[++i];
+      else if((command=="index-boundaries" || command=="suggest-cuts") && option=="--clip" && boundary_clip.empty() && i+1<argc) boundary_clip=argv[++i];
+      else if((command=="index-boundaries" || command=="suggest-cuts") && option=="--words" && words.empty() && i+1<argc) words=argv[++i];
+      else if(command=="suggest-cuts" && option=="--request" && request_file.empty() && i+1<argc) request_file=argv[++i];
+      else if(command=="preview" && option=="--proposal" && proposal.empty() && i+1<argc) proposal=argv[++i];
+      else if(command=="index-boundaries" && option=="--map" && !map) map=true;
       else if(command=="analyze" && option=="--cache" && cache.empty() && i+1<argc) cache=argv[++i];
       else if (command=="patch" && option=="--patch" && patch.empty() && i+1<argc) patch=argv[++i];
       else if (command=="patch" && option=="--dry-run" && !dry_run) dry_run=true;
       else if (command=="preview" && option=="--around" && around.empty() && i+1<argc) {
         around=argv[++i];if(around.empty()) invalid("/around","expected a stable clip ID");
+      }
+      else if(command=="preview" && option=="--around-end" && around.empty() && i+1<argc) {
+        around_end=true;around=argv[++i];if(around.empty()) invalid("/around","expected a stable clip ID");
       }
       else if (command=="preview" && option=="--context-frames" && !context_given && i+1<argc) {
         context_given=true;
@@ -345,6 +359,7 @@ int cli(int argc,char **argv) {
     }
     if (scheduler=="live") throw Error("unavailable_capability","/scheduler","exact preview/render requires timeline scheduler; live output is unavailable");
     if(context_given && around.empty()) invalid("/around","context frames require --around CLIP_ID");
+    if(!proposal.empty() && around.empty()) invalid("/proposal","proposal requires an explicit --around or --around-end boundary");
     if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
     if (command=="import-srt") result=import_srt(argv[2]);
@@ -357,6 +372,12 @@ int cli(int argc,char **argv) {
     } else if (command=="swatch") {
       if(frame<0 || output.empty()) invalid("/arguments","swatch requires --frame N and -o DIRECTORY");
       result=swatch(load_project(argv[2]),output,frame);
+    } else if(command=="suggest-cuts") {
+      if(boundary_clip.empty() || request_file.empty()) invalid("/arguments","suggest-cuts requires --clip ID and --request FILE");
+      result=suggest_command(load_project(argv[2]),boundary_clip,request_file,words);
+    } else if(command=="index-boundaries") {
+      if(boundary_clip.empty()) invalid("/arguments","index-boundaries requires --clip ID");
+      result=boundary_command(load_project(argv[2]),boundary_clip,analysis_settings,words,map);
     } else if(command=="analyze") {
       if(tap.empty()) invalid("/arguments","analyze requires --tap NAME");
       result=analyze_command(load_project(argv[2]),tap,analysis_settings,cache);
@@ -370,8 +391,13 @@ int cli(int argc,char **argv) {
     }
     else if (command=="render" || command=="preview") {
       if (output.empty()) invalid("/output","preview/render requires -o FILE");
-      result=command=="preview" && !around.empty() ? preview_command(load_project(argv[2]),output,around,context) :
-          render_command(load_project(argv[2]),output);
+      if(command=="preview" && !around.empty()) {
+        Project candidate;
+        if(proposal.empty()) candidate=load_project(argv[2]);
+        else candidate=load_sequence(patch_project(argv[2],proposal,true).at("project"),std::filesystem::canonical(argv[2]));
+        result=preview_edge_command(candidate,output,around,context,around_end ? "end":"start");
+        if(!proposal.empty()) std::get<Json::Object>(result.value)["proposal"]=Json::Object{{"path",proposal},{"applied",false}};
+      } else result=render_command(load_project(argv[2]),output);
       std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);

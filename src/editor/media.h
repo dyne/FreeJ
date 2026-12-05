@@ -25,6 +25,7 @@ struct FrameStamp {
 };
 struct VideoPicture {
   std::vector<std::uint8_t> rgb;
+  Json measurement_metadata;
   int width=0, height=0;
   std::int64_t seek_pts=0, first_decoded_pts=0, decoded_count=0;
 };
@@ -54,6 +55,8 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
                           const std::function<bool()> &cancelled);
+void read_measurement_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                              const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end);
 std::string digest_bytes(const std::uint8_t *bytes,std::size_t count);
 std::string digest_pcm(const float *samples,std::size_t count);

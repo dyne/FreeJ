@@ -420,4 +420,9 @@ Json preview_command(const Project &project,const std::filesystem::path &output,
   Signals signals;
   return preview(project,output,cut,context,[]{ return interrupted.load(std::memory_order_relaxed)!=0; });
 }
+Json preview_edge_command(const Project &project,const std::filesystem::path &output,const std::string &cut,
+                          std::int64_t context,const std::string &edge) {
+  Signals signals;
+  return preview_edge(project,output,cut,context,[]{ return interrupted.load(std::memory_order_relaxed)!=0; },edge);
+}
 }

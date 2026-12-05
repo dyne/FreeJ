@@ -583,3 +583,146 @@ tap, feature, analysis key, mapping, raw value and smoothed value responsible
 for each control. Render, cut preview, swatch and effect readback use those
 same frame controls. Live scheduling and AudioCollector's legacy real-spectrum
 output retain their existing behavior.
+
+## Source boundary evidence
+
+`freej edit index-boundaries PROJECT --clip ID --json` measures the selected
+source stream without changing the project or media. Version 1 limits each
+index to 120 seconds and 2000 pictures. Version 1 projects index the selected
+video and optional embedded audio; version 2 indexes the clip's selected video
+or audio stream independently. This keeps music and dialogue evidence separate.
+Video includes source handles. Audio-only clips index their selected source
+interval. `--map` adds each event's intersection with the selected clip, using
+`sequence_at + source_time - source_begin`; audio `sequence_at` includes the
+intentional track delay, which is also reported. Outside events have a null mapping.
+Partial trims retain their exact rational times. All intervals are half-open;
+point events have equal endpoints. A mapped end is a boundary, not a held frame.
+
+Reports retain original PTS/time base, picture intervals, normalized luma,
+adjacent changes, settings, decoded color metadata changes, source digest and
+uncertainty. Measurement reuses the existing presentation index in one linear
+decode pass, verifies each decoded PTS and time base against that index, and
+retains small sample grids. The index contains timing records rather than cached
+RGB pictures; measurement no longer reopens and seeks the source for every
+picture. The report identifies the measurement pass and verified picture count.
+A 32×32 center-sampled grid uses SDR RGB code-value luma
+(.2126 R + .7152 G + .0722 B), normalized to 0..1. Measurement conversion honors
+full/limited source range and the declared BT.709/BT.2020/BT.601 matrix; unspecified
+YUV range/matrix falls back to limited/BT.601 and is identified in metadata.
+Known PQ/HLG inputs are unavailable. This is a local visual heuristic, not a
+semantic scene classifier or HDR grading tool. Rendering keeps its existing
+conversion path. Rotation and pixel aspect do not change mean luma.
+
+Stable black border rows/columns across the entire source are excluded before
+measurement. `--settings FILE` can instead supply `active_picture` in decoded,
+unrotated source pixel coordinates after decoder cropping. A persistent dark
+shot above the configured black threshold stays a picture. Hard cuts require
+stable evidence on both sides, so a one-picture flash and its return are withheld.
+Monotonic luma runs retain fade direction and observed endpoints. A completed
+fade requires `persistence` pictures at a stable endpoint level (including the
+endpoint picture), with luma within `fade_step` and no large adjacent change.
+Runs interrupted by a hard change, direction reversal or source end retain
+`completed:false`, a termination reason and uncertainty; `after-fade` ignores
+these incomplete runs. Uncertainty summarizes counts by direction and termination;
+every event retains its exact interval and diagnostic reason. A persistent black or nonblack hold can establish
+completion. Persistent black runs yield a separate dark interval and first
+returning picture. Insufficient pictures
+and brief darkness remain evidence with no hard-cut recommendation. These
+heuristics can miss texture-only dissolves, slow pans and small local cuts.
+
+Audio uses source PCM directly without avfilter, FFT, an audio device or runtime
+tools. Each complete nonoverlapping hop reports the maximum channel RMS and
+peak, preventing phase cancellation. The adaptive quiet threshold is
+`min(quiet_max, max(.0001, twentieth-percentile RMS * quiet_ratio))` (the
+percentile is 20%, at sorted index count/5). Quiet needs at least `persistence`
+hops; transient RMS rises remain independently labeled events. The final partial
+hop is disclosed. Discontinuous sample clocks withhold acoustic recommendations.
+A quiet span is an acoustic gap, never evidence of a word ending; overlapping
+music may mask speech gaps. No speech recognition or transcription is assumed.
+The installed `editor-boundaries.schema.json` describes defaults and domains.
+
+`--words FILE` accepts the installed `editor-words.schema.json`: format
+`freej-word-cues`, version 1, the exact `source_digest`, selected audio `stream`
+and `cues` containing unique `id`, `text`, rational `begin` and `end`. Cues use
+source presentation time and must lie in the indexed interval. They appear as
+`protected_word` evidence with user-imported provenance. No file is written.
+
+## Compare cut alternatives
+
+`freej edit suggest-cuts PROJECT --clip ID --request REQUEST --words WORDS --json`
+returns proposed **end trims** of a stable version-2 clip. The existing clip's
+placement and source start stay fixed; other clips stay in place, so extending
+or shortening the clip can create an overlap or gap. This is not a ripple edit.
+Video and audio end trims are supported. Version-1 extraction remains available;
+its documents do not support the version-2 revision-checked proposal protocol.
+Omit `--words` when no user-imported word alignment is available.
+
+The installed `editor-suggestions.schema.json` describes requests, for example:
+
+```json
+{"at":{"num":1,"den":1},"tolerance":{"num":7,"den":20},
+ "intent":"preserve-dialogue","dialogue_clip":"voice",
+ "music_tap":"pre:music","protect_words":true,"limit":5}
+```
+
+`at` and the inclusive search window use exact sequence time. Tolerance cannot
+exceed ten seconds; results never widen it. Candidate times comprise the request,
+the original cut, source-picture boundaries and measured signal endpoints.
+There is no snapping: a partial-picture trim remains exact, including on VFR
+sources. Every result reports requested/resolved/source times, the signed
+`delta = resolved - requested`, the change from the original end, the source
+picture held immediately before the cut and remaining source handles. Zero
+tolerance with `nearest` preserves a fixed exact trim. Empty results use
+`no_match:true` and rejection counts; they do not weaken the requested intent.
+
+`dialogue_clip` selects independent source PCM for acoustic gaps/transients and
+the source identity for `--words`. `music_tap` selects an explicit L5 tap, such
+as pre-fader music while the audible dialogue mix remains different. Analysis
+defaults to a 256-sample window, 64-sample hop and left channel; `music_analysis`
+uses the L5 settings schema. L5 beat confidence/abstention, onset alignment and
+the exact hop are retained. An abstained beat estimate can still support an
+explicitly labeled local music onset; it never becomes a claimed inferred beat.
+Without word cues, dialogue reasons remain acoustic-gap evidence.
+
+`protect_words` defaults to true. A cut strictly inside an imported word is
+excluded; its beginning/end remain legal word boundaries. `protection_locked`
+requires imported cues and enforces protection even if `protect_words` is false.
+`locked_boundaries` make any swept boundary change touching those times illegal.
+`locked_intervals` protect the half-open swept region between the current and
+proposed end, including proposals inside the interval. An unchanged original
+cut is allowed by these edit locks. Optional `handles.before` requires at least
+that retained source duration; `handles.after` requires unused source after the
+proposed cut. Source extent, existing fades and complete proposed-project
+validation also constrain legal proposals.
+
+Ranking exposes each signal, its source identity, timestamps and measurements.
+`preserve-dialogue` scores `4*quiet + 2*word_end - 2*dialogue_transient`;
+`on-beat` scores `4*music_beat + 2*music_onset`; `after-fade` scores
+`4*after_fade`, at or just after a completed fade-out. `nearest` uses score 1.
+Quiet spans match throughout the measured gap, including its endpoint. Other
+signals decay linearly within one output frame (music uses its analysis hop).
+Scores are rounded to millionths, then ties use exact absolute requested delta,
+then earlier time. A nonpositive intent score is a no-match candidate. Search
+is bounded to 4096 candidate times, 20 returned alternatives and 64 proposed
+project validations; an exhausted bound returns an explicit capability error.
+The underlying source detector and L5 analysis limits still apply.
+
+Suggestions do not apply edits or write project/source files. Each changed
+candidate contains a revision-checked `patch`, an `inverse` and L3 `preview.argv`
+plus a contact-sheet path. Save the selected patch to its advertised filename,
+then run those arguments to audition it. For example:
+
+```sh
+freej edit preview project.json --around-end out --proposal chosen.patch.json -o alternative --json
+freej edit patch project.json --patch chosen.patch.json --dry-run --json
+freej edit patch project.json --patch chosen.patch.json --json
+```
+
+`preview --proposal` validates the patch with the existing dry-run transaction,
+evaluates the proposed document in memory and renders paired stills, sound and
+contact sheet through L3's normal renderer. It leaves the saved project intact;
+the usual project lock file may be created. A stale revision fails before
+preview publication. Original `preview --around` behavior remains available;
+`--around-end` also permits EOS, showing only the final picture when no following
+picture exists. An unchanged candidate has no patch/inverse and auditions the
+original directly. Only the explicit `edit patch` command applies the choice.

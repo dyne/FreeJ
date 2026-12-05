@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bounded end-boundary suggestion request",
+  "type": "object", "additionalProperties": false, "required": ["at", "tolerance", "intent"],
+  "properties": {
+    "at": {"$ref": "#/$defs/time"}, "tolerance": {"$ref": "#/$defs/time"},
+    "intent": {"enum": ["nearest", "preserve-dialogue", "after-fade", "on-beat"]},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
+    "protect_words": {"type": "boolean", "default": true},
+    "protection_locked": {"type": "boolean", "default": false},
+    "dialogue_clip": {"type": "string", "minLength": 1}, "music_tap": {"type": "string", "minLength": 1},
+    "locked_boundaries": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/time"}},
+    "locked_intervals": {"type": "array", "maxItems": 256, "items": {
+      "type": "object", "additionalProperties": false, "required": ["begin", "end"],
+      "properties": {"begin": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"}}}},
+    "handles": {"type": "object", "additionalProperties": false, "required": ["before", "after"],
+      "properties": {"before": {"$ref": "#/$defs/time"}, "after": {"$ref": "#/$defs/time"}}},
+    "boundary_settings": {"$ref": "editor-boundaries.schema.json"},
+    "music_analysis": {"$ref": "editor-analysis.schema.json"}
+  },
+  "$defs": {"time": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
+    "properties": {"num": {"type": "integer", "minimum": 0}, "den": {"type": "integer", "minimum": 1}}}},
+  "$comment": "Times and locks use sequence time. CLI additionally validates tolerance <= 10 seconds, increasing locked intervals, stable clip/tap IDs, source handles, project validity and cue identity. Locked word protection requires --words and overrides protect_words=false. Suggestions propose one clip's end trim, with placement and other clips unchanged."
+}

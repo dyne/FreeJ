@@ -140,6 +140,42 @@ void decode(const std::filesystem::path &path,int index,std::optional<std::int64
   if (status<0) fail("drain decoder",status);
   receive();
 }
+void fill_picture(VideoPicture &picture,const AVFrame &frame,bool measurement) {
+  if (frame.width<=0 || frame.height<=0 || frame.width>16384 || frame.height>16384)
+    throw Error("unavailable_capability","/frame","unsupported source picture dimensions");
+  picture.width=frame.width; picture.height=frame.height;
+  picture.rgb.resize(std::size_t(frame.width)*frame.height*3);
+  Scaler scaler(sws_getContext(frame.width,frame.height,static_cast<AVPixelFormat>(frame.format),
+      frame.width,frame.height,AV_PIX_FMT_RGB24,SWS_BICUBIC|SWS_BITEXACT,nullptr,nullptr,nullptr),sws_freeContext);
+  if (!scaler) throw Error("unavailable_capability","/frame","source pixel conversion unavailable");
+  if(measurement) {
+    if(frame.color_trc==AVCOL_TRC_SMPTE2084 || frame.color_trc==AVCOL_TRC_ARIB_STD_B67)
+      throw Error("unavailable_capability","/boundaries/video","HDR boundary measurement requires an SDR conversion");
+    if(frame.colorspace!=AVCOL_SPC_UNSPECIFIED && frame.colorspace!=AVCOL_SPC_RGB &&
+        frame.colorspace!=AVCOL_SPC_BT709 && frame.colorspace!=AVCOL_SPC_BT470BG &&
+        frame.colorspace!=AVCOL_SPC_SMPTE170M && frame.colorspace!=AVCOL_SPC_BT2020_NCL)
+      throw Error("unavailable_capability","/boundaries/video","unsupported source color matrix for measurement");
+    int space=frame.colorspace==AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
+        frame.colorspace==AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_ITU601;
+    auto *description=av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame.format));
+    bool rgb=description && (description->flags&AV_PIX_FMT_FLAG_RGB);
+    int full=rgb || frame.color_range==AVCOL_RANGE_JPEG;
+    auto coefficients=sws_getCoefficients(space);
+    if(sws_setColorspaceDetails(scaler.get(),coefficients,full,coefficients,1,0,1<<16,1<<16)<0)
+      throw Error("unavailable_capability","/boundaries/video","cannot normalize source pixel range");
+    picture.measurement_metadata=Json::Object{{"pixel_format",av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame.format))},
+      {"range",av_color_range_name(frame.color_range)},{"space",av_color_space_name(frame.colorspace)},
+      {"transfer",av_color_transfer_name(frame.color_trc)},{"normalized_range","full RGB 0..255"},
+      {"matrix",space},{"range_assumed",!rgb && frame.color_range==AVCOL_RANGE_UNSPECIFIED},
+      {"matrix_assumed",!rgb && frame.colorspace==AVCOL_SPC_UNSPECIFIED},
+      {"crop_left",std::int64_t(frame.crop_left)},{"crop_top",std::int64_t(frame.crop_top)},
+      {"crop_right",std::int64_t(frame.crop_right)},{"crop_bottom",std::int64_t(frame.crop_bottom)}};
+  }
+  std::uint8_t *output[]={picture.rgb.data(),nullptr,nullptr,nullptr};
+  int strides[]={frame.width*3,0,0,0};
+  int rows=sws_scale(scaler.get(),frame.data,frame.linesize,0,frame.height,output,strides);
+  if (rows!=frame.height) throw Error("media_error","/frame","pixel conversion did not produce a complete picture");
+}
 }
 
 Rational::Rational(std::int64_t n,std::int64_t d) {
@@ -264,27 +300,29 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
   for (std::int64_t i=0;i<=index;++i) if (frames[i].key_frame) { previous=key; key=i; }
   VideoPicture picture;
   picture.seek_pts=frames[previous].pts;
-  Scaler scaler(nullptr,sws_freeContext);
   bool found=false;
   decode(path,stream,linear ? std::nullopt : std::optional<std::int64_t>(picture.seek_pts),[&](const AVFrame &frame,const AVStream &) {
     if (!picture.decoded_count) picture.first_decoded_pts=frame.pts;
     ++picture.decoded_count;
     if (frame.pts!=frames[index].pts) return false;
-    if (frame.width<=0 || frame.height<=0 || frame.width>16384 || frame.height>16384)
-      throw Error("unavailable_capability","/frame","unsupported source picture dimensions");
-    picture.width=frame.width; picture.height=frame.height;
-    picture.rgb.resize(std::size_t(frame.width)*frame.height*3);
-    scaler.reset(sws_getContext(frame.width,frame.height,static_cast<AVPixelFormat>(frame.format),
-        frame.width,frame.height,AV_PIX_FMT_RGB24,SWS_BICUBIC|SWS_BITEXACT,nullptr,nullptr,nullptr));
-    if (!scaler) throw Error("unavailable_capability","/frame","source pixel conversion unavailable");
-    std::uint8_t *output[]={picture.rgb.data(),nullptr,nullptr,nullptr};
-    int strides[]={frame.width*3,0,0,0};
-    int rows=sws_scale(scaler.get(),frame.data,frame.linesize,0,frame.height,output,strides);
-    if (rows!=frame.height) throw Error("media_error","/frame","pixel conversion did not produce a complete picture");
+    fill_picture(picture,frame,false);
     found=true; return true;
   },cancelled);
   if (!found) throw Error("media_error","/frame","seek/drain did not reproduce the indexed presentation frame");
   return picture;
+}
+void read_measurement_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
+                              const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
+  std::size_t next=0;
+  decode(path,stream,std::nullopt,[&](const AVFrame &frame,const AVStream &info) {
+    if(next>=frames.size() || frames[next].index!=std::int64_t(next) || frame.pts!=frames[next].pts ||
+        !(Rational(info.time_base.num,info.time_base.den)==frames[next].time_base))
+      throw Error("media_error","/boundaries/video","linear decode did not reproduce the indexed presentation clock");
+    VideoPicture picture;fill_picture(picture,frame,true);
+    picture.first_decoded_pts=frames.front().pts;picture.decoded_count=next+1;
+    consume(frames[next],picture);++next;return false;
+  });
+  if(next!=frames.size()) throw Error("media_error","/boundaries/video","linear decode ended before the indexed pictures");
 }
 
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish) {
