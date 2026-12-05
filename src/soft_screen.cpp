@@ -26,6 +26,9 @@
 
 #include <jutils.h>
 #include <soft_screen.h>
+#include "engine/composition_tick.h"
+#include <limits>
+#include <stdexcept>
 
 // our objects are allowed to be created trough the factory engine
 FACTORY_REGISTER_INSTANTIATOR(ViewPort, SoftScreen, Screen, soft);
@@ -102,5 +105,35 @@ void *SoftScreen::get_surface() {
     return NULL;
   }
   return screen_buffer;
+}
+
+namespace freej_engine {
+FrameLease compose_software(const CompositionView &view,const std::vector<Contribution> &sources) {
+  if (!view.width || !view.height || view.width>std::numeric_limits<std::size_t>::max()/4/view.height)
+    throw std::invalid_argument("invalid composition geometry");
+  auto output=std::make_shared<Frame>();
+  output->layout={view.width,view.height,std::size_t(view.width)*4,FrameFormat::rgba32};
+  output->pixels.resize(std::size_t(view.width)*view.height,0);
+  for (auto index:view.sources) {
+    const auto &picture=*sources.at(index).picture;
+    if (picture.layout.width!=view.width || picture.layout.height!=view.height ||
+        picture.layout.stride_bytes!=std::size_t(view.width)*4 ||
+        picture.layout.format!=FrameFormat::rgba32 || picture.pixels.size()!=output->pixels.size())
+      throw std::invalid_argument("composition requires matching native 32-bit source geometry");
+    // Straight alpha over transparent black, in declared bottom-to-top order.
+    for (std::size_t i=0;i<output->pixels.size();++i) {
+      auto in=picture.pixels[i],under=output->pixels[i];
+      unsigned a=in>>24,b=under>>24,weight=b*(255-a);
+      unsigned alpha=a*255+weight;
+      std::uint32_t result=((alpha+127)/255)<<24;
+      if (alpha) for (unsigned shift: {0u,8u,16u}) {
+        auto value=(((in>>shift)&255)*a*255+((under>>shift)&255)*weight+alpha/2)/alpha;
+        result|=value<<shift;
+      }
+      output->pixels[i]=result;
+    }
+  }
+  return output;
+}
 }
 

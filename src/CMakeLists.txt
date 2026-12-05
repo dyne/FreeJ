@@ -15,7 +15,7 @@ endif()
 
 add_library(libfreej ${engine_library_type}
     context.cpp layer.cpp screen.cpp geometry.cpp
-    engine/frame_step.cpp engine/frame_tick.cpp engine/frame_storage.cpp
+    engine/frame_step.cpp engine/frame_tick.cpp engine/frame_storage.cpp engine/composition_tick.cpp engine/playback.cpp
     fps.cpp blitter.cpp linear_blits.cpp iterator.cpp linklist.cpp
     jsync.cpp closure.cpp callback.cpp
     filter.cpp filter_instance.cpp parameter.cpp

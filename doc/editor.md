@@ -11,7 +11,37 @@ freej edit probe interview.mov --json --video-stream 0 --frames 100:150
 freej edit validate project.json --json
 freej edit explain project.json --frame 0 --json
 freej edit render project.json -o reference.mkv
+freej edit preview project.json -o preview.mkv --scheduler timeline
 ```
+
+Exact preview and render default to `timeline`; an explicit `--scheduler timeline`
+selects the same policy. Both create a lossless A/V artifact for the project's
+declared interval, without display pacing. Trim that interval to make a short
+preview. Results identify the command and effective scheduler. Explicit `live`
+is rejected before opening the project or admitting an output destination.
+
+Interactive movie playback uses `freej --scheduler live clip.mov` or
+`freej --scheduler timeline clip.mov`. Existing invocations and native `Context`
+entry points default to live. Live keeps independently paced layers and presents
+the latest available picture. Timeline selects one local regular movie at its
+native dimensions, uses `-f` as its rational output cadence (25 by default), and
+waits for the completed picture/PCM interval before presenting. Its presentation
+uses the existing FPS/display clock; slow preparation never skips timeline ticks.
+SDL and software screens consume the same native raster. Timeline playback ends
+at the movie's displayed EOF. The prepared PCM remains available to in-process
+consumers; these startup controls do not add an audio-device output route.
+
+Policy belongs to the owning playback session and is immutable after startup.
+Live camera/device inputs, multiple independently paced layers and Processing
+shows require live. A timeline startup may load a JS controller script, but
+adding live layers produces a capability error instead of silently ignoring
+them. The saved project format continues to exclude scripts.
+
+To roll back, stop playback, then launch `freej --scheduler live clip.mov` with
+the same movie, or resume the original live-show command. No preference is
+persisted and no media/project is rewritten. Session shutdown releases clocks,
+jobs, leases and native controller registrations. Existing live exit status and
+JS/controller behavior are retained; completed timeline playback returns zero.
 
 Every command result is one JSON object on stdout. FFmpeg diagnostics go to
 stderr. Success has `ok: true`; errors have `ok: false` and an `error` containing
@@ -94,6 +124,41 @@ difference of these absolute boundaries. For example, 30 frames at 30000/1001 fp
 and 48 kHz contain 48048 samples, including when cut into [0,13) and [13,30).
 
 ## Lossless reference extraction
+
+Reference rendering uses a per-context composition request containing the saved
+revision, seek epoch, output frame, rational output interval and exact audio
+sample span. The serial engine scheduler resolves every participating source
+and parameter snapshot before preparation, holds immutable contributions, and
+composites views in their declared bottom-to-top order. Presenting a second
+software viewport consumes the same completed request without advancing its
+sources. Output time in seconds is supplied separately from original source
+time to temporal filters. Picture generations describe storage lifetime only.
+The installed project format remains single-clip; the engine's contribution
+interface supports multiple sources and views without expanding that format.
+
+Preparation admits one request per context, with no pending-request queue.
+Independent sources use at most the configured worker count (render uses four;
+the serial reference uses one). A busy context returns explicit backpressure.
+Completed ticks held by consumers count against a configurable lease limit
+(eight by default); capacity errors leave those immutable ticks intact.
+Each contribution carries the complete request identity and matching PCM span.
+Composition and PCM mixing use declared source order, regardless of worker
+completion order. Export reads both picture and PCM from that completed tick.
+
+Cancellation is cooperative: blocking source adapters must observe the stop
+token and preparation deadline, and all admitted workers settle before an
+evaluation returns. The local-file adapter checks decoded packets/frames and
+uses FFmpeg's interrupt callback. Scheduler waits hold no layer, list or JS
+locks. A seek or failed partial preparation invalidates temporal history;
+stateful sources reset and replay from frame zero using the rational evaluator,
+with a replay-count limit and the same deadline. Stateless file decoding resets
+its held-picture cache and seeks from a known decoder access point.
+
+Missing input defaults to an explicit gap or EOF error. An engine source may
+declare transparent picture/silent audio gaps or an EOF picture hold; a hold
+requires a preceding completed picture in the same continuous epoch. The
+single-clip file project retains its existing strict displayed-interval checks
+and delayed-audio silence. Live devices continue on the existing live policy.
 
 Both Linux profiles built with the current movie SDK recipe provide Matroska,
 FFV1 level 3 and interleaved IEEE float32 little-endian PCM. Render reports JSON

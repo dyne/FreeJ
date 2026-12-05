@@ -44,14 +44,23 @@ using Resampler=std::unique_ptr<SwrContext,Releaser<SwrContext,swr_free>>;
 using Scaler=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
 
 [[noreturn]] void fail(const char *operation, int status, const std::string &field="/file") {
+  if (status==AVERROR_EXIT) throw Error("interrupted",field,"media preparation interrupted");
   char text[AV_ERROR_MAX_STRING_SIZE]; av_strerror(status,text,sizeof(text));
   throw Error("media_error",field,std::string(operation)+": "+text);
 }
-Input open(const std::filesystem::path &path) {
+Input open(const std::filesystem::path &path,const std::function<bool()> *cancelled=nullptr) {
   std::error_code ec;
   if (!std::filesystem::is_regular_file(path,ec))
     throw Error("invalid_request","/file","expected a readable local regular file");
-  AVFormatContext *raw=nullptr;
+  AVFormatContext *raw=avformat_alloc_context();
+  if (!raw) throw std::bad_alloc();
+  if (cancelled) {
+    raw->interrupt_callback.callback=[](void *opaque) noexcept -> int {
+      try { const auto &stop=*static_cast<const std::function<bool()> *>(opaque); return stop && stop(); }
+      catch (...) { return 1; }
+    };
+    raw->interrupt_callback.opaque=const_cast<std::function<bool()> *>(cancelled);
+  }
   AVDictionary *options=nullptr;
   av_dict_set(&options,"protocol_whitelist","file",0);
   int status=avformat_open_input(&raw,path.c_str(),nullptr,&options);
@@ -83,8 +92,11 @@ Json ticks(std::int64_t value) { return value==AV_NOPTS_VALUE ? Json() : Json(va
 // Every consumer sees reordered presentation frames, including delayed frames
 // released by decoder drain. Returning true stops only after a complete frame.
 void decode(const std::filesystem::path &path,int index,std::optional<std::int64_t> seek,
-            const std::function<bool(const AVFrame &,const AVStream &)> &consume) {
-  auto input=open(path);
+            const std::function<bool(const AVFrame &,const AVStream &)> &consume,
+            const std::function<bool()> &cancelled={}) {
+  auto checkpoint=[&] { if (cancelled && cancelled()) fail("decode media",AVERROR_EXIT); };
+  checkpoint();
+  auto input=open(path,&cancelled);
   if (index<0 || unsigned(index)>=input->nb_streams)
     throw Error("invalid_request","/stream","stream index is outside the source");
   auto *stream=input->streams[index];
@@ -107,6 +119,7 @@ void decode(const std::filesystem::path &path,int index,std::optional<std::int64
   auto receive=[&]() {
     int result;
     while ((result=avcodec_receive_frame(codec.get(),frame.get()))>=0) {
+      checkpoint();
       bool done=consume(*frame,*stream); av_frame_unref(frame.get());
       if (done) return true;
     }
@@ -114,6 +127,7 @@ void decode(const std::filesystem::path &path,int index,std::optional<std::int64
     return false;
   };
   while ((status=av_read_frame(input.get(),packet.get()))>=0) {
+    checkpoint();
     if (packet->stream_index==index) {
       int sent=avcodec_send_packet(codec.get(),packet.get());
       if (sent<0) fail("send media packet",sent);
@@ -236,6 +250,11 @@ std::string digest_pcm(const float *samples,std::size_t count) {
 
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear) {
+  return read_picture(path,stream,frames,index,linear,{});
+}
+VideoPicture read_picture(const std::filesystem::path &path,int stream,
+                          const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
+                          const std::function<bool()> &cancelled) {
   if (index<0 || std::uint64_t(index)>=frames.size())
     throw Error("invalid_request","/frame","source frame is outside decoded source");
   // Start one random-access point before the latest one. Container seek indexes
@@ -263,7 +282,7 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
     int rows=sws_scale(scaler.get(),frame.data,frame.linesize,0,frame.height,output,strides);
     if (rows!=frame.height) throw Error("media_error","/frame","pixel conversion did not produce a complete picture");
     found=true; return true;
-  });
+  },cancelled);
   if (!found) throw Error("media_error","/frame","seek/drain did not reproduce the indexed presentation frame");
   return picture;
 }

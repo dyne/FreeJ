@@ -1,6 +1,7 @@
 #ifndef FREEJ_EDITOR_PROJECT_H
 #define FREEJ_EDITOR_PROJECT_H
 #include "media.h"
+#include "../engine/composition_tick.h"
 namespace freej_edit {
 struct OutputFrame {
   std::int64_t index=0, source_index=0, first_sample=0, end_sample=0;
@@ -18,10 +19,12 @@ struct Project {
   Json report() const;
   std::int64_t output_count() const;
   std::int64_t sample_at(Rational elapsed) const;
+  freej_engine::CompositionRequest request(std::int64_t index,std::uint64_t epoch=0) const;
   OutputFrame resolve(std::int64_t index) const;
   Json explain(std::int64_t index) const;
 };
 Project load_project(const std::filesystem::path &path);
+Project movie_project(const std::filesystem::path &path,Rational cadence);
 int cli(int argc,char **argv);
 }
 #endif

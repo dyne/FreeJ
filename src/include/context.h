@@ -61,6 +61,7 @@ class VideoEncoder;
 
 
 class FreejDaemon;
+namespace freej_engine { class PlaybackSession; }
 
 template <class T> class Linklist;
     
@@ -70,6 +71,7 @@ template <class T> class Linklist;
 
 class Context {
  private:
+  friend class freej_engine::PlaybackSession;
   friend class OscController;
   friend class JsParser;
   static bool factory_initialized;

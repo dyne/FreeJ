@@ -141,6 +141,32 @@ Project load_project(const std::filesystem::path &path) {
   return p;
 }
 
+Project movie_project(const std::filesystem::path &path,Rational cadence) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path,ec))
+    throw Error("unavailable_capability","/input","timeline playback requires one local regular movie; live cameras/devices require live scheduler");
+  if (!(Rational()<cadence) || Rational(240)<cadence) invalid("/cadence","timeline cadence must be positive and at most 240 fps");
+  Project p; p.source=inspect(path); p.video_stream=p.source.first_video;
+  if (p.video_stream<0) throw Error("unavailable_capability","/input","timeline playback requires a decodable movie picture stream");
+  const auto &video=p.source.streams[p.video_stream];
+  p.width=int(integer(video.at("width"),"/input/width",1,16384));
+  p.height=int(integer(video.at("height"),"/input/height",1,16384));
+  p.frames=scan_video(p.source.path,p.video_stream);
+  if (p.frames.empty()) throw Error("unavailable_capability","/input","timeline movie contains no displayed pictures");
+  p.first=0; p.end=p.frames.size(); p.begin=p.frames.front().begin; p.finish=p.frames.back().end;
+  p.cadence=cadence; p.asset_id="movie"; p.clip_id="movie";
+  p.document=Json::Object{{"revision",1}};
+  for (std::size_t n=0;n<p.source.streams.size();++n) {
+    const auto &stream=p.source.streams[n];
+    if (std::get<std::string>(stream.at("type").value)!="audio") continue;
+    if (!std::get<bool>(stream.at("decodable").value) || stream.at("start").null())
+      throw Error("unavailable_capability","/input/audio","timeline movie requires decodable audio with a known start");
+    p.audio_stream=n; p.sample_rate=int(integer(stream.at("sample_rate"),"/input/audio",8000,192000));
+    p.audio_origin=rational(stream.at("start"),"/input/audio"); break;
+  }
+  return p;
+}
+
 Json Project::report() const {
   const bool has_audio=std::any_of(source.streams.begin(),source.streams.end(),[](const Json &stream) {
     return std::get<std::string>(stream.at("type").value)=="audio";
@@ -170,13 +196,21 @@ std::int64_t Project::sample_at(Rational elapsed) const {
   return (Rational(end)-Rational(first)).num;
 }
 
-OutputFrame Project::resolve(std::int64_t index) const {
+freej_engine::CompositionRequest Project::request(std::int64_t index,std::uint64_t epoch) const {
   if (index<0 || index>=output_count()) invalid("/frame","output frame is outside the half-open project interval");
+  const Rational period(cadence.den,cadence.num);
+  auto start=Rational(index)*period;
+  auto stop=std::min(Rational(index+1)*period,finish-begin);
+  return {std::uint64_t(std::get<std::int64_t>(document.at("revision").value)),epoch,index,
+          sample_at(start),sample_at(stop),start,stop};
+}
+
+OutputFrame Project::resolve(std::int64_t index) const {
+  auto tick=request(index);
   OutputFrame result;
   result.index=index;
-  const Rational period(cadence.den,cadence.num);
-  result.begin=Rational(index)*period;
-  result.end=std::min(Rational(index+1)*period,finish-begin);
+  result.begin=tick.begin;
+  result.end=tick.end;
   result.source_time=begin+result.begin;
   auto selected=std::upper_bound(frames.begin()+first,frames.begin()+end,result.source_time,
       [](Rational time,const FrameStamp &frame){ return time<frame.begin; });
@@ -186,8 +220,8 @@ OutputFrame Project::resolve(std::int64_t index) const {
   result.source_index=selected-frames.begin();
   // Both boundaries are measured from the integer project origin. Adjacent
   // ticks share exactly one boundary; no rounded duration is accumulated.
-  result.first_sample=sample_at(result.begin);
-  result.end_sample=sample_at(result.end);
+  result.first_sample=tick.first_sample;
+  result.end_sample=tick.end_sample;
   return result;
 }
 
@@ -248,16 +282,22 @@ int cli(int argc,char **argv) {
           "       freej edit validate PROJECT --json\n";
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--json]\n";
+      std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
+          "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
       return 0;
     }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
-    std::string output;
+    std::string output,scheduler;
     for (int i=3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
-      else if (command=="render" && option=="-o" && output.empty() && i+1<argc)
+      else if ((command=="render" || command=="preview") && option=="--scheduler" && scheduler.empty() && i+1<argc) {
+        scheduler=argv[++i];
+        if (scheduler!="live" && scheduler!="timeline") invalid("/scheduler","expected live or timeline scheduler");
+      }
+      else if ((command=="render" || command=="preview") && option=="-o" && output.empty() && i+1<argc)
         output=argv[++i];
       else if (command=="explain" && option=="--frame" && frame<0 && i+1<argc)
         frame=argument(argv[++i],"/frame");
@@ -272,7 +312,8 @@ int cli(int argc,char **argv) {
         end=argument(value.substr(colon+1),"/frames/end");
       } else invalid("/arguments","unknown or repeated option: "+option);
     }
-    if (!json && command!="render") invalid("/arguments","--json is required");
+    if (scheduler=="live") throw Error("unavailable_capability","/scheduler","exact preview/render requires timeline scheduler; live output is unavailable");
+    if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
     if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
@@ -282,9 +323,10 @@ int cli(int argc,char **argv) {
       if (frame<0) invalid("/frame","explain requires --frame N");
       result=load_project(argv[2]).explain(frame);
     }
-    else if (command=="render") {
-      if (output.empty()) invalid("/output","render requires -o FILE");
+    else if (command=="render" || command=="preview") {
+      if (output.empty()) invalid("/output","preview/render requires -o FILE");
       result=render_command(load_project(argv[2]),output);
+      std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);
     std::cout<<result.dump()<<'\n'; return 0;

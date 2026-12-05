@@ -29,10 +29,28 @@
 #include <ringbuffer.h>
 #include "engine/frame_storage.h"
 #include "engine/surface_lock.h"
+#include "engine/composition_tick.h"
+#include <cstring>
+#include <stdexcept>
 
 #ifdef WITH_GD
 #include <gd.h>
 #endif
+
+namespace freej_engine {
+void present_composition(ViewPort &viewport,const CompletedComposition &tick,std::size_t view) {
+  const auto &picture=*tick.views.at(view);
+  if (viewport.geo.w!=picture.layout.width || viewport.geo.h!=picture.layout.height ||
+      (viewport.get_pixel_format()!=ViewPort::RGBA32 && viewport.get_pixel_format()!=ViewPort::BGRA32))
+    throw std::invalid_argument("composition viewport geometry differs");
+  const SurfaceLock display(viewport);
+  if (!display) throw std::runtime_error("composition viewport could not be locked");
+  auto *output=static_cast<char *>(viewport.get_surface());
+  if (!output) throw std::runtime_error("composition viewport has no surface");
+  for (unsigned y=0;y<picture.layout.height;++y)
+    std::memcpy(output+y*viewport.geo.bytewidth,picture.pixels.data()+y*picture.layout.width,picture.layout.stride_bytes);
+}
+}
 
 ViewPort::ViewPort()
   : Entry(), frames_(new freej_engine::FrameStore) {
