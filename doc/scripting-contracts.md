@@ -40,6 +40,34 @@ For a live music response, call `audio.fft()` once per update and then
 of the 16 values returned by `audio.get_harmonic(i)` for indices 0 through 15.
 Reading it preserves the current smoothing state.
 
+### GeometryLayer contours
+
+| Method | Points | Drawing |
+| --- | --- | --- |
+| `polyline(points[, color])` | 2 to 1024 | Consecutive segments form an open stroke. |
+| `polygon(points[, color])` | 3 to 1024 | A final segment closes the outline from the last point to the first. |
+| `polygon_fill(points[, color])` | 3 to 1024 | Fills the closed polygon. |
+| `bezier(points, steps[, color])` | 3 to 16 | Connects samples of one open Bézier curve using the supplied points as controls. |
+
+Supply a dense array of two-element `[x, y]` arrays. Every entry must be an
+own data property. Coordinates are finite integers from −32768 to 32767 in
+layer-local pixels. The origin is at the top left, with x increasing right
+and y increasing down. Points may fall outside the canvas. The rasterizer
+clips drawing to the layer surface.
+
+The optional numeric color uses packed `0xRRGGBBAA` after JavaScript's
+unsigned 32-bit conversion. For example, `0xe23344ff` draws opaque red.
+Omit it to use the current layer color.
+
+For `bezier`, `steps` must be an integer from 2 to 4096. With `n` points,
+`(n * steps + 1) * n * n` must be at most 1,048,576. The native sampler
+draws from the first control point to the last, including both endpoints
+when they are within the layer. The intermediate pixels follow the sampled
+curve and pixel rounding. The points define one curve of degree `n - 1`.
+
+Argument errors throw a catchable JavaScript error before changing any
+pixels. A native drawing failure also raises a script error.
+
 ### Promise checkpoints
 
 FreeJ takes a checkpoint after the outer script evaluation and on frame

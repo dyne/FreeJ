@@ -118,6 +118,7 @@ class GeoLayer: public Layer {
 		  int16_t x3, int16_t y3)
 		  { return trigon_fill(x1, y1, x2, y2, x3, y3, color); }
   
+  int polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col);
   int polygon(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col);
   int polygon(int16_t *vx, int16_t *vy, int num_vertex)
   		{ return polygon(vx, vy, num_vertex, color); }

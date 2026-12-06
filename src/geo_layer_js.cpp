@@ -23,6 +23,10 @@
 #include <jsparser_data.h>
 #include <config.h>
 #include <geo_layer.h>
+#include <cmath>
+#include <js/PropertyDescriptor.h>
+#include <limits>
+#include <new>
 
 DECLARE_CLASS("GeometryLayer", geometry_layer_class);
 
@@ -51,10 +55,10 @@ JSFunctionSpec geometry_layer_methods[] = {
   JS_FN("trigon", (js_method<geometry_layer_trigon, &geometry_layer_class>), 6, 0),
   JS_FN("aatrigon", (js_method<geometry_layer_aatrigon, &geometry_layer_class>), 6, 0),
   JS_FN("trigon_fill", (js_method<geometry_layer_trigon_fill, &geometry_layer_class>), 6, 0),
-  //  JS_FN("polygon", (js_method<geometry_layer_polygon, &geometry_layer_class>), 4, 0),
-  //  JS_FN("aapolygon", (js_method<geometry_layer_aapolygon, &geometry_layer_class>), 4, 0),
-  //  JS_FN("polygon_fill", (js_method<geometry_layer_polygon_fill, &geometry_layer_class>), 4, 0),
-  //  JS_FN("bezier", (js_method<geometry_layer_bezier, &geometry_layer_class>), 5, 0),
+  JS_FN("polyline", (js_method<geometry_layer_polyline, &geometry_layer_class>), 1, 0),
+  JS_FN("polygon", (js_method<geometry_layer_polygon, &geometry_layer_class>), 1, 0),
+  JS_FN("polygon_fill", (js_method<geometry_layer_polygon_fill, &geometry_layer_class>), 1, 0),
+  JS_FN("bezier", (js_method<geometry_layer_bezier, &geometry_layer_class>), 2, 0),
   JS_FS_END
 };
 
@@ -474,5 +478,154 @@ JS(geometry_layer_trigon_fill) {
 
   return true;
 }
-/// TODO: polygon and bezier
+namespace {
+
+constexpr uint32_t max_contour_points = 1024;
+// Keep the native sampler's powers representable even near the last point.
+constexpr uint32_t max_bezier_points = 16;
+constexpr uint32_t max_bezier_steps = 4096;
+constexpr uint32_t max_bezier_work = 1u << 20;
+
+struct Contour {
+  std::vector<int16_t> x;
+  std::vector<int16_t> y;
+};
+
+bool array_length(JSContext *cx, JS::HandleValue value, uint32_t &length) {
+  bool is_array;
+  if (!JS::IsArrayObject(cx, value, &is_array))
+    return false;
+  if (!is_array)
+    JS_ERROR("expected an array");
+  JS::RootedObject array(cx, &value.toObject());
+  return JS::GetArrayLength(cx, array, &length);
+}
+
+bool contour_element(JSContext *cx, JS::HandleObject array, uint32_t index,
+                     JS::MutableHandleValue value) {
+  JS::RootedId id(cx);
+  JS::Rooted<mozilla::Maybe<JS::PropertyDescriptor>> desc(cx);
+  if (!JS_IndexToId(cx, index, &id) ||
+      !JS_GetOwnPropertyDescriptorById(cx, array, id, &desc))
+    return false;
+  // Inspect own data properties so holes and getters cannot supply coordinates.
+  if (desc.get().isNothing() || !desc.get()->isDataDescriptor())
+    JS_ERROR("expected dense arrays of point pairs");
+  value.set(desc.get()->value());
+  return true;
+}
+
+bool integer_in_range(JS::HandleValue value, double minimum, double maximum) {
+  if (!value.isNumber())
+    return false;
+  const double number = value.toNumber();
+  return number >= minimum && number <= maximum && std::trunc(number) == number;
+}
+
+bool contour_coord(JSContext *cx, JS::HandleObject pair, uint32_t index, int16_t &out) {
+  JS::RootedValue coord(cx);
+  if (!contour_element(cx, pair, index, &coord))
+    return false;
+  if (!integer_in_range(coord, std::numeric_limits<int16_t>::min(),
+                        std::numeric_limits<int16_t>::max()))
+    JS_ERROR("coordinates must be signed 16-bit integers");
+  out = static_cast<int16_t>(coord.toNumber());
+  return true;
+}
+
+bool read_contour(JSContext *cx, JS::HandleValue points, uint32_t minimum,
+                  uint32_t steps, Contour &contour) {
+  uint32_t count;
+  if (!array_length(cx, points, count))
+    return false;
+  if (count < minimum || count > (steps ? max_bezier_points : max_contour_points))
+    JS_ERROR("point count is out of range");
+  // The kernel makes count * steps + 1 samples, with quadratic work per sample.
+  if (steps && steps > (max_bezier_work / count / count - 1) / count)
+    JS_ERROR("point count and steps exceed the Bézier sampling budget");
+
+  try {
+    contour.x.resize(count);
+    contour.y.resize(count);
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+  JS::RootedObject array(cx, &points.toObject()), pair(cx);
+  JS::RootedValue element(cx);
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t length;
+    if (!contour_element(cx, array, i, &element) || !array_length(cx, element, length))
+      return false;
+    if (length != 2)
+      JS_ERROR("each point must contain exactly two coordinates");
+    pair = &element.toObject();
+    if (!contour_coord(cx, pair, 0, contour.x[i]) ||
+        !contour_coord(cx, pair, 1, contour.y[i]))
+      return false;
+  }
+  return true;
+}
+
+bool contour_color(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
+                   unsigned index, GeoLayer &layer, uint32_t &color) {
+  if (argc <= index) {
+    color = layer.get_color();
+    return true;
+  }
+  if (!argv[index].isNumber())
+    JS_ERROR("expected a packed numeric color");
+  color = JS::ToUint32(argv[index].toNumber());
+  return true;
+}
+
+using ContourDraw = int (GeoLayer::*)(int16_t *, int16_t *, int, uint32_t);
+
+bool draw_contour(JSContext *cx, GeoLayer &layer, unsigned argc,
+                  const JS::HandleValueArray &argv, uint32_t minimum, ContourDraw draw) {
+  Contour contour;
+  uint32_t color;
+  if (!read_contour(cx, argv[0], minimum, 0, contour) ||
+      !contour_color(cx, argc, argv, 1, layer, color))
+    return false;
+  if ((layer.*draw)(contour.x.data(), contour.y.data(), int(contour.x.size()), color) < 0)
+    JS_ERROR("could not draw contour");
+  return true;
+}
+
+} // namespace
+
+JS(geometry_layer_polyline) {
+  JS_CHECK_ARGC(1);
+  GET_LAYER(GeoLayer);
+  return draw_contour(cx, *lay, argc, argv, 2, &GeoLayer::polyline);
+}
+
+JS(geometry_layer_polygon) {
+  JS_CHECK_ARGC(1);
+  GET_LAYER(GeoLayer);
+  return draw_contour(cx, *lay, argc, argv, 3, &GeoLayer::polygon);
+}
+
+JS(geometry_layer_polygon_fill) {
+  JS_CHECK_ARGC(1);
+  GET_LAYER(GeoLayer);
+  return draw_contour(cx, *lay, argc, argv, 3, &GeoLayer::polygon_fill);
+}
+
+JS(geometry_layer_bezier) {
+  JS_CHECK_ARGC(2);
+  GET_LAYER(GeoLayer);
+  if (!integer_in_range(argv[1], 2, max_bezier_steps))
+    JS_ERROR("Bézier steps must be an integer in range");
+  const auto steps = static_cast<uint32_t>(argv[1].toNumber());
+  Contour contour;
+  uint32_t color;
+  if (!read_contour(cx, argv[0], 3, steps, contour) ||
+      !contour_color(cx, argc, argv, 2, *lay, color))
+    return false;
+  if (lay->bezier(contour.x.data(), contour.y.data(), int(contour.x.size()), steps, color) < 0)
+    JS_ERROR("could not draw Bézier");
+  return true;
+}
 

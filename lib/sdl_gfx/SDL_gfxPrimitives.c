@@ -366,7 +366,7 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
     Uint32 Rmask = SDL_GetPixelFormatDetails(surface->format)->Rmask, Gmask =
 	SDL_GetPixelFormatDetails(surface->format)->Gmask, Bmask = SDL_GetPixelFormatDetails(surface->format)->Bmask, Amask = SDL_GetPixelFormatDetails(surface->format)->Amask;
     Uint32 R, G, B, A = 0;
-    Sint16 x, y;
+    int x, y;
 
     if(SDL_GetPixelFormatDetails(surface->format)->bytes_per_pixel == 1) {
       /* Assuming 8-bpp */
@@ -732,7 +732,7 @@ int hlineRGBAStore(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint8 r, U
 
 int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
 {
-    Sint16 left, right, top, bottom;
+    int left, right, top, bottom;
     Uint8 *pixel, *pixellast;
     int dx;
     int pixx, pixy;
@@ -763,6 +763,15 @@ int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
     }
 
     /*
+     * Swap x1, x2 if required
+     */
+    if (x1 > x2) {
+	xtmp = x1;
+	x1 = x2;
+	x2 = xtmp;
+    }
+
+    /*
      * Clip x 
      */
     if (x1 < left) {
@@ -770,15 +779,6 @@ int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
     }
     if (x2 > right) {
 	x2 = right;
-    }
-
-    /*
-     * Swap x1, x2 if required 
-     */
-    if (x1 > x2) {
-	xtmp = x1;
-	x1 = x2;
-	x2 = xtmp;
     }
 
     /*
@@ -896,7 +896,7 @@ int hlineRGBA(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint8 r, Uint8 
 
 int vlineColor(SDL_Surface * dst, Sint16 x, Sint16 y1, Sint16 y2, Uint32 color)
 {
-    Sint16 left, right, top, bottom;
+    int left, right, top, bottom;
     Uint8 *pixel, *pixellast;
     int dy;
     int pixx, pixy;
@@ -927,6 +927,15 @@ int vlineColor(SDL_Surface * dst, Sint16 x, Sint16 y1, Sint16 y2, Uint32 color)
     }
 
     /*
+     * Swap y1, y2 if required
+     */
+    if (y1 > y2) {
+	ytmp = y1;
+	y1 = y2;
+	y2 = ytmp;
+    }
+
+    /*
      * Clip y 
      */
     if (y1 < top) {
@@ -934,15 +943,6 @@ int vlineColor(SDL_Surface * dst, Sint16 x, Sint16 y1, Sint16 y2, Uint32 color)
     }
     if (y2 > bottom) {
 	y2 = bottom;
-    }
-
-    /*
-     * Swap y1, y2 if required 
-     */
-    if (y1 > y2) {
-	ytmp = y1;
-	y1 = y2;
-	y2 = ytmp;
     }
 
     /*
@@ -1146,7 +1146,8 @@ int rectangleRGBA(SDL_Surface * dst, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y2,
 #define CLIP_REJECT(a,b) (a&b)
 #define CLIP_ACCEPT(a,b) (!(a|b))
 
-static int clipEncode(Sint16 x, Sint16 y, Sint16 left, Sint16 top, Sint16 right, Sint16 bottom)
+/* SDL clip edges can extend beyond the signed range of a vertex. */
+static int clipEncode(Sint16 x, Sint16 y, int left, int top, int right, int bottom)
 {
     int code = 0;
 
@@ -1165,7 +1166,7 @@ static int clipEncode(Sint16 x, Sint16 y, Sint16 left, Sint16 top, Sint16 right,
 
 static int clipLine(SDL_Surface * dst, Sint16 * x1, Sint16 * y1, Sint16 * x2, Sint16 * y2)
 {
-    Sint16 left, right, top, bottom;
+    int left, right, top, bottom;
     int code1, code2;
     int draw = 0;
     Sint16 swaptmp;
@@ -1204,20 +1205,21 @@ static int clipLine(SDL_Surface * dst, Sint16 * x1, Sint16 * y1, Sint16 * x2, Si
 	    } else {
 		m = 1.0f;
 	    }
+	    /* A delta can span both Sint16 endpoints even though the sum fits. */
 	    if (code1 & CLIP_LEFT_EDGE) {
-		*y1 += (Sint16) ((left - *x1) * m);
+		*y1 += (int) ((left - *x1) * m);
 		*x1 = left;
 	    } else if (code1 & CLIP_RIGHT_EDGE) {
-		*y1 += (Sint16) ((right - *x1) * m);
+		*y1 += (int) ((right - *x1) * m);
 		*x1 = right;
 	    } else if (code1 & CLIP_BOTTOM_EDGE) {
 		if (*x2 != *x1) {
-		    *x1 += (Sint16) ((bottom - *y1) / m);
+		    *x1 += (int) ((bottom - *y1) / m);
 		}
 		*y1 = bottom;
 	    } else if (code1 & CLIP_TOP_EDGE) {
 		if (*x2 != *x1) {
-		    *x1 += (Sint16) ((top - *y1) / m);
+		    *x1 += (int) ((top - *y1) / m);
 		}
 		*y1 = top;
 	    }
@@ -3279,40 +3281,34 @@ int aapolygonRGBA(SDL_Surface * dst, const Sint16 * vx, const Sint16 * vy, int n
 
 /* ---- Filled Polygon */
 
-int gfxPrimitivesCompareInt(const void *a, const void *b);
-
-static int *gfxPrimitivesPolyInts = NULL;
-static int gfxPrimitivesPolyAllocated = 0;
+static int compareIntersections(const void *a, const void *b)
+{
+    const Sint64 left = *(const Sint64 *)a;
+    const Sint64 right = *(const Sint64 *)b;
+    return (left > right) - (left < right);
+}
 
 int filledPolygonColor(SDL_Surface * dst, const Sint16 * vx, const Sint16 * vy, int n, Uint32 color)
 {
     int result;
     int i;
-    int x, y, xa, xb;
-    int miny, maxy;
+    int y, miny, maxy, firsty, lasty;
     int x1, y1;
     int x2, y2;
     int ind1, ind2;
     int ints;
+    Sint64 localIntersections[32];
+    Sint64 *intersections = localIntersections;
+    const SDL_Rect clip = surface_clip(dst);
 
     /*
      * Sanity check 
      */
-    if (n < 3) {
+    if (n < 3 || (size_t)n > SIZE_MAX / sizeof(*intersections)) {
 	return -1;
     }
-
-    /*
-     * Allocate temp array, only grow array 
-     */
-    if (!gfxPrimitivesPolyAllocated) {
-	gfxPrimitivesPolyInts = (int *) malloc(sizeof(int) * n);
-	gfxPrimitivesPolyAllocated = n;
-    } else {
-	if (gfxPrimitivesPolyAllocated < n) {
-	    gfxPrimitivesPolyInts = (int *) realloc(gfxPrimitivesPolyInts, sizeof(int) * n);
-	    gfxPrimitivesPolyAllocated = n;
-	}
+    if (clip.w <= 0 || clip.h <= 0) {
+	return 0;
     }
 
     /*
@@ -3327,12 +3323,25 @@ int filledPolygonColor(SDL_Surface * dst, const Sint16 * vx, const Sint16 * vy, 
 	    maxy = vy[i];
 	}
     }
+    firsty = SDL_max(miny, clip.y);
+    lasty = SDL_min(maxy, clip.y + clip.h - 1);
+    if (firsty > lasty) {
+	return 0;
+    }
+
+    /* Each layer holds its own drawing lock, so scratch must be per call. */
+    if ((size_t)n > SDL_arraysize(localIntersections)) {
+	intersections = malloc(sizeof(*intersections) * (size_t)n);
+	if (intersections == NULL) {
+	    return -1;
+	}
+    }
 
     /*
      * Draw, scanning y 
      */
     result = 0;
-    for (y = miny; (y <= maxy); y++) {
+    for (y = firsty; y <= lasty; y++) {
 	ints = 0;
 	for (i = 0; (i < n); i++) {
 	    if (!i) {
@@ -3356,22 +3365,26 @@ int filledPolygonColor(SDL_Surface * dst, const Sint16 * vx, const Sint16 * vy, 
 		continue;
 	    }
 	    if ( ((y >= y1) && (y < y2)) || ((y == maxy) && (y > y1) && (y <= y2)) ) {
-		gfxPrimitivesPolyInts[ints++] = ((65536 * (y - y1)) / (y2 - y1)) * (x2 - x1) + (65536 * x1);
+		const Sint64 fraction = ((Sint64)65536 * (y - y1)) / (y2 - y1);
+		intersections[ints++] = fraction * (x2 - x1) + (Sint64)65536 * x1;
 	    } 
 	    
 	}
 	
-	qsort(gfxPrimitivesPolyInts, ints, sizeof(int), gfxPrimitivesCompareInt);
+	qsort(intersections, ints, sizeof(*intersections), compareIntersections);
 
 	for (i = 0; (i < ints); i += 2) {
-	    xa = gfxPrimitivesPolyInts[i] + 1;
-	    xa = (xa >> 16) + ((xa & 32768) >> 15);
-	    xb = gfxPrimitivesPolyInts[i+1] - 1;
-	    xb = (xb >> 16) + ((xb & 32768) >> 15);
+	    const Sint64 left = intersections[i] + 1;
+	    const Sint64 right = intersections[i + 1] - 1;
+	    const int xa = (left >> 16) + ((left & 32768) >> 15);
+	    const int xb = (right >> 16) + ((right & 32768) >> 15);
 	    result |= hlineColor(dst, xa, xb, y, color);
 	}
     }
 
+    if (intersections != localIntersections) {
+	free(intersections);
+    }
     return (result);
 }
 
@@ -3382,11 +3395,6 @@ int filledPolygonRGBA(SDL_Surface * dst, const Sint16 * vx, const Sint16 * vy, i
      */
     return (filledPolygonColor
 	    (dst, vx, vy, n, ((Uint32) r << 24) | ((Uint32) g << 16) | ((Uint32) b << 8) | (Uint32) a));
-}
-
-int gfxPrimitivesCompareInt(const void *a, const void *b)
-{
-    return (*(const int *) a) - (*(const int *) b);
 }
 
 /* ---- Character */
