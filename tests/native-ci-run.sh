@@ -193,6 +193,8 @@ tests = ET.parse(sys.argv[1]).getroot().findall("testcase")
 names = {test.get("name") for test in tests}
 if "edit-verify" not in names or ("edit-demo" in names) != (sys.argv[2] == "full"):
     raise SystemExit(f"Unexpected editor tests for the {sys.argv[2]} CTest suite")
+if sys.argv[2] == "full" and "edit-play" not in names:
+    raise SystemExit("Full CTest suite requires edit-play (Xvfb and libXtst)")
 for test in tests:
     result = test.get("status", "")
     print(f"{result} {test.get('name')}")

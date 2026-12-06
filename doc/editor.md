@@ -1,6 +1,6 @@
 # Local exact editing
 
-The installed `freej edit` commands run headlessly before live context startup.
+The analysis and export commands run headlessly before live context startup.
 They need no display, audio server, network service, project scripts or system
 `ffmpeg` executable. They use the profile's pinned FFmpeg libraries. The existing
 live invocations keep their defaults.
@@ -22,6 +22,48 @@ Preview and render use the `timeline` scheduler by default. An explicit
 creates a lossless A/V artifact for the project's declared interval. Trim that
 interval to make a short preview. Results identify the command and scheduler.
 An explicit `live` scheduler is rejected before the project or output is opened.
+
+## Review a saved sequence in a window
+
+`freej edit play` opens one version-2 sequence in a local SDL window. It uses
+the timeline compositor, including the saved transforms, titles and effects,
+and plays the master PCM mix through the default audio device. The device's
+consumption of the queued samples drives the picture clock. Silent sequences
+use a monotonic clock. Playback reads the source media directly.
+
+From the source checkout, generate the keynote fixture in a new directory.
+The fixture uses the bundled illustrated interview and its synthetic speech.
+
+```sh
+python3 tests/editor/keynote_fixture.py keynote-review
+freej edit play keynote-review/opening.json --start 00:00:03 --pause-at 00:00:13 --timings
+freej edit play keynote-review/revised.json --start 00:00:03
+```
+
+The opening title lasts five seconds. At the cut the recording starts at
+`01:36:02`. The footer at the requested pause reads sequence `00:00:13.000`
+and source `01:36:10.000`. The window title identifies the sequence and the
+uppermost active video clip. Title-only intervals show `--` for Source.
+The revised sequence moves the title down the portrait canvas.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause on the displayed frame or resume. At the end, replay from the beginning. |
+| Left | Go back five sequence seconds and retain the current play or pause state. |
+| Right | Advance one frame while paused. |
+| Q or Escape | Close the window. |
+
+`--start` and the optional one-shot `--pause-at` select the frame containing
+the requested time. With `--timings`, stderr reports command entry to first
+presentation and Left-key handling to presentation of the sought frame.
+Startup includes sequence validation, source indexing, device setup and
+preparing the timeline's master mix. A fresh process reloads the saved edit.
+
+Run `python3 tests/editor/test_play.py /path/to/freej` to repeat the window
+and audio checks on Linux with Xvfb, libXtst and FFmpeg. The test samples the
+window pixels and clock, sends keyboard events and compares the SDL disk
+device's PCM with the original speech. The timeline mixer prepares the full
+master mix on its first audio request.
 
 ## Agent and scripting entry points
 

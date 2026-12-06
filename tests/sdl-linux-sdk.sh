@@ -37,6 +37,9 @@ if [[ $profile == static ]]; then
     shared=OFF
     static=ON
     x11_shared=OFF
+    # Use the ALSA archive already in FreeJ's static link group.
+    preset+=(-DSDL_ALSA_SHARED=OFF -DSDL_PIPEWIRE=OFF -DSDL_PULSEAUDIO=OFF
+             -DSDL_JACK=OFF -DSDL_SNDIO=OFF)
     preset+=("-DCMAKE_PREFIX_PATH=$prefix;$3;$4"
              "-DCMAKE_FIND_LIBRARY_SUFFIXES=.a"
              "-DFREETYPE_LIBRARY=$3/lib/x86_64-linux-gnu/libfreetype.a"
@@ -58,7 +61,7 @@ fi
 
 cmake -S "${sources[0]}" -B "$work/core" "${flags[@]}" "-DSDL_STATIC=$static" "-DSDL_SHARED=$shared" \
     -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_X11=ON "-DSDL_X11_SHARED=$x11_shared" \
-    -DSDL_WAYLAND=OFF -DSDL_DUMMYVIDEO=ON -DSDL_AUDIO=OFF -DSDL_KMSDRM=OFF -DSDL_VULKAN=OFF \
+    -DSDL_WAYLAND=OFF -DSDL_DUMMYVIDEO=ON -DSDL_AUDIO=ON -DSDL_ALSA=ON -DSDL_KMSDRM=OFF -DSDL_VULKAN=OFF \
     "-DSDL_OPENGL=$shared" "-DSDL_OPENGLES=$shared" -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF \
     -DSDL_HIDAPI=OFF -DSDL_X11_XTEST=OFF -DSDL_FRIBIDI=OFF -DSDL_LIBTHAI=OFF
 cmake --build "$work/core" --parallel "$jobs"

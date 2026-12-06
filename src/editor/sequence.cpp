@@ -47,9 +47,8 @@ const Json::Array &array(const Json &v,const std::string &path) {
 }
 double real(Rational t) { return double(t.num)/t.den; }
 Rational duration(const SequenceClip &c) { return c.end-c.begin; }
-bool active(const SequenceClip &c,Rational t) { return !(t<c.at) && t<c.at+duration(c); }
 Rational weight(const SequenceClip &c,Rational t) {
-  if (!active(c,t)) return {};
+  if (!c.active_at(t)) return {};
   auto elapsed=t-c.at,remaining=c.at+duration(c)-t;
   Rational value(1);
   if (Rational()<c.fade_in && elapsed<c.fade_in)
@@ -59,7 +58,7 @@ Rational weight(const SequenceClip &c,Rational t) {
   return value;
 }
 std::int64_t frame_at(const SequenceClip &c,Rational output) {
-  auto source=c.begin+output-c.at;
+  auto source=c.source_time(output);
   auto it=std::upper_bound(c.frames.begin(),c.frames.end(),source,
       [](Rational t,const FrameStamp &f){return t<f.begin;});
   if (it==c.frames.begin() || !(source<(it-1)->end)) bad("/frame","source has a displayed picture gap");
@@ -109,7 +108,7 @@ private:
     out->layout={unsigned(p_.width),unsigned(p_.height),std::size_t(p_.width)*4,freej_engine::FrameFormat::rgba32};
     out->pixels.resize(std::size_t(p_.width)*p_.height,0xff000000u);
     for (std::size_t n=0;n<p_.clips.size();++n) {
-      const auto &c=p_.clips[n]; if (c.kind!="video" || !active(c,r.begin)) continue;
+      const auto &c=p_.clips[n]; if (c.kind!="video" || !c.active_at(r.begin)) continue;
       if (check) check();
       auto index=frame_at(c,r.begin);
       if (index!=indices_[n]) {
@@ -302,8 +301,8 @@ Json sequence_report(const Project &p) {
 Json sequence_explain(const Project &p,std::int64_t index) {
   const auto r=p.request(index); Json::Array video,audio;
   for (const auto &c:p.clips) {
-    if (c.kind=="video" && active(c,r.begin)) video.emplace_back(Json::Object{{"source",identity(c)},
-        {"frame",c.frames[frame_at(c,r.begin)].json()},{"source_time",(c.begin+r.begin-c.at).json()},
+    if (c.kind=="video" && c.active_at(r.begin)) video.emplace_back(Json::Object{{"source",identity(c)},
+        {"frame",c.frames[frame_at(c,r.begin)].json()},{"source_time",c.source_time(r.begin).json()},
         {"alpha",(weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000)).json()},
         {"controls",Json::Object{{"opacity",clip_control(c,"opacity",r.begin,1)},{"x",clip_control(c,"x",r.begin,0)},
           {"y",clip_control(c,"y",r.begin,0)},{"scale",clip_control(c,"scale",r.begin,1)}}},{"handles",handles(c)}});
