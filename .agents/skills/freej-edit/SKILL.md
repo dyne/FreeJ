@@ -55,6 +55,11 @@ without video. Press Space to pause or resume, Left to go back five seconds,
 Right to advance one frame while paused, or Q to close. Reopen the project
 after saving a revision to review the new edit.
 
+For a long talk, use `freej edit play rough.json --layout Portrait --start
+00:29:52 --timings` to review the closing seconds. The player reads the
+needed audio range. The timing report includes source validation, first
+display, five-second backward seeks and peak mixer PCM.
+
 ## Deliver
 
 Run `validate` against the requested preset, preview the selected interval or join, then render the complete saved revision and verify that file against the same project.

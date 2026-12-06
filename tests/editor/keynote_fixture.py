@@ -11,7 +11,7 @@ from test_probe import run
 REPO = Path(__file__).resolve().parents[2]
 
 
-def create(directory, portrait=False):
+def create(directory, portrait=False, long_form=False):
     directory.mkdir(parents=True, exist_ok=False)
     movie = directory / "keynote.mkv"
     # Preserve the encoded pictures and speech. Shift their real container PTS
@@ -44,11 +44,36 @@ def create(directory, portrait=False):
            "canvas": {"width": 360, "height": 640}, "cadence": q(25),
            "audio": {"sample_rate": 48000, "channels": 1}, "titles": [title]}
     (directory / "opening.json").write_text(json.dumps(doc, indent=2) + "\n")
-    if portrait:
+    if portrait or long_form:
         create_portrait(directory, copy.deepcopy(doc))
+    if long_form:
+        create_long(directory)
     title["transform"]["y"] = 510
     doc["revision"] += 1
     (directory / "revised.json").write_text(json.dumps(doc, indent=2) + "\n")
+
+
+def create_long(directory):
+    """Keep the original two layouts, captions and cut on a 1797.6 s recording."""
+    project = json.loads((directory / "subtitle-layouts.json").read_text())
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        # A twelve-second loop has real speech and a one-sample marker at
+        # its start. Lossless FLAC preserves the marker after muxing.
+        loop = Path(work) / "speech.flac"
+        run(["ffmpeg", "-v", "error", "-i", REPO / "doc/editor-demo/interview.mov",
+             "-map", "0:a", "-af", "aresample=8000,aeval=if(eq(n\\,0)\\,0.75\\,val(0))",
+             "-ac", "1", "-t", "12", "-sample_fmt", "s16", loop])
+        run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=5",
+             "-stream_loop", "-1", "-i", loop, "-t", "1797.6", "-map", "0:v", "-map", "1:a",
+             "-c:v", "libx264", "-threads:v", "1", "-g", "10", "-keyint_min", "10",
+             "-sc_threshold", "0", "-bf", "2", "-c:a", "flac", "-output_ts_offset", "5762",
+             directory / "long.mkv"])
+    project["assets"] = [{"id": "recording", "path": "long.mkv"}]
+    project["subtitle_attachments"][0]["asset"] = "recording"
+    for clip in project["clips"]:
+        clip.update(asset="recording")
+        clip["range"]["end"] = {"num": 37798, "den": 5}
+    (directory / "long.json").write_text(json.dumps(project, indent=2) + "\n")
 
 
 class Raster:
@@ -216,5 +241,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait and shared-layout subtitle examples")
+    parser.add_argument("--long", action="store_true", help="also generate the 30-minute shared-layout profiling fixture")
     args = parser.parse_args()
-    create(args.new_directory.resolve(), portrait=args.portrait)
+    create(args.new_directory.resolve(), portrait=args.portrait, long_form=args.long)

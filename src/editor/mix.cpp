@@ -1,4 +1,5 @@
 #include "mix.h"
+#include "play_profile.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -98,7 +99,9 @@ void load_mix(Project &p) {
 const std::vector<float> &AudioMix::tap(const std::string &name,const std::function<void()> &checkpoint) {
   if(auto i=cache_.find(name);i!=cache_.end()) return i->second;
   auto deps=dependencies(p_,name);
-  const auto frames=p_.sample_at(p_.finish);
+  const bool window=end_>=0;
+  const auto end_sample=window ? end_ : p_.sample_at(p_.finish);
+  const auto frames=end_sample-first_;
   // Bound context-local decoded tap storage before allocation (including dependencies).
   constexpr std::size_t limit=256*1024*1024/sizeof(float);
   if(frames<0 || (p_.audio_channels && std::uint64_t(frames)>limit/p_.audio_channels))
@@ -106,6 +109,8 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
   const auto count=std::size_t(frames)*p_.audio_channels;
   if(count>limit || allocated_>limit-count) throw Error("unavailable_capability","/audio","offline tap cache exceeds 256 MiB");
   allocated_+=count;
+  if (auto *profile=PlayProfile::active)
+    profile->mix_peak_bytes=std::max<std::uint64_t>(profile->mix_peak_bytes,allocated_*sizeof(float));
   struct Reservation {
     std::size_t &allocated;std::size_t count;bool keep=false;
     ~Reservation() {if(!keep) allocated-=count;}
@@ -116,10 +121,21 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
     auto &t=track(p_,c.track);
     // One source-sample preroll permits interpolation across the trim edge.
     auto rate=int(std::get<std::int64_t>(c.source.streams[c.stream].at("sample_rate").value));
-    auto data=read_audio(c.source.path,c.stream,c.begin-Rational(1,rate),c.end+Rational(1,rate));
     const auto at=c.at+t.delay,finish=at+c.end-c.begin;
-    auto first=std::max<std::int64_t>(0,ceiling(at*Rational(p_.sample_rate)));
-    auto end=std::min(frames,ceiling(finish*Rational(p_.sample_rate)));
+    auto first=std::max(first_,ceiling(at*Rational(p_.sample_rate)));
+    auto end=std::min(end_sample,ceiling(finish*Rational(p_.sample_rate)));
+    AudioData data;
+    if (first<end) {
+      auto preroll=Rational(1,rate);
+      if (window) {
+        auto source=c.begin-at;
+        auto margin=Rational(1,c.audio_index.minimum_sample_rate);
+        auto &reader=readers_[name];
+        if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.path,c.stream,c.audio_index);
+        data.blocks=reader->read(std::max(c.begin-preroll,source+Rational(first,p_.sample_rate)-margin),
+                                 std::min(c.end+preroll,source+Rational(end,p_.sample_rate)+margin),checkpoint);
+      } else data=read_audio(c.source.path,c.stream,c.begin-preroll,c.end+preroll);
+    } else if (window) readers_.erase(name);
     std::size_t b=0;
     for(auto i=first;i<end;++i) {
       if(checkpoint && i%4096==0) checkpoint();
@@ -142,7 +158,7 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
         else if(block.channels==1) value=read(0);
         else if(p_.audio_channels==1) {for(int k=0;k<block.channels;++k) value+=read(k)/block.channels;}
         else if(ch<block.channels) value=read(ch);
-        out[std::size_t(i)*p_.audio_channels+ch]=value;
+        out[std::size_t(i-first_)*p_.audio_channels+ch]=value;
       }
     }
   } else if(name.starts_with("pre:")) {
@@ -151,7 +167,7 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
       auto &t=track(p_,c.track);
       for(std::int64_t i=0;i<frames;++i) {
         if(checkpoint && i%4096==0) checkpoint();
-        auto elapsed=Rational(i,p_.sample_rate)-c.at-t.delay,remain=c.end-c.begin-elapsed;
+        auto elapsed=Rational(first_+i,p_.sample_rate)-c.at-t.delay,remain=c.end-c.begin-elapsed;
         double gain=1;
         if(elapsed<Rational() || !(Rational()<remain)) continue;
         if(Rational()<c.fade_in) gain=std::min(gain,real(elapsed*Rational(c.fade_in.den,c.fade_in.num)));
@@ -163,7 +179,7 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
     auto &t=track(p_,name.substr(5));auto &pre=tap("pre:"+t.id,checkpoint);
     const auto *side=t.sidechain.empty() ? nullptr:&tap(t.sidechain,checkpoint);
     const double attack=real(t.attack)*p_.sample_rate,release=real(t.release)*p_.sample_rate;
-    double envelope=1;
+    double envelope=window && envelopes_.count(name) ? envelopes_.at(name) : 1;
     for(std::int64_t i=0;i<frames;++i) {
       if(checkpoint && i%4096==0) checkpoint();
       double peak=0;
@@ -173,6 +189,7 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
       envelope=length<=0 ? target:envelope+(target-envelope)*std::min(1.0,1.0/length);
       for(int ch=0;ch<p_.audio_channels;++ch) {auto at=std::size_t(i)*p_.audio_channels+ch;out[at]=pre[at]*float(t.mute ? 0:t.gain*envelope);}
     }
+    if (side && window) envelopes_[name]=envelope;
   } else {
     for(auto &dep:deps) {auto &pcm=tap(dep,checkpoint);for(std::size_t i=0;i<out.size();++i) {
       if(checkpoint && i%8192==0) checkpoint();out[i]+=pcm[i];}}
@@ -181,6 +198,49 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
   auto &result=cache_.emplace(name,std::move(out)).first->second;
   reservation.keep=true;
   return result;
+}
+
+AudioWindow::AudioWindow(const Project &p):block_(p),stateful_(std::any_of(p.audio_tracks.begin(),p.audio_tracks.end(),
+    [](const AudioTrack &track){return !track.sidechain.empty();})) {}
+
+std::vector<float> AudioWindow::read(const std::string &name,std::int64_t first,std::int64_t end,
+                                     const std::function<void()> &checkpoint) {
+  const auto &p=block_.p_;
+  const auto total=p.sample_at(p.finish);
+  if (first<0 || end<first || total<end) bad("/audio","requested PCM outside sequence");
+  std::vector<float> output;
+  if (std::uint64_t(end-first)>output.max_size()/std::max(p.audio_channels,1))
+    throw Error("unavailable_capability","/audio","PCM span exceeds addressable storage");
+  output.reserve(std::size_t(end-first)*p.audio_channels);
+  while (first<end) {
+    const auto target=first-first%block_size;
+    if (block_.end_<0 || name!=tap_ || target<block_.first_) {
+      block_.envelopes_.clear();
+      block_.readers_.clear();
+      block_.end_=stateful_ ? 0 : target;
+      block_.first_=-1;
+      tap_=name;
+    }
+    while (block_.first_!=target) {
+      auto begin=stateful_ ? block_.end_ : target;
+      block_.first_=begin;
+      block_.end_=begin+std::min(block_size,total-begin);
+      block_.cache_.clear();
+      block_.allocated_=0;
+      try {
+        block_.tap(name,checkpoint);
+      } catch (...) {
+        block_.end_=-1; // Interrupted partial envelopes cannot seed a retry.
+        throw;
+      }
+    }
+    const auto &pcm=block_.cache_.at(name);
+    const auto stop=std::min(end,block_.end_);
+    output.insert(output.end(),pcm.begin()+std::size_t(first-target)*p.audio_channels,
+                  pcm.begin()+std::size_t(stop-target)*p.audio_channels);
+    first=stop;
+  }
+  return output;
 }
 
 Json mix_report(const Project &p) {

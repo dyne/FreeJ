@@ -1,4 +1,5 @@
 #include "play.h"
+#include "play_profile.h"
 #include "mix.h"
 #include "render.h"
 #include <SDL3/SDL.h>
@@ -274,10 +275,18 @@ private:
     const auto limit=stop_ ? p_.request(*stop_).first_sample : p_.sample_at(p_.finish);
     const auto end=played+std::min(limit-played,std::int64_t(p_.sample_rate/4));
     if (end<=submitted_) return;
-    const auto &pcm=mix_.tap("master");
-    const auto first=std::size_t(submitted_)*p_.audio_channels;
+    const auto pcm=[&]() {
+      auto *profile=PlayProfile::active;
+      if (!profile || profile->mix_attempted) return mix_.read("master",submitted_,end);
+      profile->mix_attempted=true;
+      profile->tap_request_bytes=std::uint64_t(end-submitted_)*p_.audio_channels*sizeof(float);
+      PlayTimer timer(&profile->first_mix_ms);
+      auto tap=mix_.read("master",submitted_,end);
+      profile->mix_ready=true;
+      return tap;
+    }();
     const auto bytes=(end-submitted_)*p_.audio_channels*sizeof(float);
-    check(SDL_PutAudioStreamData(audio,pcm.data()+first,int(bytes)),"queue timeline PCM");
+    check(SDL_PutAudioStreamData(audio,pcm.data(),int(bytes)),"queue timeline PCM");
     submitted_=end;
     if (submitted_==limit) check(SDL_FlushAudioStream(audio),"flush final audio samples");
   }
@@ -318,7 +327,7 @@ private:
   }
   const Project &p_;
   Devices &devices_;
-  AudioMix mix_;
+  AudioWindow mix_;
   std::size_t layout_;
   std::unique_ptr<CompositionClock> clock_;
   CompositionLease current_;
@@ -344,7 +353,11 @@ void play_command(int argc,char **argv) {
     else if (arg=="--timings" && !timings) timings=true;
     else throw Error("invalid_request","/arguments","unknown, incomplete or repeated play option: "+arg);
   }
-  auto p=load_project(argv[2]);
+  PlayProfile profile(timings);
+  auto p=[&] {
+    PlayTimer timer(timings ? &profile.load_ms : nullptr);
+    return load_project(argv[2]);
+  }();
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
   auto selected=p.default_layout;

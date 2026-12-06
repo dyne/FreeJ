@@ -352,7 +352,7 @@ PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceCli
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
   SequenceSource(const Project &p,const SequenceLayout &layout,bool delivery_color,bool include_audio)
-    :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),
+    :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),readers_(p.clips.size()),
       delivery_color_(delivery_color) {
     if (include_audio && p.audio_channels) mix_.emplace(p);
   }
@@ -373,9 +373,7 @@ public:
     if (std::uint64_t(count)>std::numeric_limits<std::size_t>::max()/result.channels)
       throw Error("unavailable_capability","/audio","PCM span exceeds addressable storage");
     control.checkpoint();
-    const auto &pcm=mix_->tap("master",[&]{control.checkpoint();});
-    result.samples.assign(pcm.begin()+std::size_t(r.first_sample)*result.channels,
-        pcm.begin()+std::size_t(r.end_sample)*result.channels);
+    result.samples=mix_->read("master",r.first_sample,r.end_sample,[&]{control.checkpoint();});
     control.checkpoint();
     return result;
   }
@@ -430,11 +428,21 @@ private:
     if (has_art) out->pixels=layout_.scene->artwork;
     else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
     for (std::size_t n=0;n<p_.clips.size();++n) {
-      const auto &c=p_.clips[n]; if (c.kind!="video" || !c.active_at(r.begin)) continue;
+      const auto &c=p_.clips[n];
+      if (c.kind!="video") continue;
+      if (!c.active_at(r.begin)) {
+        if (readers_[n]) {
+          readers_[n].reset();
+          pictures_[n]={};
+          indices_[n]=-1;
+        }
+        continue;
+      }
       if (check) check();
       auto index=frame_at(c,r.begin);
       if (index!=indices_[n]) {
-        pictures_[n]=read_picture(c.source.path,c.stream,c.frames,index,false,[&]{if(check) check();return false;},delivery_color_);
+        if (!readers_[n]) readers_[n]=std::make_unique<PictureReader>(c.source.path,c.stream);
+        pictures_[n]=readers_[n]->read(c.frames,index,[&]{if(check) check();return false;},delivery_color_);
         indices_[n]=index;
       }
       const auto &pic=pictures_[n];
@@ -476,8 +484,9 @@ private:
   const SequenceLayout &layout_;
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
+  std::vector<std::unique_ptr<PictureReader>> readers_;
   Scaler scaler_{nullptr,sws_freeContext};
-  std::optional<AudioMix> mix_;
+  std::optional<AudioWindow> mix_;
   bool delivery_color_;
 };
 }
@@ -572,7 +581,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     if (c.kind=="audio") {
       if (v.at("transform").has("box")) bad(f+"/transform/box","named box requires a video clip");
       if (!v.at("transform").null()) bad(f+"/transform","audio transform must be null");
-      auto data=read_audio(c.source.path,c.stream,c.begin,c.end);
+      auto data=validate_audio(c.source.path,c.stream,c.begin,c.end,c.audio_index);
       if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
       c.available_begin=data.origin; c.available_end=data.end;
       p.audio_channels=channels;

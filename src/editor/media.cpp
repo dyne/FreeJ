@@ -1,8 +1,10 @@
 #include "media.h"
+#include "play_profile.h"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -72,6 +74,8 @@ Input open(const std::filesystem::path &path,const std::function<bool()> *cancel
   return input;
 }
 std::string hash(const std::filesystem::path &path) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->hash_ms : nullptr);
   std::unique_ptr<AVSHA,decltype(&av_free)> sha(av_sha_alloc(),av_free);
   if (!sha || av_sha_init(sha.get(),256)<0) throw std::bad_alloc();
   std::ifstream in(path,std::ios::binary);
@@ -79,6 +83,7 @@ std::string hash(const std::filesystem::path &path) {
   while (in) {
     in.read(reinterpret_cast<char *>(bytes.data()),bytes.size());
     av_sha_update(sha.get(),bytes.data(),in.gcount());
+    if (profile) profile->hash_bytes+=in.gcount();
   }
   if (!in.eof()) throw Error("media_error","/file","could not read complete source identity");
   std::array<unsigned char,32> digest;
@@ -89,56 +94,59 @@ std::string hash(const std::filesystem::path &path) {
 }
 Json ticks(std::int64_t value) { return value==AV_NOPTS_VALUE ? Json() : Json(value); }
 
-// Every consumer sees reordered presentation frames, including delayed frames
-// released by decoder drain. Returning true stops only after a complete frame.
-void decode(const std::filesystem::path &path,int index,std::optional<std::int64_t> seek,
-            const std::function<bool(const AVFrame &,const AVStream &)> &consume,
-            const std::function<bool()> &cancelled={}) {
-  auto checkpoint=[&] { if (cancelled && cancelled()) fail("decode media",AVERROR_EXIT); };
-  checkpoint();
-  auto input=open(path,&cancelled);
-  if (index<0 || unsigned(index)>=input->nb_streams)
-    throw Error("invalid_request","/stream","stream index is outside the source");
-  auto *stream=input->streams[index];
-  const auto *decoder=avcodec_find_decoder(stream->codecpar->codec_id);
-  if (!decoder) throw Error("unavailable_capability","/stream","selected decoder is unavailable");
-  Codec codec(avcodec_alloc_context3(decoder));
-  Packet packet(av_packet_alloc()); Frame frame(av_frame_alloc());
-  if (!codec || !packet || !frame) throw std::bad_alloc();
-  int status=avcodec_parameters_to_context(codec.get(),stream->codecpar);
-  if (status<0) fail("copy decoder parameters",status);
-  codec->pkt_timebase=stream->time_base;
-  if (stream->codecpar->codec_type==AVMEDIA_TYPE_AUDIO)
-    codec->flags2|=AV_CODEC_FLAG2_SKIP_MANUAL;
-  if ((status=avcodec_open2(codec.get(),decoder,nullptr))<0) fail("open decoder",status);
-  if (seek) {
-    status=av_seek_frame(input.get(),index,*seek,AVSEEK_FLAG_BACKWARD);
+struct Decoder {
+  std::function<bool()> cancelled;
+  Input input;
+  AVStream *stream;
+  Codec codec;
+  Packet packet{av_packet_alloc()};
+  Frame frame{av_frame_alloc()};
+  Decoder(const std::filesystem::path &path,int index,const std::function<bool()> &stop):
+      cancelled(stop),input(open(path,&cancelled)) {
+    if (index<0 || unsigned(index)>=input->nb_streams)
+      throw Error("invalid_request","/stream","stream index is outside the source");
+    stream=input->streams[index];
+    const auto *decoder=avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!decoder) throw Error("unavailable_capability","/stream","selected decoder is unavailable");
+    codec.reset(avcodec_alloc_context3(decoder));
+    if (!codec || !packet || !frame) throw std::bad_alloc();
+    int status=avcodec_parameters_to_context(codec.get(),stream->codecpar);
+    if (status<0) fail("copy decoder parameters",status);
+    codec->pkt_timebase=stream->time_base;
+    if (stream->codecpar->codec_type==AVMEDIA_TYPE_AUDIO) codec->flags2|=AV_CODEC_FLAG2_SKIP_MANUAL;
+    if ((status=avcodec_open2(codec.get(),decoder,nullptr))<0) fail("open decoder",status);
+  }
+  void seek(std::int64_t pts) {
+    int status=av_seek_frame(input.get(),stream->index,pts,AVSEEK_FLAG_BACKWARD);
     if (status<0) fail("seek earlier decode point",status);
     avcodec_flush_buffers(codec.get());
   }
-  auto receive=[&]() {
-    int result;
-    while ((result=avcodec_receive_frame(codec.get(),frame.get()))>=0) {
-      checkpoint();
-      bool done=consume(*frame,*stream); av_frame_unref(frame.get());
-      if (done) return true;
+  // Receive before reading another packet, including delayed frames after drain.
+  bool next() {
+    for (;;) {
+      if (cancelled && cancelled()) fail("decode media",AVERROR_EXIT);
+      int status=avcodec_receive_frame(codec.get(),frame.get());
+      if (status>=0) return true;
+      if (status==AVERROR_EOF) return false;
+      if (status!=AVERROR(EAGAIN)) fail("receive decoded frame",status);
+      status=av_read_frame(input.get(),packet.get());
+      if (status==AVERROR_EOF) status=avcodec_send_packet(codec.get(),nullptr);
+      else if (status<0) fail("read media",status);
+      else {
+        status=packet->stream_index==stream->index ? avcodec_send_packet(codec.get(),packet.get()) : 0;
+        av_packet_unref(packet.get());
+      }
+      if (status<0) fail("send media packet",status);
     }
-    if (result!=AVERROR(EAGAIN) && result!=AVERROR_EOF) fail("receive decoded frame",result);
-    return false;
-  };
-  while ((status=av_read_frame(input.get(),packet.get()))>=0) {
-    checkpoint();
-    if (packet->stream_index==index) {
-      int sent=avcodec_send_packet(codec.get(),packet.get());
-      if (sent<0) fail("send media packet",sent);
-      if (receive()) return;
-    }
-    av_packet_unref(packet.get());
   }
-  if (status!=AVERROR_EOF) fail("read media",status);
-  status=avcodec_send_packet(codec.get(),nullptr);
-  if (status<0) fail("drain decoder",status);
-  receive();
+};
+
+void decode(const std::filesystem::path &path,int index,std::optional<std::int64_t> seek,
+            const std::function<bool(const AVFrame &,const AVStream &)> &consume,
+            const std::function<bool()> &cancelled={}) {
+  Decoder decoder(path,index,cancelled);
+  if (seek) decoder.seek(*seek);
+  while (decoder.next()) if (consume(*decoder.frame,*decoder.stream)) return;
 }
 enum class PictureColor { legacy, measurement, delivery };
 void fill_picture(VideoPicture &picture,const AVFrame &frame,PictureColor color,const AVCodecParameters *stream=nullptr) {
@@ -261,6 +269,8 @@ std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index) 
   return scan_video(path,index,0);
 }
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,std::size_t limit) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->index_ms : nullptr);
   std::vector<FrameStamp> frames;
   Rational stream_end;
   decode(path,index,std::nullopt,[&](const AVFrame &frame,const AVStream &stream) {
@@ -278,12 +288,16 @@ std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,s
     if (!frames.empty() && !(frames.back().begin<stamp.begin))
       throw Error("unavailable_capability","/video_stream","presentation timestamps must strictly increase");
     frames.push_back(stamp);
+    if (profile) ++profile->index_frames;
     if (stream.duration!=AV_NOPTS_VALUE && stream.start_time!=AV_NOPTS_VALUE)
       stream_end=(Rational(stream.start_time)+Rational(stream.duration))*stamp.time_base;
     return false;
   });
+  std::size_t previous_key=0,last_key=0;
   for (std::size_t i=0;i<frames.size();++i) {
     auto &f=frames[i];
+    if (f.key_frame) { previous_key=last_key; last_key=i; }
+    f.seek_pts=frames[previous_key].pts;
     if (i+1<frames.size()) f.end=frames[i+1].begin;
     else if (f.duration>0) f.end=f.begin+Rational(f.duration)*f.time_base;
     else f.end=stream_end;
@@ -324,19 +338,20 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
                           const std::function<bool()> &cancelled,bool delivery_color) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->picture_ms : nullptr);
   if (index<0 || std::uint64_t(index)>=frames.size())
     throw Error("invalid_request","/frame","source frame is outside decoded source");
   // Start one random-access point before the latest one. Container seek indexes
   // can be in DTS, and B pictures displayed before a key picture may need its
   // preceding GOP. Decoder output is matched against the linear PTS index.
-  std::int64_t key=0,previous=0;
-  for (std::int64_t i=0;i<=index;++i) if (frames[i].key_frame) { previous=key; key=i; }
   VideoPicture picture;
-  picture.seek_pts=frames[previous].pts;
+  picture.seek_pts=frames[index].seek_pts;
   bool found=false;
   decode(path,stream,linear ? std::nullopt : std::optional<std::int64_t>(picture.seek_pts),[&](const AVFrame &frame,const AVStream &info) {
     if (!picture.decoded_count) picture.first_decoded_pts=frame.pts;
     ++picture.decoded_count;
+    if (profile) ++profile->picture_frames;
     if (frame.pts!=frames[index].pts) return false;
     fill_picture(picture,frame,delivery_color ? PictureColor::delivery : PictureColor::legacy,info.codecpar);
     found=true; return true;
@@ -344,6 +359,41 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
   if (!found) throw Error("media_error","/frame","seek/drain did not reproduce the indexed presentation frame");
   return picture;
 }
+struct PictureReader::State {
+  std::filesystem::path path;
+  int stream;
+  std::unique_ptr<Decoder> decoder;
+  std::int64_t next=-1;
+};
+PictureReader::PictureReader(const std::filesystem::path &path,int stream):state_(new State{path,stream,{}}) {}
+PictureReader::~PictureReader()=default;
+VideoPicture PictureReader::read(const std::vector<FrameStamp> &frames,std::int64_t index,
+                                 const std::function<bool()> &cancelled,bool delivery_color) {
+  auto &s=*state_;
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->picture_ms : nullptr);
+  const auto &target=frames.at(index);
+  VideoPicture picture;
+  try {
+    if (!s.decoder) s.decoder=std::make_unique<Decoder>(s.path,s.stream,cancelled);
+    s.decoder->cancelled=cancelled;
+    if (s.next!=index) s.decoder->seek(target.seek_pts);
+    while (s.decoder->next()) {
+      const auto &frame=*s.decoder->frame;
+      if (profile) ++profile->picture_frames;
+      if (frame.pts!=target.pts) continue;
+      fill_picture(picture,frame,delivery_color ? PictureColor::delivery : PictureColor::legacy,s.decoder->stream->codecpar);
+      s.next=index+1;
+      s.decoder->cancelled={};
+      return picture;
+    }
+    throw Error("media_error","/frame","decoder did not reproduce the indexed presentation frame");
+  } catch (...) {
+    s.decoder.reset(); s.next=-1;
+    throw;
+  }
+}
+
 static void read_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
                           PictureColor color,const char *field,
                           const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
@@ -370,13 +420,41 @@ void read_delivery_pictures(const std::filesystem::path &path,int stream,const s
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish) {
   return read_audio(path,stream,begin,finish,0);
 }
-AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,std::int64_t sample_limit) {
+static std::vector<float> convert_audio_frame(const AVFrame &frame) {
+  AVChannelLayout layout{};
+  if (av_channel_layout_copy(&layout,&frame.ch_layout)<0) throw std::bad_alloc();
+  if (layout.order==AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&layout,layout.nb_channels);
+  SwrContext *converter=nullptr;
+  int status=swr_alloc_set_opts2(&converter,&layout,AV_SAMPLE_FMT_FLT,frame.sample_rate,
+      &layout,static_cast<AVSampleFormat>(frame.format),frame.sample_rate,0,nullptr);
+  Resampler resampler(converter); av_channel_layout_uninit(&layout);
+  if (status<0) fail("configure source PCM conversion",status);
+  if ((status=swr_init(resampler.get()))<0) fail("initialize source PCM conversion",status);
+  std::vector<float> converted(std::size_t(frame.nb_samples)*frame.ch_layout.nb_channels);
+  std::uint8_t *output[]={reinterpret_cast<std::uint8_t *>(converted.data())};
+  int produced=swr_convert(resampler.get(),output,frame.nb_samples,
+      const_cast<const std::uint8_t **>(frame.extended_data),frame.nb_samples);
+  if (produced<0) fail("convert source PCM",produced);
+  if (produced!=frame.nb_samples) throw Error("media_error","/audio_stream","source-rate PCM conversion unexpectedly delayed samples");
+  if (std::any_of(converted.begin(),converted.end(),[](float sample){ return !std::isfinite(sample); }))
+    throw Error("media_error","/audio_stream","source PCM contains a nonfinite sample");
+  if (auto *profile=PlayProfile::active)
+    profile->decode_block_peak_bytes=std::max<std::uint64_t>(profile->decode_block_peak_bytes,converted.size()*sizeof(float));
+  return converted;
+}
+
+static AudioData decode_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,
+                              std::int64_t sample_limit,AudioIndex *build) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->audio_ms : nullptr);
   AudioData audio;
   bool timed=false;
   Rational next;
   std::int64_t decoded_samples=0;
+  std::uint64_t retained_bytes=0;
   decode(path,stream,std::nullopt,[&](const AVFrame &frame,const AVStream &info) {
     decoded_samples+=frame.nb_samples;
+    if (profile) profile->audio_samples+=frame.nb_samples;
     if (sample_limit && decoded_samples>sample_limit)
       throw Error("media_error","/audio/duration","decoded audio exceeds the verification sample limit");
     if (info.codecpar->codec_type!=AVMEDIA_TYPE_AUDIO || frame.sample_rate<=0 ||
@@ -392,6 +470,20 @@ AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin
     if (timed && raw<next)
       throw Error("unavailable_capability","/audio_stream","overlapping audio sample intervals cannot be resolved exactly");
     next=raw+Rational(frame.nb_samples)*step; timed=true;
+    if (build) {
+      if (!build->minimum_sample_rate || frame.sample_rate<build->minimum_sample_rate)
+        build->minimum_sample_rate=frame.sample_rate;
+    }
+    if (build && build->independent) {
+      // Only restart codecs with independent frames and no priming history.
+      auto codec=info.codecpar->codec_id;
+      constexpr AVCodecID independent[]={AV_CODEC_ID_FLAC,AV_CODEC_ID_PCM_U8,AV_CODEC_ID_PCM_S16LE,
+          AV_CODEC_ID_PCM_S16BE,AV_CODEC_ID_PCM_S24LE,AV_CODEC_ID_PCM_S24BE,AV_CODEC_ID_PCM_S32LE,
+          AV_CODEC_ID_PCM_S32BE,AV_CODEC_ID_PCM_F32LE,AV_CODEC_ID_PCM_F32BE,AV_CODEC_ID_PCM_F64LE,AV_CODEC_ID_PCM_F64BE};
+      build->independent=std::find(std::begin(independent),std::end(independent),codec)!=std::end(independent) &&
+          !av_frame_get_side_data(&frame,AV_FRAME_DATA_SKIP_SAMPLES) &&
+          (build->frames.empty() || build->frames.back().pts<frame.pts);
+    }
     int skip=0,discard=0;
     if (const auto *side=av_frame_get_side_data(&frame,AV_FRAME_DATA_SKIP_SAMPLES)) {
       if (side->size<10) throw Error("media_error","/audio_stream","malformed codec skip metadata");
@@ -401,6 +493,7 @@ AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin
       skip=int(leading); discard=int(trailing);
     }
     audio.leading_discard+=skip; audio.trailing_discard+=discard;
+    if (build) build->frames.push_back({frame.pts,raw,frame.nb_samples,frame.sample_rate,skip,discard});
     auto block_begin=raw+Rational(skip)*step;
     auto block_end=raw+Rational(frame.nb_samples-discard)*step;
     if (!(block_begin<block_end)) return false;
@@ -409,32 +502,144 @@ AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin
     int first=int(std::clamp<std::int64_t>(ceiling((begin-raw)*Rational(frame.sample_rate)),skip,frame.nb_samples-discard));
     int end=int(std::clamp<std::int64_t>(ceiling((finish-raw)*Rational(frame.sample_rate)),first,frame.nb_samples-discard));
     if (first==end) return false;
-    AVChannelLayout layout{};
-    if (av_channel_layout_copy(&layout,&frame.ch_layout)<0) throw std::bad_alloc();
-    if (layout.order==AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&layout,layout.nb_channels);
-    SwrContext *converter=nullptr;
-    int status=swr_alloc_set_opts2(&converter,&layout,AV_SAMPLE_FMT_FLT,frame.sample_rate,
-        &layout,static_cast<AVSampleFormat>(frame.format),frame.sample_rate,0,nullptr);
-    Resampler resampler(converter); av_channel_layout_uninit(&layout);
-    if (status<0) fail("configure source PCM conversion",status);
-    if ((status=swr_init(resampler.get()))<0) fail("initialize source PCM conversion",status);
+    auto converted=convert_audio_frame(frame);
+    if (build) return false;
     AudioBlock block;
     block.pts=frame.pts; block.time_base=base; block.sample_rate=frame.sample_rate;
     block.channels=frame.ch_layout.nb_channels; block.offset=first; block.begin=raw+Rational(first)*step;
-    std::vector<float> converted(std::size_t(frame.nb_samples)*block.channels);
-    std::uint8_t *output[]={reinterpret_cast<std::uint8_t *>(converted.data())};
-    int produced=swr_convert(resampler.get(),output,frame.nb_samples,
-        const_cast<const std::uint8_t **>(frame.extended_data),frame.nb_samples);
-    if (produced<0) fail("convert source PCM",produced);
-    if (produced!=frame.nb_samples) throw Error("media_error","/audio_stream","source-rate PCM conversion unexpectedly delayed samples");
-    if (std::any_of(converted.begin(),converted.end(),[](float sample){ return !std::isfinite(sample); }))
-      throw Error("media_error","/audio_stream","source PCM contains a nonfinite sample");
     block.samples.assign(converted.begin()+std::size_t(first)*block.channels,
                          converted.begin()+std::size_t(end)*block.channels);
     audio.blocks.push_back(std::move(block));
+    if (profile) {
+      auto bytes=audio.blocks.back().samples.size()*sizeof(float);
+      profile->pcm_bytes+=bytes;
+      retained_bytes+=bytes;
+      profile->source_window_peak_bytes=std::max(profile->source_window_peak_bytes,retained_bytes);
+    }
     return false;
   });
   return audio;
+}
+
+AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,std::int64_t sample_limit) {
+  return decode_audio(path,stream,begin,finish,sample_limit,nullptr);
+}
+AudioData validate_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end,AudioIndex &index) {
+  return decode_audio(path,stream,begin,end,0,&index);
+}
+
+struct AudioRangeReader::State {
+  std::filesystem::path path;
+  int stream;
+  const AudioIndex &index;
+  std::unique_ptr<Decoder> decoder;
+  // cache holds a contiguous suffix ending immediately before next.
+  std::deque<AudioBlock> cache;
+  std::size_t next=0;
+  bool ready=false;
+  std::vector<AudioBlock> read(Rational begin,Rational end,const std::function<void()> &checkpoint);
+
+  bool advance() {
+    if (!decoder->next()) return false;
+    if (auto *profile=PlayProfile::active) profile->audio_samples+=decoder->frame->nb_samples;
+    return true;
+  }
+  void open_at(std::size_t first) {
+    cache.clear(); next=0; ready=false;
+    decoder=std::make_unique<Decoder>(path,stream,std::function<bool()>{});
+    if (!first || !index.independent) return;
+    try {
+      decoder->seek(index.frames[first].pts);
+      if (advance()) {
+        auto pts=decoder->frame->pts;
+        auto it=std::lower_bound(index.frames.begin(),index.frames.end(),pts,
+            [](const AudioSeekPoint &f,std::int64_t value){return f.pts<value;});
+        if (it!=index.frames.end() && it->pts==pts && it->samples==decoder->frame->nb_samples &&
+            it->rate==decoder->frame->sample_rate && std::size_t(it-index.frames.begin())<=first) {
+          next=it-index.frames.begin(); ready=true; return;
+        }
+      }
+    } catch (const Error &e) {
+      if (e.code!="media_error") throw;
+    }
+    // Not all demuxers seek to the original decoder block boundary.
+    decoder=std::make_unique<Decoder>(path,stream,std::function<bool()>{});
+  }
+  const AVFrame &take(const std::function<void()> &checkpoint) {
+    if (checkpoint) checkpoint();
+    if (!ready && !advance()) throw Error("media_error","/audio","decoder ended before its validated sample clock");
+    ready=false;
+    const auto &f=*decoder->frame;
+    const auto &stamp=index.frames.at(next++);
+    if (stamp.pts!=f.pts || stamp.samples!=f.nb_samples || stamp.rate!=f.sample_rate)
+      throw Error("media_error","/audio","decoder did not reproduce its validated sample clock");
+    return f;
+  }
+};
+AudioRangeReader::AudioRangeReader(const std::filesystem::path &path,int stream,const AudioIndex &index):
+    state_(new State{path,stream,index,{},{}}) {}
+AudioRangeReader::~AudioRangeReader()=default;
+std::vector<AudioBlock> AudioRangeReader::read(Rational begin,Rational end,const std::function<void()> &checkpoint) {
+  try {
+    return state_->read(begin,end,checkpoint);
+  } catch (...) {
+    state_->decoder.reset();
+    state_->cache.clear();
+    throw;
+  }
+}
+std::vector<AudioBlock> AudioRangeReader::State::read(Rational begin,Rational end,const std::function<void()> &checkpoint) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->audio_ms : nullptr);
+  const auto &frames=index.frames;
+  auto first=std::upper_bound(frames.begin(),frames.end(),begin,[](Rational t,const AudioSeekPoint &f) {
+    return t<f.begin+Rational(f.samples,f.rate);
+  });
+  std::vector<AudioBlock> result;
+  if (first==frames.end() || !(first->begin<end)) return result;
+  auto position=std::size_t(first-frames.begin());
+  if (!decoder || position<next-cache.size() || (index.independent && position>next))
+    open_at(position);
+  while (!cache.empty() && next-cache.size()<position) cache.pop_front();
+  while (next<position) take(checkpoint);
+  std::uint64_t output_bytes=0,cache_bytes=0;
+  if (profile) for (const auto &block:cache) cache_bytes+=block.samples.size()*sizeof(float);
+  for (auto i=position;i<frames.size() && frames[i].begin<end;++i) {
+    const auto &f=frames[i];
+    if (i==next) {
+      const auto &frame=take(checkpoint);
+      AudioBlock block;
+      block.channels=frame.ch_layout.nb_channels;
+      block.time_base=Rational(decoder->stream->time_base.num,decoder->stream->time_base.den);
+      if (f.skip+f.discard<f.samples) block.samples=convert_audio_frame(frame);
+      if (profile) cache_bytes+=block.samples.size()*sizeof(float);
+      cache.push_back(std::move(block));
+    }
+    const auto &source=cache.at(i-(next-cache.size()));
+    auto a=std::clamp(ceiling((begin-f.begin)*Rational(f.rate)),std::int64_t(f.skip),std::int64_t(f.samples-f.discard));
+    auto z=std::clamp(ceiling((end-f.begin)*Rational(f.rate)),a,std::int64_t(f.samples-f.discard));
+    if (a==z) continue;
+    AudioBlock block;
+    block.pts=f.pts; block.time_base=source.time_base; block.offset=a; block.begin=f.begin+Rational(a,f.rate);
+    block.channels=source.channels; block.sample_rate=f.rate;
+    block.samples.assign(source.samples.begin()+a*block.channels,source.samples.begin()+z*block.channels);
+    if (profile) output_bytes+=block.samples.size()*sizeof(float);
+    result.push_back(std::move(block));
+  }
+  // The next aligned mix block may request the same interpolation neighbours.
+  // Keep the crossing codec frame(s), release the rest before returning.
+  const auto keep=end-Rational(2,index.minimum_sample_rate);
+  while (!cache.empty()) {
+    const auto &front=frames[next-cache.size()];
+    if (keep<front.begin+Rational(front.samples,front.rate)) break;
+    cache.pop_front();
+  }
+  if (profile) {
+    profile->pcm_bytes+=output_bytes;
+    profile->source_window_peak_bytes=std::max(profile->source_window_peak_bytes,output_bytes);
+    profile->reader_cache_peak_bytes=std::max(profile->reader_cache_peak_bytes,cache_bytes);
+  }
+  return result;
 }
 
 Json probe(const std::filesystem::path &path,int stream,std::int64_t first,std::int64_t end) {

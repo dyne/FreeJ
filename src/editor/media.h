@@ -3,6 +3,7 @@
 #include "json.h"
 #include <filesystem>
 #include <functional>
+#include <memory>
 
 namespace freej_edit {
 struct Rational {
@@ -21,6 +22,7 @@ struct FrameStamp {
   std::int64_t index=0, pts=0, duration=0;
   Rational time_base, begin, end;
   bool key_frame=false;
+  std::int64_t seek_pts=0;
   Json json() const;
 };
 struct VideoPicture {
@@ -28,6 +30,16 @@ struct VideoPicture {
   Json measurement_metadata;
   int width=0, height=0;
   std::int64_t seek_pts=0, first_decoded_pts=0, decoded_count=0;
+};
+class PictureReader {
+public:
+  PictureReader(const std::filesystem::path &path,int stream);
+  ~PictureReader();
+  VideoPicture read(const std::vector<FrameStamp> &frames,std::int64_t index,
+                    const std::function<bool()> &cancelled,bool delivery_color);
+private:
+  struct State;
+  std::unique_ptr<State> state_;
 };
 struct AudioBlock {
   std::int64_t pts=0, offset=0;
@@ -41,6 +53,27 @@ struct AudioData {
   Rational origin, end;
   bool has_samples=false;
   std::int64_t leading_discard=0, trailing_discard=0;
+};
+struct AudioSeekPoint {
+  std::int64_t pts;
+  Rational begin;
+  int samples,rate,skip,discard;
+};
+struct AudioIndex {
+  // Original decoder timestamps and the validated, de-rounded sample clock.
+  std::vector<AudioSeekPoint> frames;
+  int minimum_sample_rate=0;
+  bool independent=true;
+};
+AudioData validate_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end,AudioIndex &index);
+class AudioRangeReader {
+public:
+  AudioRangeReader(const std::filesystem::path &path,int stream,const AudioIndex &index);
+  ~AudioRangeReader();
+  std::vector<AudioBlock> read(Rational begin,Rational end,const std::function<void()> &checkpoint);
+private:
+  struct State;
+  std::unique_ptr<State> state_;
 };
 struct MediaInfo {
   std::filesystem::path path;

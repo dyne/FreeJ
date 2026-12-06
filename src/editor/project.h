@@ -37,6 +37,7 @@ struct SequenceClip {
   Rational at, begin, end, fade_in, fade_out, aspect{1};
   Rational available_begin, available_end;
   std::vector<FrameStamp> frames;
+  AudioIndex audio_index;
   std::map<std::string,Automation> controls;
   bool lanczos=false;
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }

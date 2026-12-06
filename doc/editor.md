@@ -80,6 +80,50 @@ presentation and Left-key handling to presentation of the sought frame.
 Startup includes sequence validation, source indexing, device setup and
 preparing the timeline's master mix. A fresh process reloads the saved edit.
 
+To profile a 30:02.6 sequence, generate the long fixture and run the window
+test against a Release build. The 29:57.6 recording starts at Source
+`01:36:02` and uses inter-frame H.264 at 5 fps with lossless 8 kHz speech.
+The sequence runs at 25 fps with 48 kHz mono output.
+
+```sh
+python3 tests/editor/keynote_fixture.py keynote-long --long
+python3 tests/editor/test_play_long.py /path/to/freej --fixture keynote-long --repeats 3 --output long-profile
+```
+
+`long-profile/profile.json` records each fresh process, its peak RSS and the
+displayed Sequence and Source endpoints. Each group starts with an advisory
+eviction of the recording's pages and two runs that preread the recording.
+When available, `fincore` measures resident media bytes before launch.
+Use `--baseline` for the older player whose live mix exceeds the tap budget.
+
+In the original Release static measurement, the playing title never appeared.
+The 48 kHz master tap requested 346,099,200 bytes and exceeded its 256 MiB
+limit before SDL presented a frame. Median elapsed time to failure was 638 ms
+before instrumentation and 637 ms with instrumentation. Of the latter run
+group's median 537 ms project load, video indexing accounted for 302 ms
+(8,988 pictures), audio decoding for 167 ms (14,380,800 source samples and
+57,523,200 bytes of materialized PCM), and media hashing for 26 ms. Median
+process peak RSS was 73,340 KiB. These stage times are nested in the load.
+
+Opening the original player paused at Sequence `00:00:03` bypassed the first mix and showed
+the title in 565 ms. From a paused start, Left reached `00:00:08` from
+`00:00:13` within speech, `00:00:03` from `00:00:08` across the cut, and
+`00:29:57` from `00:30:02` near the end. Median keypress-to-window-label
+latency was about 22 ms in each case on the same host. These observations
+measure paused picture seeks. Playing from the speech and end positions
+also stopped at the tap limit.
+
+On the same host, the range mixer displayed the playing title in a median
+562 ms with 54,284 KiB peak RSS. Playing from Sequence `00:30:02` reached the
+last speech frame at `00:30:02.560`, Source `02:05:59.560`. Left took 31 ms
+to display the frame five seconds earlier. The final 10.6 seconds yielded
+508,800 device sample frames matching an independent source decode within
+0.000001 full scale. At 18, 180 and 1802.6 seconds of sequence duration,
+the same speech position used 65,536 bytes of mix taps, at most 2,740 bytes
+of requested source PCM and 6,912 bytes of cached source frames. The largest
+conversion block was 2,304 bytes. These numbers exclude SDL, video frames
+and timestamp indexes.
+
 Run `python3 tests/editor/test_play.py /path/to/freej` to repeat the window
 and audio checks on Linux with Xvfb, libXtst and FFmpeg. The test samples the
 window pixels and clock, sends keyboard events and compares the SDL disk
@@ -87,7 +131,6 @@ device's PCM with the original speech. Add `--portrait --evidence-dir NEW_DIR`
 to keep the framed window captures, native cut snapshots and timing logs.
 Use `--layouts --evidence-dir NEW_DIR` to capture both layouts and the PCM
 comparison through a switch.
-The timeline mixer prepares the full master mix on its first audio request.
 
 ## Agent and scripting entry points
 
@@ -856,8 +899,25 @@ This inspects one global tick with per-channel RMS/peak and canonical float32
 PCM digest. `validate` lists all taps and the conversion/headroom rules;
 `explain` reports placement, delay and track settings. Render, preview and tap
 inspection use the same in-process evaluator, without PipeWire or an audio
-device. Each context caches deterministic full-project tap PCM with a 256 MiB
-combined limit; projects exceeding it return `unavailable_capability`.
+device. Offline tap inspection and analysis retain their 256 MiB full-project
+tap budget. Sequence rendering and playback pull aligned 4,096-sample-frame
+blocks. Each active tap uses at most `4096 × output channels × 4` bytes in
+that block, subject to the same combined 256 MiB ceiling. Each source read
+covers the block's time span at its own rate, with one extra source sample
+on either side for interpolation. The source reader caches the decoder frames
+intersecting that span and retains just the frames needed at the next block
+boundary. The player requests at most a quarter-second of output per
+queue fill. Sidechains carry one double-precision envelope per active ducked
+track and reconstruct earlier blocks after a backward seek.
+
+The loader still hashes complete media, indexes presented pictures and
+validates audio timestamps, priming, handles and finite PCM. Validation
+discards each conversion block immediately. Consecutive audio and picture
+requests reuse their decoders. Leaving a video clip releases its decoder
+and cached picture. On a seek, independently decodable PCM and
+FLAC blocks can restart at a validated timestamp. Stateful audio codecs
+decode the intervening prefix when needed to reconstruct history. Time
+trims retain the source clock and frame trims retain the presentation index.
 
 ## File analysis and reproducible audio controls
 
