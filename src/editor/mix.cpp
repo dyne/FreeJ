@@ -118,10 +118,10 @@ void AudioMix::source_pcm(const SequenceClip &c, std::int64_t first, std::int64_
     auto source=c.begin-at;
     auto margin=Rational(1,c.audio_index.minimum_sample_rate);
     auto &reader=readers_[c.id];
-    if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.path,c.stream,c.audio_index);
+    if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.input_path(),c.stream,c.audio_index);
     data.blocks=reader->read(std::max(c.begin-preroll,source+Rational(first,p_.sample_rate)-margin),
                              std::min(c.end+preroll,source+Rational(end,p_.sample_rate)+margin),checkpoint);
-  } else data=read_audio(c.source.path,c.stream,c.begin-preroll,c.end+preroll);
+  } else data=read_audio(c.source.input_path(),c.stream,c.begin-preroll,c.end+preroll);
   std::size_t b=0;
   for(auto i=first;i<end;++i) {
     if(checkpoint && i%4096==0) checkpoint();

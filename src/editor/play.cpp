@@ -12,6 +12,7 @@
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace freej_edit {
 namespace {
@@ -125,26 +126,36 @@ std::string visible_prefix(const std::string &text,std::size_t limit) {
   return text.substr(0,end)+"...";
 }
 
+enum class ReviewControl { none, layout, note, approve };
+enum class ApprovalControl { none, confirm, cancel };
+
+struct ApprovalPrompt {
+  std::string layout,revision;
+  bool confirm_focused=true;
+  ApprovalControl pressed=ApprovalControl::none;
+};
+
 struct Devices {
   Handle<SDL_Window,SDL_DestroyWindow> window{nullptr,SDL_DestroyWindow};
   Handle<SDL_Renderer,SDL_DestroyRenderer> renderer{nullptr,SDL_DestroyRenderer};
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
   Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
-  std::string name_line,sequence_line,source_line,title,note_status;
+  std::string name_line,sequence_line,source_line,title,review_status;
   const bool named,switchable;
-  bool focused=false,hovered=false,pressed=false,paused=false;
-  bool note_focused=false,note_pressed=false;
+  bool hovered=false,paused=false;
+  ReviewControl focused=ReviewControl::none,pressed=ReviewControl::none;
   bool show_returned_note=false;
   std::optional<NoteDraft> draft;
+  std::optional<ApprovalPrompt> approval;
   std::optional<NoteFont> note_font;
   std::optional<ReturnedNote> returned_note;
   int width=0,height=0;
   const int footer,min_width;
-  SDL_FRect switch_button{},note_button{},save_button{},cancel_button{};
+  SDL_FRect switch_button{},note_button{},approve_button{},save_button{},confirm_button{},cancel_button{};
 
   Devices(const Project &p,const SequenceLayout &layout)
     :named(!layout.id.empty()),switchable(p.layouts.size()>1),footer(named ? 72 : 40),
-      min_width(switchable ? 460 : named ? 240 : 190) {
+      min_width(switchable ? 460 : named ? 360 : 190) {
     SDL_Rect desktop{};
     check(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&desktop),"get desktop dimensions");
     const double scale=std::min({1.,desktop.w*0.9/layout.width,(desktop.h*0.9-footer)/layout.height});
@@ -173,8 +184,8 @@ struct Devices {
     title=label;
     paused=is_paused;
     show_returned_note=show_note;
-    note_status.clear();
-    if (!paused) note_focused=false;
+    review_status.clear();
+    if (!paused && focused!=ReviewControl::layout) focused=ReviewControl::none;
     if (width!=int(picture.layout.width) || height!=int(picture.layout.height)) {
       width=int(picture.layout.width);
       height=int(picture.layout.height);
@@ -189,7 +200,8 @@ struct Devices {
     auto label=title;
     if (show_returned_note) label+=" | "+returned_note->heading+" | "+returned_note->original+" | "+returned_note->source;
     if (draft) label+=draft->error.empty() ? " | Add note" : " | Add note | "+draft->error;
-    else if (!note_status.empty()) label+=" | "+note_status;
+    else if (approval) label+=" | Approve "+approval->layout+" | Revision "+approval->revision+" | Confirm approval";
+    else if (!review_status.empty()) label+=" | "+review_status;
     check(SDL_SetWindowTitle(window.get(),label.c_str()),"set review timecode");
   }
   void color(SDL_Color color) {
@@ -206,20 +218,21 @@ struct Devices {
     check(SDL_SetRenderDrawColor(r,21,31,43,255) && SDL_RenderFillRect(r,&panel),"draw review footer");
     constexpr float button_width=194;
     switch_button={w-button_width-12,area+20,button_width,32};
-    const auto columns=std::size_t(std::max(4.f,((switchable ? switch_button.x : w)-24)/12));
+    const auto columns=std::size_t(std::max(4.f,((switchable || paused ? switch_button.x : w)-24)/12));
     const auto name=name_line.size()<=columns ? name_line : name_line.substr(0,columns-3)+"...";
     check(SDL_SetRenderDrawColor(r,242,246,251,255),"set review text color");
     text(12,area+9,1.5f,name);
     text(12,area+31,1.25f,sequence_line);
     text(12,area+50,1.25f,source_line);
     if (!switchable) return;
-    const auto fill=pressed ? SDL_Color{58,87,98,255} : hovered ? SDL_Color{45,67,81,255} : SDL_Color{36,52,66,255};
+    const auto fill=pressed==ReviewControl::layout ? SDL_Color{58,87,98,255} :
+        hovered ? SDL_Color{45,67,81,255} : SDL_Color{36,52,66,255};
     check(SDL_SetRenderDrawColor(r,fill.r,fill.g,fill.b,fill.a) && SDL_RenderFillRect(r,&switch_button),
         "draw layout switch");
-    const auto border=focused ? review_focus : SDL_Color{104,127,144,255};
+    const auto border=focused==ReviewControl::layout ? review_focus : SDL_Color{104,127,144,255};
     check(SDL_SetRenderDrawColor(r,border.r,border.g,border.b,border.a) && SDL_RenderRect(r,&switch_button),
         "draw layout switch border");
-    if (focused) {
+    if (focused==ReviewControl::layout) {
       const SDL_FRect focus{switch_button.x-3,switch_button.y-3,switch_button.w+6,switch_button.h+6};
       check(SDL_RenderRect(r,&focus),"draw keyboard focus");
     }
@@ -228,6 +241,17 @@ struct Devices {
   }
   bool hits_switch(SDL_Event event) const {
     return switchable && hits(event,switch_button);
+  }
+  ReviewControl control_at(const SDL_Event &event) const {
+    if (hits_switch(event)) return ReviewControl::layout;
+    if (paused && hits(event,note_button)) return ReviewControl::note;
+    if (paused && named && hits(event,approve_button)) return ReviewControl::approve;
+    return ReviewControl::none;
+  }
+  ApprovalControl approval_control_at(const SDL_Event &event) const {
+    if (hits(event,confirm_button)) return ApprovalControl::confirm;
+    if (hits(event,cancel_button)) return ApprovalControl::cancel;
+    return ApprovalControl::none;
   }
   bool hits(SDL_Event event,const SDL_FRect &button) const {
     check(SDL_ConvertEventToRenderCoordinates(renderer.get(),&event),"read layout switch pointer");
@@ -328,6 +352,44 @@ struct Devices {
     note_text(visible_prefix(returned_note->comment,columns*2),0,comment);
     check(SDL_SetRenderClipRect(r,nullptr),"reset review note clip");
   }
+  void draw_approval(int w,float area) {
+    const auto width=std::min(380.f,float(w-24));
+    const float x=(w-width)/2, y=std::max(0.f,area-106);
+    const SDL_FRect panel{x,y,width,98};
+    color({21,31,43,255});
+    check(SDL_RenderFillRect(renderer.get(),&panel),"draw approval confirmation");
+    color(review_focus);
+    check(SDL_RenderRect(renderer.get(),&panel),"draw approval confirmation border");
+    color(review_ink);
+    text(x+12,y+11,1.25f,"Approve layout");
+    text(x+12,y+32,1,visible_prefix(approval->layout,std::size_t((width-24)/8)));
+    text(x+12,y+47,1,"Revision "+approval->revision);
+    confirm_button={x+12,y+66,152,22};
+    cancel_button={x+172,y+66,68,22};
+    button(confirm_button,"Confirm approval",approval->confirm_focused);
+    button(cancel_button,"Cancel",!approval->confirm_focused);
+  }
+  void draw_review_status(int w,float picture_bottom) {
+    const auto columns=std::size_t(std::max(4,(w-16)/8));
+    auto first=review_status.substr(0,columns);
+    std::string second;
+    if (review_status.size()>columns) {
+      const auto space=first.rfind(' ');
+      if (space!=std::string::npos) {
+        first.resize(space);
+        second=visible_prefix(review_status.substr(space+1),columns);
+      } else {
+        first=visible_prefix(review_status,columns);
+      }
+    }
+    const float height=second.empty() ? 22 : 34;
+    const SDL_FRect strip{0,std::max(0.f,picture_bottom-height),float(w),height};
+    color({21,31,43,255});
+    check(SDL_RenderFillRect(renderer.get(),&strip),"draw review status");
+    color(review_ink);
+    text(8,strip.y+7,1,first);
+    if (!second.empty()) text(8,strip.y+19,1,second);
+  }
   void redraw() {
     if (!texture) return;
     auto *r=renderer.get();
@@ -349,17 +411,16 @@ struct Devices {
     if (paused) {
       note_button=named ? SDL_FRect{float(w-126),area+55,114,15} :
           SDL_FRect{float(w-122),area+2,114,14};
-      button(note_button,"Add note (N)",note_focused);
+      button(note_button,"Add note (N)",focused==ReviewControl::note);
+      if (named) {
+        approve_button={float(w-172),area+2,160,15};
+        button(approve_button,"Approve layout (A)",focused==ReviewControl::approve);
+      }
     }
     if (show_returned_note) draw_returned_note(w,picture_bottom,area);
     if (draft) draw_note_editor(w,area);
-    else if (!note_status.empty()) {
-      const SDL_FRect strip{0,std::max(0.f,picture_bottom-22),float(w),22};
-      color({21,31,43,255});
-      check(SDL_RenderFillRect(r,&strip),"draw note confirmation");
-      color(review_ink);
-      text(8,strip.y+7,1,note_status);
-    }
+    else if (approval) draw_approval(w,area);
+    else if (!review_status.empty()) draw_review_status(w,picture_bottom);
     check(SDL_RenderPresent(r),"present composite");
   }
 };
@@ -387,6 +448,10 @@ public:
             edit_note(event);
             continue;
           }
+          if (devices_.approval) {
+            confirm_approval(event);
+            continue;
+          }
           if (devices_.switchable && event.type==SDL_EVENT_MOUSE_MOTION) {
             const bool hovered=devices_.hits_switch(event);
             if (hovered!=devices_.hovered) { devices_.hovered=hovered; devices_.redraw(); }
@@ -396,17 +461,12 @@ public:
             devices_.redraw();
           }
           if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button==SDL_BUTTON_LEFT) {
-            devices_.pressed=devices_.focused=devices_.hits_switch(event);
-            devices_.note_pressed=devices_.note_focused=paused_ && devices_.hits(event,devices_.note_button);
+            devices_.pressed=devices_.focused=devices_.control_at(event);
             devices_.redraw();
           }
-          if (devices_.note_pressed && event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
-            devices_.note_pressed=false;
-            if (paused_ && devices_.hits(event,devices_.note_button)) begin_note();
-          }
-          if (devices_.pressed && event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
-            devices_.pressed=false;
-            if (devices_.hits_switch(event)) switch_layout();
+          if (event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
+            const auto pressed=std::exchange(devices_.pressed,ReviewControl::none);
+            if (pressed==devices_.control_at(event)) activate(pressed);
             else devices_.redraw();
           }
           if (event.type!=SDL_EVENT_KEY_DOWN || event.key.repeat) continue;
@@ -419,11 +479,13 @@ public:
               if (devices_.switchable) switch_layout();
               break;
             case SDLK_RETURN: case SDLK_KP_ENTER:
-              if (devices_.note_focused && paused_) begin_note();
-              else if (devices_.focused) switch_layout();
+              activate(devices_.focused);
               break;
             case SDLK_N:
               if (paused_) begin_note();
+              break;
+            case SDLK_A:
+              if (paused_ && devices_.named) begin_approval();
               break;
             case SDLK_SPACE:
               if (paused_) locate(ended_ ? 0 : current_->request.frame,false);
@@ -451,13 +513,63 @@ public:
 
 private:
   void focus_next() {
-    if (devices_.note_focused) devices_.note_focused=false;
-    else if (devices_.focused) {
-      devices_.focused=false;
-      devices_.note_focused=paused_;
-    } else if (devices_.switchable) devices_.focused=true;
-    else devices_.note_focused=paused_;
+    auto &focus=devices_.focused;
+    if (focus==ReviewControl::none && devices_.switchable) focus=ReviewControl::layout;
+    else if (paused_ && (focus==ReviewControl::none || focus==ReviewControl::layout)) focus=ReviewControl::note;
+    else if (paused_ && devices_.named && focus==ReviewControl::note) focus=ReviewControl::approve;
+    else focus=ReviewControl::none;
     devices_.redraw();
+  }
+  void activate(ReviewControl control) {
+    switch (control) {
+      case ReviewControl::layout: switch_layout(); break;
+      case ReviewControl::note: if (paused_) begin_note(); break;
+      case ReviewControl::approve: if (paused_) begin_approval(); break;
+      case ReviewControl::none: break;
+    }
+  }
+  void begin_approval() {
+    devices_.review_status.clear();
+    devices_.approval=ApprovalPrompt{p_.layouts[layout_].id,p_.document.at("revision").dump()};
+    devices_.set_note_window_minimum(true);
+    devices_.refresh();
+  }
+  void end_approval() {
+    devices_.approval.reset();
+    devices_.set_note_window_minimum(false);
+    devices_.refresh();
+  }
+  void save_approval() {
+    const auto began=Clock::now();
+    const auto &prompt=*devices_.approval;
+    try {
+      const auto approval=approve_review_layout(p_,p_.layouts[layout_]);
+      devices_.review_status=std::string(approval.created ? "Approved " : "Already approved ")+
+          prompt.layout+" | Revision "+prompt.revision+" | "+approval.id;
+      if (timings_) std::cerr<<"approval_ms="<<ms(began,Clock::now())<<" approval="<<approval.id<<'\n';
+    } catch (const Error &e) {
+      devices_.review_status="Approval failed: "+e.message;
+    }
+    end_approval();
+  }
+  void confirm_approval(const SDL_Event &event) {
+    if (event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+      if (event.key.key==SDLK_ESCAPE) end_approval();
+      else if (event.key.key==SDLK_TAB) {
+        devices_.approval->confirm_focused=!devices_.approval->confirm_focused;
+        devices_.redraw();
+      } else if (event.key.key==SDLK_RETURN || event.key.key==SDLK_KP_ENTER) {
+        if (devices_.approval->confirm_focused) save_approval();
+        else end_approval();
+      }
+    } else if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button==SDL_BUTTON_LEFT) {
+      devices_.approval->pressed=devices_.approval_control_at(event);
+    } else if (event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
+      const auto pressed=std::exchange(devices_.approval->pressed,ApprovalControl::none);
+      if (pressed!=devices_.approval_control_at(event)) return;
+      if (pressed==ApprovalControl::confirm) save_approval();
+      else if (pressed==ApprovalControl::cancel) end_approval();
+    }
   }
   void begin_note() {
     const auto &layout=p_.layouts[layout_];
@@ -465,13 +577,13 @@ private:
     auto position=review_position(p_,layout,current_->request,review_revision(p_));
     devices_.set_note_window_minimum(true);
     check(SDL_StartTextInput(devices_.window.get()),"start note input");
-    devices_.note_status.clear();
+    devices_.review_status.clear();
     devices_.draft.emplace(NoteDraft{std::move(position),{},{},{},0});
     devices_.refresh();
   }
   void finish_note(std::string status={}) {
     devices_.draft.reset();
-    devices_.note_status=std::move(status);
+    devices_.review_status=std::move(status);
     check(SDL_StopTextInput(devices_.window.get()),"stop note input");
     devices_.set_note_window_minimum(false);
     devices_.refresh();
@@ -664,7 +776,7 @@ int play_command(int argc,char **argv) {
   PlayProfile profile(timings);
   auto p=[&] {
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
-    return load_project(argv[2]);
+    return load_project(argv[2],ProjectLoadMode::regular,true);
   }();
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");

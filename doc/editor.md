@@ -71,6 +71,7 @@ pause to revisit Sequence `00:00:08.000` and Source `01:36:05.000`.
 | Right | Advance one frame while paused. |
 | L | Switch to the next named layout. |
 | N | Open **Add note** on the paused frame. |
+| A | Open **Approve layout** when a named layout is paused. |
 | Tab, Enter | Move focus through the available review controls and activate the focused control. |
 | Q or Escape | Close the window. |
 
@@ -96,8 +97,8 @@ freej edit note keynote-review/subtitle-layouts.json --id note-1 --json
 
 FreeJ writes a UTF-8 JSON sidecar named `PROJECT.notes.json` beside the
 project. Copy it with the project and its relative assets to share the notes.
-The sidecar stores an ordered `notes` array with format `freej-review-notes`
-and version `1`. Each entry has a stable local `id`,
+The sidecar stores an ordered `notes` array with format `freej-review-notes`.
+Each entry has a stable local `id`,
 `text`, and the original `position`. The position records the sequence and
 layout IDs, frame, rational Sequence and Source times, the active video clip
 occurrence and stream when present, and IDs for active titles and visible
@@ -119,6 +120,31 @@ When a different clip occurrence covers the source time, the JSON error
 lists candidate frames. Use `--note ID --frame N` to choose a frame
 explicitly. Combine it with `--layout NAME` to choose a different layout.
 The saved note keeps its original coordinates in every case.
+
+### Approve a named layout
+
+Pause while watching a named layout and choose **Approve layout** or press A.
+Check the layout and revision in the confirmation, then choose **Confirm
+approval**. Escape cancels. An approval refers to the loaded sequence and
+layout, even if another editor has since saved a newer revision.
+
+```sh
+freej edit play keynote-review/subtitle-layouts.json --layout Portrait --start 00:00:13 --pause-at 00:00:13
+freej edit review-status keynote-review/subtitle-layouts.json --json
+```
+
+In the status response, each layout has a `status` of `approved`, `pending` or
+`unverified`. An approved layout has a matching `approval_id`. Earlier
+approvals for other input versions of the same layout appear under
+`earlier_approval_ids`. The top-level `approvals` history includes approvals
+for layouts that were removed. Changed assets can leave a layout pending
+even when the revision number on disk is the same. Reopen the project if
+the player reports an uncertain input.
+
+On the first approval, FreeJ upgrades the sidecar from version 1 to version
+2 and preserves its notes. Each approval stores a local ID, sequence and
+layout IDs, the loaded revision, `watched_sha256` and the UTC `approved_at`
+time. Confirming the same watched layout again returns the original record.
 
 To profile a 30:02.6 sequence, generate the long fixture and run the window
 test against a Release build. The 29:57.6 recording starts at Source

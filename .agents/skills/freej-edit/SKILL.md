@@ -67,6 +67,13 @@ shows its original revision and position beside the current review context.
 If the original layout or occurrence is unavailable, inspect the returned
 choices and supply `--layout NAME` or `--frame N` as appropriate.
 
+To sign off on the named layout you watched, pause, choose **Approve layout**
+or press A, then confirm the layout and loaded revision. Query the saved
+project with `freej edit review-status PROJECT --json`. A layout is approved
+only for matching watched inputs. Earlier approvals remain in the shared
+`PROJECT.notes.json` review history when the edit or its assets change. Reopen
+the project if the player reports that it cannot verify an input.
+
 For a long talk, use `freej edit play rough.json --layout Portrait --start
 00:29:52 --timings` to review the closing seconds. The player reads the
 needed audio range. The timing report includes source validation, first

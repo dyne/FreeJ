@@ -77,11 +77,11 @@ Json read_project_document(const std::filesystem::path &path) {
   if (!input.eof()) invalid("/project","could not read complete project");
   return Json::parse(text);
 }
-Project load_project(const std::filesystem::path &path,ProjectLoadMode mode) {
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
   Project p; p.document=read_project_document(path);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
-    return load_sequence(std::move(p.document),path,mode);
+    return load_sequence(std::move(p.document),path,mode,watch_inputs);
   p.project_path=std::filesystem::canonical(path);
   const auto &doc=p.document;
   object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
@@ -312,6 +312,7 @@ int cli(int argc,char **argv) {
           "       freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]\n"
           "       freej edit notes PROJECT --json\n"
           "       freej edit note PROJECT --id ID --json\n"
+          "       freej edit review-status PROJECT --json\n"
           "       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
@@ -426,7 +427,8 @@ int cli(int argc,char **argv) {
     } else if (command=="note") {
       if (note_id.empty()) invalid("/id","note requires --id ID");
       result=Json::Object{{"ok",true},{"note",read_review_note(argv[2],note_id)}};
-    } else if (command=="import-srt") result=import_srt(argv[2]);
+    } else if (command=="review-status") result=review_status(argv[2]);
+    else if (command=="import-srt") result=import_srt(argv[2]);
     else if (command=="suggest-captions") {
       if (attachment_id.empty()) invalid("/attachment","suggest-captions requires --attachment ID");
       result=suggest_captions(load_project(argv[2],ProjectLoadMode::read_only),attachment_id);
