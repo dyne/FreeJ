@@ -1,9 +1,11 @@
 #include "render.h"
+#include "limiter.h"
 #include <config.h>
 #include <filter_instance.h>
 #include <frei0r_freej.h>
 #include <plugger.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -154,6 +156,7 @@ Json edit_capabilities() {
   return Json::Object{{"ok",true},{"version",1},{"profile",FREEJ_NATIVE_PROFILE},{"host_version",VERSION},
     {"executable_sha256",hash_file("/proc/self/exe")},{"effects",std::move(effects)},
     {"delivery",delivery_capabilities()},
+    {"dialogue_limiter",limiter_capability()},
     {"effect_scope","ordered post-composition filters after titles"},
     {"effect_geometry",Json::Object{{"min",8},{"max",2048},{"multiple",8}}},
     {"clip_controls",Json::Object{{"opacity",Json::Object{{"min",0},{"max",1},{"default",1}}},
@@ -234,6 +237,8 @@ class EffectSource final : public freej_engine::CompositionSource {
     }
   }
   freej_engine::FrameLease process(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,const std::function<void()> &check) {
+    const auto gain=p_.picture_gain(r.begin);
+    if (p_.effects.empty() && gain==Rational(1)) return input;
     auto out=std::make_shared<freej_engine::Frame>(*input);
     for(std::size_t n=0;n<p_.effects.size();++n) {
       const auto &effect=p_.effects[n];if(effect.bypass) continue;if(check) check();
@@ -243,6 +248,17 @@ class EffectSource final : public freej_engine::CompositionSource {
       if(rgba) for(auto &pixel:out->pixels) pixel=swap(pixel);
       auto pixels=instances_[n]->process_at(r.seconds(),out->pixels.data());
       for(std::size_t i=0;i<out->pixels.size();++i) out->pixels[i]=rgba ? swap(pixels[i]):pixels[i];
+    }
+    if (gain<Rational(1)) {
+      // Fade the completed RGB raster, with the same half-up rounding as clip blends.
+      std::array<std::uint32_t,256> intensity;
+      for (unsigned value=0;value<intensity.size();++value)
+        intensity[value]=std::uint32_t((__int128(value)*gain.num+gain.den/2)/gain.den);
+      for (std::size_t i=0;i<out->pixels.size();++i) {
+        if (check && i%65536==0) check();
+        auto &v=out->pixels[i];
+        v=(v&0xff000000u)|(intensity[(v>>16)&255]<<16)|(intensity[(v>>8)&255]<<8)|intensity[v&255];
+      }
     }
     return out;
   }
@@ -255,7 +271,7 @@ public:
     c.checkpoint();auto result=process(r,source_->prepare(r,s,c),[&]{c.checkpoint();});c.checkpoint();return result;
   }
   freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s,const freej_engine::Preparation &c) override {return source_->audio(r,s,c);}
-  bool stateful() const override {return true;}
+  bool stateful() const override {return !p_.effects.empty() || source_->stateful();}
   void reset(const freej_engine::Preparation &c) override {c.checkpoint();source_->reset(c);initialize();c.checkpoint();}
 };
 }
@@ -264,7 +280,7 @@ std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &p,
 }
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &p,
     std::shared_ptr<freej_engine::CompositionSource> source,int width,int height) {
-  if(p.effects.empty()) return source;
+  if(p.effects.empty() && !p.picture_fade_out.num) return source;
   return std::make_shared<EffectSource>(p,std::move(source),width,height);
 }
 }

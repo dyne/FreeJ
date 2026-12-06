@@ -87,6 +87,7 @@ The sequence runs at 25 fps with 48 kHz mono output.
 
 ```sh
 python3 tests/editor/keynote_fixture.py keynote-long --long
+freej edit play keynote-long/finished.json --layout Portrait --start 00:30:02
 python3 tests/editor/test_play_long.py /path/to/freej --fixture keynote-long --repeats 3 --output long-profile
 ```
 
@@ -369,9 +370,9 @@ and delayed-audio silence. Live devices continue on the existing live policy.
 Both Linux profiles built with the current movie SDK recipe provide Matroska,
 FFV1 level 3 and interleaved IEEE float32 little-endian PCM. Render reports JSON
 on stdout; `--json` is optional for this command. No external encoder process is
-started. The pinned SDK enables only the `ffv1` and `pcm_f32le` encoders and the
-`matroska` muxer; programs, avfilter and the remaining encoders/muxers stay
-disabled. The live recording entry points retain their existing behavior.
+started. Both profiles include the `ffv1` and `pcm_f32le` encoders, the
+`matroska` muxer and libavfilter's audio limiter. Compatibility also includes
+VP9 and Opus encoding for WebM delivery.
 
 The reference format is an 8-bit SDR source picture converted to the evaluator's
 canonical RGB24 raster, stored losslessly as FFV1 BGR0 with square pixels.
@@ -854,6 +855,30 @@ resampler lookahead latency to compensate. Linear interpolation uses the next
 contiguous decoded sample; at EOF or before a gap it holds the last sample
 interval. Gaps and inactive clip intervals are silence. This simple converter
 does not provide an anti-alias filter for downsampling.
+
+For the keynote, set the speech track's `mix` to
+`{"gain_db":11,"limiter":true}`. Set the speech clip's `at` to
+`{"num":5,"den":1}`, `fade_in` to `{"num":2,"den":25}` and `fade_out` to
+`{"num":1,"den":2}`. Use one gain unit per track. `gain_db` accepts
+−120 through +24 dB and multiplies each clip by `10^(gain_db/20)` before
+limiting. The optional FFmpeg limiter takes interleaved double PCM, links all
+channels and caps the absolute sample peak at 0.79 of full scale. Attack is
+5 ms and release is 50 ms, with auto-release and makeup gain off. FreeJ
+compensates the 239-sample look-ahead at 48 kHz and drains the tail.
+Clip fades follow the limiter, then FreeJ sums the clips, applies track
+controls and sums the master. At 48 kHz the two fades span 3,840 and 24,000
+samples. The final included sample has fade weight 1/24,000. The exclusive
+end has weight zero. Layout changes keep the same mix.
+
+Set the sequence's `picture_fade_out` to `{"num":1,"den":2}` to fade
+the entire finished picture to black over the same final half-second.
+FreeJ scales the RGB values after artwork, clips, titles, captions and effects.
+The last 25 fps frame begins 40 ms before the exclusive end and retains 8%
+brightness. `edit explain` reports its rational `picture_gain`.
+
+On a seek, FreeJ looks back for a below-ceiling span long enough to finish
+the attack and release. It replays from there, or from the clip trim when
+speech remains above threshold. Retained PCM stays bounded in either case.
 
 Output channels are 1..8. Equal counts map by index; mono duplicates to every
 output channel. Conversion to mono averages all input channels. Other layouts

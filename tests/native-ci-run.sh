@@ -193,7 +193,7 @@ tests = ET.parse(sys.argv[1]).getroot().findall("testcase")
 names = {test.get("name") for test in tests}
 if "edit-verify" not in names or ("edit-demo" in names) != (sys.argv[2] == "full"):
     raise SystemExit(f"Unexpected editor tests for the {sys.argv[2]} CTest suite")
-playback = {"edit-play", "edit-play-portrait", "edit-play-layouts", "edit-play-long"}
+playback = {"edit-play", "edit-play-portrait", "edit-play-layouts", "edit-play-long", "edit-composite-fade", "edit-dialogue"}
 if sys.argv[2] == "full" and playback - names:
     raise SystemExit(f"Full CTest suite requires {', '.join(sorted(playback - names))} (Xvfb and libXtst)")
 for test in tests:
@@ -232,7 +232,7 @@ PY
         grep -Eq 'SONAME.*\[libfreej\.so\.1\]' "$out/shared-sdk.elf.txt"
         mozjs_loaded=$(awk '$1 ~ /^libmozjs-[0-9]+\.so$/ && $2 == "=>" { print $3 }' "$out/freej.ldd.txt")
         test "$(realpath -- "$mozjs_loaded")" = "$(realpath -- "$stage/lib/libmozjs-"*.so)"
-        for library in avcodec avformat avutil swscale swresample; do
+        for library in avcodec avformat avutil swscale swresample avfilter; do
             movie_loaded=$(awk -v prefix="lib$library.so." 'index($1,prefix)==1 && $2=="=>" {print $3}' "$out/freej.ldd.txt")
             test "$(realpath -- "$movie_loaded")" = "$(realpath -- "$stage/lib/${movie_loaded##*/}")"
             cmp -- "$movie_loaded" "$work/movie/sdk/lib/${movie_loaded##*/}"
@@ -246,6 +246,7 @@ PY
             exit 1
         fi
     fi
+    bash tests/check-dialogue-profile.sh "$profile" "$work/movie" "$stage" "$build" "$out"
     echo 'CLI built, staged and passed link audits.' > "$out/compile-outcome.txt"
     read -r -a pipewire_flags <<< "$(pkg-config --cflags --libs libpipewire-0.3)"
     "$ccache_bin" "$gxx" -std=c++11 -Wall -Wextra -Werror -pthread \

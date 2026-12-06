@@ -64,13 +64,13 @@ pkg_check_modules(SLANG REQUIRED IMPORTED_TARGET slang)
 pkg_check_modules(XIPH REQUIRED IMPORTED_TARGET ogg>=1.1 vorbis vorbisenc theora)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libavcodec>=61.19.100 libavformat>=61.7.100 libavutil>=59.39.100
-    libswscale>=8.3.100 libswresample>=5.3.100)
+    libswscale>=8.3.100 libswresample>=5.3.100 libavfilter>=10.5.100)
 set(FREEJ_MOVIE_RUNTIME_SDK "" CACHE PATH "Install the pinned compatibility movie runtime from this SDK")
 if(FREEJ_MOVIE_RUNTIME_SDK)
     if(FREEJ_STRICT_STATIC)
         message(FATAL_ERROR "FREEJ_MOVIE_RUNTIME_SDK is only for the compatibility profile")
     endif()
-    foreach(library IN ITEMS avcodec avformat avutil swscale swresample)
+    foreach(library IN ITEMS avcodec avformat avutil swscale swresample avfilter)
         pkg_get_variable(movie_libdir "lib${library}" libdir)
         if(NOT movie_libdir STREQUAL "${FREEJ_MOVIE_RUNTIME_SDK}/lib" OR
            NOT "${movie_libdir}/lib${library}.so" IN_LIST FFMPEG_LINK_LIBRARIES)

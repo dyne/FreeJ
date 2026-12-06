@@ -9,7 +9,9 @@ namespace freej_edit {
 struct AudioTrack {
   std::string id, replace, sidechain;
   double gain=1, threshold=0.1, reduction=0.25;
-  bool mute=false;
+  std::optional<double> gain_db;
+  double input_gain=1;
+  bool mute=false, limiter=false;
   Rational delay, attack, release;
 };
 struct AutomationKey { Rational at; Json value; };
@@ -118,7 +120,8 @@ struct Project {
   std::vector<FrameStamp> frames;
   std::int64_t first=0, end=0;
   int video_stream=-1, audio_stream=-1, sample_rate=48000, width=0, height=0;
-  Rational cadence, begin, finish, audio_origin;
+  Rational cadence, begin, finish, audio_origin, picture_fade_out;
+  Rational picture_gain(Rational at) const;
   std::string asset_id, clip_id;
   std::filesystem::path project_path;
   const SequenceLayout &layout() const { return layouts[default_layout]; }

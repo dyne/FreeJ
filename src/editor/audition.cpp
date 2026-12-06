@@ -268,7 +268,7 @@ Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t fr
   final=std::filesystem::canonical(final.parent_path())/final.filename();
   if(std::filesystem::exists(std::filesystem::symlink_status(final))) invalid("/output","swatch destination already exists");
   Directory staging(final);
-  Project before=p;before.effects.clear();
+  Project before=p;before.effects.clear();before.picture_fade_out={};
   Json::Array images;
   for(bool after:{false,true}) {
     const auto &project=after ? p:before;
