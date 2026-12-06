@@ -138,7 +138,7 @@ Json delivery_identity(const Project &project) {
   Json::Array fonts,effects;
   if (project.sequence) for (const auto &clip:project.clips) assets[clip.asset]=clip.source.digest;
   else assets[project.asset_id]=project.source.digest;
-  for (const auto &title:project.titles)
+  if (project.sequence) for (const auto &title:project.layout().titles)
     fonts.emplace_back(Json::Object{{"title",title.id},{"sha256",title.digest}});
   for (const auto &effect:project.effects)
     effects.emplace_back(Json::Object{{"effect",effect.id},{"plugin",effect.plugin},

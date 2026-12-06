@@ -3,10 +3,19 @@
   "$id": "https://freej.dyne.org/schema/editor-project-v2.json",
   "title": "FreeJ SDR sequence, version 2",
   "type": "object", "additionalProperties": false,
-  "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
+  "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "cadence", "audio"],
+  "if": {"required": ["layouts"]},
+  "then": {
+    "required": ["default_layout"],
+    "not": {"anyOf": [{"required": ["canvas"]}, {"required": ["layout_scene"]}]},
+    "properties": {"clips": {"items": {"properties": {"transform": {"properties": {"box": false}}}}}}
+  },
+  "else": {"required": ["canvas"], "not": {"required": ["default_layout"]}},
   "properties": {
     "design": {"$ref": "#/$defs/design"},
     "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at the sequence canvas size."},
+    "layouts": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/layout"}},
+    "default_layout": {"$ref": "#/$defs/id", "description": "ID of the layout used when none is selected."},
     "analysis_cache": {"type": "string", "minLength": 1},
     "audio_reactions": {"type": "array", "maxItems": 64, "items": {"$ref": "editor-react.schema.json"}},
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
@@ -51,13 +60,38 @@
           }}]}
       }
     }},
-    "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
-      "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
+    "canvas": {"$ref": "#/$defs/canvas"},
     "cadence": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 1}}}]},
     "audio": {"type": "object", "additionalProperties": false, "required": ["sample_rate", "channels"],
       "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
+      "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
+    "layout": {
+      "type": "object", "additionalProperties": false, "required": ["id", "canvas"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "canvas": {"$ref": "#/$defs/canvas"},
+        "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at this layout's canvas size."},
+        "clip_placements": {"type": "array", "maxItems": 4096, "items": {
+          "type": "object", "additionalProperties": false, "required": ["clip"],
+          "anyOf": [{"required": ["box"]}, {"required": ["sampling"]}],
+          "properties": {
+            "clip": {"$ref": "#/$defs/id", "description": "Stable ID of a video clip in the shared sequence."},
+            "box": {"$ref": "#/$defs/id", "description": "Named box in this layout's Clay scene."},
+            "sampling": {"enum": ["nearest", "lanczos"]}
+          }
+        }},
+        "title_placements": {"type": "array", "maxItems": 256, "items": {
+          "type": "object", "additionalProperties": false, "required": ["title", "x", "y"],
+          "properties": {
+            "title": {"$ref": "#/$defs/id", "description": "Stable ID of a title in the shared sequence."},
+            "x": {"type": "integer", "minimum": -32768, "maximum": 32768},
+            "y": {"type": "integer", "minimum": -32768, "maximum": 32768}
+          }
+        }}
+      }
+    },
     "design": {
       "type": "object", "additionalProperties": false,
       "properties": {
@@ -97,5 +131,5 @@
       "den": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807}}},
     "nonnegativeTime": {"allOf": [{"$ref": "#/$defs/time"}, {"properties": {"num": {"minimum": 0}}}]}
   },
-  "$comment": "CLI checks global ID uniqueness/references, relative asset paths, decoder capability, stream kind, SDR, handles, crop bounds and cadence <=240. Audio uses time ranges and null transform; video uses a transform. Fades may not exceed trimmed duration in sum. Mix is audio-track-only; tap and replacement dependencies must be known and acyclic."
+  "$comment": "CLI checks global timeline ID uniqueness/references, unique layout IDs, valid default layout, at most one placement per video clip or title per layout, relative asset paths, decoder capability, stream kind, SDR, handles, crop bounds and cadence <=240. Audio uses time ranges and null transform; video uses a transform. Fades may not exceed trimmed duration in sum. Mix is audio-track-only; tap and replacement dependencies must be known and acyclic."
 }

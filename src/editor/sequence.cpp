@@ -19,15 +19,15 @@ namespace {
 [[noreturn]] void bad(const std::string &field,const std::string &message) {
   throw Error("invalid_request",field,message);
 }
-void fields(const Json &v,const std::string &path,std::initializer_list<const char *> keys) {
+void fields(const Json &v,const std::string &path,std::initializer_list<const char *> keys,
+    std::initializer_list<const char *> optional={}) {
   const auto *obj=std::get_if<Json::Object>(&v.value);
   if (!obj) bad(path,"expected an object");
   for (const auto &[k,value]:*obj) {
     (void)value;
-    bool optional=(path.empty() && (k=="design" || k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache" || k=="layout_scene")) ||
-        (path.ends_with("/transform") && (k=="controls" || k=="box" || k=="sampling")) ||
-        (path.starts_with("/tracks/") && k=="mix") || (path=="/audio" && k=="master_gain");
-    if (!optional && std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
+    const auto matches=[&](const char *key){return k==key;};
+    if (std::none_of(keys.begin(),keys.end(),matches) && std::none_of(optional.begin(),optional.end(),matches))
+      bad(path+"/"+k,"unknown field");
   }
   for (const auto *key:keys) if (!v.has(key)) bad(path+"/"+key,"required field is missing");
 }
@@ -80,19 +80,19 @@ Json handles(const SequenceClip &c) {
       {"before",(c.begin-c.available_begin).json()},{"after",(c.available_end-c.end).json()}};
 }
 
-std::shared_ptr<const SequenceLayout> prepare_layout_scene(const Project &p) {
-  const std::string field="/layout_scene";
-  const auto relative=std::filesystem::path(str(p.document.at("layout_scene"),field));
+std::shared_ptr<const SequenceScene> prepare_layout_scene(const Project &p,const SequenceLayout &view,
+    const Json &value,const std::string &field) {
+  const auto relative=std::filesystem::path(str(value,field));
   if (relative.is_absolute()) bad(field,"expected project-relative path");
   const auto path=p.project_path.parent_path()/relative;
   try {
     const auto doc=read_project_document(path);
-    if (num(doc.at("width"),"/width",1,4096)!=p.width ||
-        num(doc.at("height"),"/height",1,4096)!=p.height)
+    if (num(doc.at("width"),"/width",1,4096)!=view.width ||
+        num(doc.at("height"),"/height",1,4096)!=view.height)
       bad("/canvas","scene size must match the sequence canvas");
     auto layout=shape_layout(doc,path.parent_path());
     const auto &surface=*layout.surface;
-    auto scene=std::make_shared<SequenceLayout>();
+    auto scene=std::make_shared<SequenceScene>();
     scene->boxes=layout.report.at("boxes");
     scene->inputs=std::move(layout.assets);
     scene->inputs.push_back(path);
@@ -112,17 +112,17 @@ std::shared_ptr<const SequenceLayout> prepare_layout_scene(const Project &p) {
   }
 }
 
-SequenceBox resolve_box(const Project &p,const Json &value,const std::string &field) {
+SequenceBox resolve_box(const SequenceLayout &layout,const Json &value,const std::string &field) {
   auto name=str(value,field);
-  if (!p.layout_scene) bad(field,"named box requires /layout_scene");
-  const auto &boxes=p.layout_scene->boxes;
+  if (!layout.scene) bad(field,"named box requires a layout_scene");
+  const auto &boxes=layout.scene->boxes;
   if (!boxes.has(name)) bad(field,"unknown named box: "+name);
   const auto &box=boxes.at(name);
   const auto coordinate=[&](const char *key) { return std::get<double>(box.at(key).value); };
   const double x=coordinate("x"), y=coordinate("y");
   const double width=coordinate("width"), height=coordinate("height");
   if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height) ||
-      x<0 || y<0 || width<=0 || height<=0 || x+width>p.width || y+height>p.height)
+      x<0 || y<0 || width<=0 || height<=0 || x+width>layout.width || y+height>layout.height)
     bad(field,"named box must have positive bounds within the sequence canvas: "+name);
   const auto raster=round_layout_edges(x,y,width,height);
   if (raster.w<=0 || raster.h<=0)
@@ -130,10 +130,73 @@ SequenceBox resolve_box(const Project &p,const Json &value,const std::string &fi
   return {std::move(name),x,y,width,height};
 }
 
-Json destination_report(const Project &p,const SequenceClip &c) {
-  if (c.box) return Json::Object{{"box",c.box->name},{"x",c.box->x},{"y",c.box->y},
-      {"width",c.box->width},{"height",c.box->height}};
-  return Json::Object{{"box",nullptr},{"x",0},{"y",0},{"width",p.width},{"height",p.height}};
+Json destination_report(const SequenceLayout &layout,const VideoPlacement &placement) {
+  const auto &box=placement.box;
+  if (box) return Json::Object{{"box",box->name},{"x",box->x},{"y",box->y},{"width",box->width},{"height",box->height}};
+  return Json::Object{{"box",nullptr},{"x",0},{"y",0},{"width",layout.width},{"height",layout.height}};
+}
+
+bool lanczos_sampling(const Json &value,const std::string &field) {
+  const auto sampling=str(value,field);
+  if (sampling!="nearest" && sampling!="lanczos") bad(field,"expected nearest or lanczos");
+  return sampling=="lanczos";
+}
+
+SequenceLayout load_layout(const Project &p,const Json &doc,const std::string &field) {
+  SequenceLayout layout;
+  const auto &canvas=doc.at("canvas");
+  fields(canvas,field+"/canvas",{"width","height"});
+  layout.width=num(canvas.at("width"),field+"/canvas/width",1,16384);
+  layout.height=num(canvas.at("height"),field+"/canvas/height",1,16384);
+  if (doc.has("layout_scene"))
+    layout.scene=prepare_layout_scene(p,layout,doc.at("layout_scene"),field+"/layout_scene");
+  return layout;
+}
+
+void load_named_layouts(Project &p) {
+  const auto &doc=p.document;
+  const auto default_id=str(doc.at("default_layout"),"/default_layout");
+  const auto *list=std::get_if<Json::Array>(&doc.at("layouts").value);
+  if (!list || list->empty() || list->size()>8) bad("/layouts","expected 1..8 layouts");
+  std::set<std::string> ids;
+  std::map<std::string,std::string> clip_kinds;
+  for (const auto &clip:p.clips) clip_kinds.emplace(clip.id,clip.kind);
+  std::size_t title_pixels=0,artwork_pixels=0;
+  for (std::size_t n=0;n<list->size();++n) {
+    const auto &entry=(*list)[n];
+    const auto field="/layouts/"+std::to_string(n);
+    fields(entry,field,{"id","canvas"},{"layout_scene","clip_placements","title_placements"});
+    auto id=str(entry.at("id"),field+"/id");
+    if (!ids.insert(id).second) bad(field+"/id","duplicate layout ID");
+    if (id==default_id) p.default_layout=n;
+    auto layout=load_layout(p,entry,field);
+    layout.id=std::move(id);
+    if (layout.scene) artwork_pixels+=layout.scene->artwork.size();
+    if (artwork_pixels>32*1024*1024) bad(field+"/layout_scene","project layout artwork exceeds 32 megapixels");
+    if (entry.has("clip_placements")) {
+      const auto &placements=entry.at("clip_placements");
+      const auto *entries=std::get_if<Json::Array>(&placements.value);
+      if (!entries || entries->size()>4096) bad(field+"/clip_placements","expected at most 4096 entries");
+      for (std::size_t i=0;i<entries->size();++i) {
+        const auto &value=(*entries)[i];
+        const auto slot=field+"/clip_placements/"+std::to_string(i);
+        fields(value,slot,{"clip"},{"box","sampling"});
+        const auto clip_id=str(value.at("clip"),slot+"/clip");
+        const auto clip=clip_kinds.find(clip_id);
+        if (clip==clip_kinds.end() || clip->second!="video") bad(slot+"/clip","expected a known video clip ID");
+        auto [placement,inserted]=layout.placements.try_emplace(clip_id);
+        if (!inserted) bad(slot+"/clip","duplicate clip placement");
+        if (!value.has("box") && !value.has("sampling")) bad(slot,"expected box or sampling");
+        if (value.has("box")) placement->second.box=resolve_box(layout,value.at("box"),slot+"/box");
+        if (value.has("sampling"))
+          placement->second.lanczos=lanczos_sampling(value.at("sampling"),slot+"/sampling");
+      }
+    }
+    load_titles(p,layout,entry.has("title_placements") ? &entry.at("title_placements") : nullptr,
+        field+"/title_placements",title_pixels);
+    p.layouts.push_back(std::move(layout));
+  }
+  if (!ids.contains(default_id)) bad("/default_layout","unknown layout ID");
 }
 
 void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
@@ -194,8 +257,11 @@ PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceCli
 
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
-  SequenceSource(const Project &p,bool delivery_color):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),
-      mix_(p),delivery_color_(delivery_color) {}
+  SequenceSource(const Project &p,const SequenceLayout &layout,bool delivery_color,bool include_audio)
+    :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),
+      delivery_color_(delivery_color) {
+    if (include_audio && p.audio_channels) mix_.emplace(p);
+  }
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override { return {r.frame,r.begin,{}}; }
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &) override {
     return picture(r,{});
@@ -207,13 +273,13 @@ public:
   freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &,
       const freej_engine::Preparation &control) override {
     freej_engine::PreparedAudio result;
-    if (!p_.audio_channels) return result;
+    if (!mix_) return result;
     result.channels=p_.audio_channels;
     auto count=r.end_sample-r.first_sample;
     if (std::uint64_t(count)>std::numeric_limits<std::size_t>::max()/result.channels)
       throw Error("unavailable_capability","/audio","PCM span exceeds addressable storage");
     control.checkpoint();
-    const auto &pcm=mix_.tap("master",[&]{control.checkpoint();});
+    const auto &pcm=mix_->tap("master",[&]{control.checkpoint();});
     result.samples.assign(pcm.begin()+std::size_t(r.first_sample)*result.channels,
         pcm.begin()+std::size_t(r.end_sample)*result.channels);
     control.checkpoint();
@@ -221,9 +287,10 @@ public:
   }
 private:
   void paint_fitted(freej_engine::Frame &frame,const VideoPicture &pic,const SequenceClip &c,
-      Rational time,Rational alpha,const std::function<void()> &check) {
-    const SDL_Rect stage=c.box ? round_layout_edges(c.box->x,c.box->y,c.box->width,c.box->height) :
-        SDL_Rect{0,0,p_.width,p_.height};
+      const VideoPlacement &placement,bool lanczos,Rational time,Rational alpha,const std::function<void()> &check) {
+    const auto &box=placement.box;
+    const SDL_Rect stage=box ? round_layout_edges(box->x,box->y,box->width,box->height) :
+        SDL_Rect{0,0,layout_.width,layout_.height};
     SDL_Rect dst=stage;
     const bool rotated=c.rotation==90 || c.rotation==270;
     SDL_Rect src{0,0,rotated ? c.crop_height : c.crop_width,rotated ? c.crop_width : c.crop_height};
@@ -247,27 +314,27 @@ private:
     const int end_y=std::min(stage.y+stage.h,int(std::ceil(top+height-0.5)));
     if (first_x>=end_x || first_y>=end_y) return;
     PackedRgb scaled;
-    if (c.lanczos) scaled=scale_lanczos(scaler_,pic,c,src,dst,check);
-    const int sample_width=c.lanczos ? dst.w : src.w, sample_height=c.lanczos ? dst.h : src.h;
+    if (lanczos) scaled=scale_lanczos(scaler_,pic,c,src,dst,check);
+    const int sample_width=lanczos ? dst.w : src.w, sample_height=lanczos ? dst.h : src.h;
     for (int y=first_y;y<end_y;++y) {
       if (check && y%64==0) check();
       const int sy=std::clamp(int((y+0.5-top)*sample_height/height),0,sample_height-1);
       for (int x=first_x;x<end_x;++x) {
         const int sx=std::clamp(int((x+0.5-left)*sample_width/width),0,sample_width-1);
-        const auto *rgb=c.lanczos ? scaled.bytes.data()+std::size_t(sy)*scaled.pitch+sx*3 :
+        const auto *rgb=lanczos ? scaled.bytes.data()+std::size_t(sy)*scaled.pitch+sx*3 :
             oriented_pixel(pic,c,src.x+sx,src.y+sy);
-        blend_rgb(frame.pixels[std::size_t(y)*p_.width+x],rgb,alpha);
+        blend_rgb(frame.pixels[std::size_t(y)*layout_.width+x],rgb,alpha);
       }
     }
   }
 
   freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
     auto out=std::make_shared<freej_engine::Frame>();
-    out->layout={unsigned(p_.width),unsigned(p_.height),std::size_t(p_.width)*4,freej_engine::FrameFormat::rgba32};
-    const bool has_art=p_.layout_scene && std::any_of(p_.clips.begin(),p_.clips.end(),
-        [&](const SequenceClip &c){return c.box && c.active_at(r.begin);});
-    if (has_art) out->pixels=p_.layout_scene->artwork;
-    else out->pixels.resize(std::size_t(p_.width)*p_.height,0xff000000u);
+    out->layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
+    const bool has_art=layout_.scene && std::any_of(p_.clips.begin(),p_.clips.end(),
+        [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;});
+    if (has_art) out->pixels=layout_.scene->artwork;
+    else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
     for (std::size_t n=0;n<p_.clips.size();++n) {
       const auto &c=p_.clips[n]; if (c.kind!="video" || !c.active_at(r.begin)) continue;
       if (check) check();
@@ -281,18 +348,20 @@ private:
         throw Error("media_error","/canvas","source geometry changed");
       const auto alpha=weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000);
       if (!alpha.num) continue;
-      if (c.box || c.lanczos) {
-        paint_fitted(*out,pic,c,r.begin,alpha,check);
+      const auto &placement=layout_.placement(c);
+      const bool lanczos=placement.lanczos.value_or(c.lanczos);
+      if (placement.box || lanczos) {
+        paint_fitted(*out,pic,c,placement,lanczos,r.begin,alpha,check);
         continue;
       }
       const auto rotated=c.rotation==90 || c.rotation==270;
       const double w=rotated ? c.crop_height : c.crop_width*real(c.aspect);
       const double h=rotated ? c.crop_width*real(c.aspect) : c.crop_height;
-      const double scale=(c.fit=="fit" ? std::min(p_.width/w,p_.height/h) : std::max(p_.width/w,p_.height/h))*clip_control(c,"scale",r.begin,1);
-      const double left=(p_.width-w*scale)/2+clip_control(c,"x",r.begin,0),top=(p_.height-h*scale)/2+clip_control(c,"y",r.begin,0);
-      for (int y=0;y<p_.height;++y) {
+      const double scale=(c.fit=="fit" ? std::min(layout_.width/w,layout_.height/h) : std::max(layout_.width/w,layout_.height/h))*clip_control(c,"scale",r.begin,1);
+      const double left=(layout_.width-w*scale)/2+clip_control(c,"x",r.begin,0),top=(layout_.height-h*scale)/2+clip_control(c,"y",r.begin,0);
+      for (int y=0;y<layout_.height;++y) {
         if (check && y%64==0) check();
-        for (int x=0;x<p_.width;++x) {
+        for (int x=0;x<layout_.width;++x) {
           double u=(x+0.5-left)/(scale*w),v=(y+0.5-top)/(scale*h);
           if (u<0 || 1<=u || v<0 || 1<=v) continue;
           double sx=u,sy=v;
@@ -303,23 +372,31 @@ private:
           int ix=c.crop_x+std::min(c.crop_width-1,int(sx*c.crop_width));
           int iy=c.crop_y+std::min(c.crop_height-1,int(sy*c.crop_height));
           auto offset=(std::size_t(iy)*pic.width+ix)*3;
-          blend_rgb(out->pixels[std::size_t(y)*p_.width+x],pic.rgb.data()+offset,alpha);
+          blend_rgb(out->pixels[std::size_t(y)*layout_.width+x],pic.rgb.data()+offset,alpha);
         }
       }
     }
     return out;
   }
   const Project &p_;
+  const SequenceLayout &layout_;
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
   Scaler scaler_{nullptr,sws_freeContext};
-  AudioMix mix_;
+  std::optional<AudioMix> mix_;
   bool delivery_color_;
 };
 }
 
+const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const {
+  static const VideoPlacement full_canvas;
+  const auto found=placements.find(clip.id);
+  return found==placements.end() ? full_canvas : found->second;
+}
+
 Project load_sequence(Json doc,const std::filesystem::path &path) {
-  fields(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
+  fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
+      {"canvas","layout_scene","layouts","default_layout","design","titles","effects","audio_reactions","analysis_cache"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
@@ -329,13 +406,19 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     auto s=str(v,field); if (!ids.insert(s).second) bad(field,"IDs must be globally unique"); return s;
   };
   id(d.at("id"),"/id");
-  fields(d.at("canvas"),"/canvas",{"width","height"});
-  p.width=num(d.at("canvas").at("width"),"/canvas/width",1,16384);
-  p.height=num(d.at("canvas").at("height"),"/canvas/height",1,16384);
-  if (d.has("layout_scene")) p.layout_scene=prepare_layout_scene(p);
+  const bool named=d.has("layouts");
+  if (named) {
+    if (d.has("canvas")) bad("/canvas","use the canvas inside each named layout");
+    if (d.has("layout_scene")) bad("/layout_scene","use layout_scene inside a named layout");
+    if (!d.has("default_layout")) bad("/default_layout","required field is missing");
+  } else {
+    if (d.has("default_layout")) bad("/default_layout","requires named layouts");
+    if (!d.has("canvas")) bad("/canvas","required field is missing");
+    p.layouts.push_back(load_layout(p,d,""));
+  }
   p.cadence=time(d.at("cadence"),"/cadence");
   if (!(Rational()<p.cadence) || Rational(240)<p.cadence) bad("/cadence","expected positive cadence <=240");
-  fields(d.at("audio"),"/audio",{"sample_rate","channels"});
+  fields(d.at("audio"),"/audio",{"sample_rate","channels"},{"master_gain"});
   p.sample_rate=num(d.at("audio").at("sample_rate"),"/audio/sample_rate",8000,192000);
   const int channels=num(d.at("audio").at("channels"),"/audio/channels",1,8);
   std::map<std::string,MediaInfo> assets;
@@ -350,7 +433,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   }
   const auto &tt=array(d.at("tracks"),"/tracks");
   for (std::size_t n=0;n<tt.size();++n) {
-    auto f="/tracks/"+std::to_string(n); fields(tt[n],f,{"id","kind"}); auto name=id(tt[n].at("id"),f+"/id");
+    auto f="/tracks/"+std::to_string(n); fields(tt[n],f,{"id","kind"},{"mix"}); auto name=id(tt[n].at("id"),f+"/id");
     auto kind=str(tt[n].at("kind"),f+"/kind"); if (kind!="video" && kind!="audio") bad(f+"/kind","expected video or audio");
     tracks.emplace(name,std::make_pair(kind,n));
   }
@@ -400,13 +483,13 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
       // read_picture is an 8-bit SDR RGB adapter; reject known HDR explicitly.
       if (!description || description->comp[0].depth>8 || transfer=="smpte2084" || transfer=="arib-std-b67")
         throw Error("unavailable_capability",f,"sequence requires 8-bit SDR sources");
-      const auto &t=v.at("transform"); fields(t,f+"/transform",{"fit","rotation","crop"});
-      if (t.has("box")) c.box=resolve_box(p,t.at("box"),f+"/transform/box");
-      if (t.has("sampling")) {
-        const auto sampling=str(t.at("sampling"),f+"/transform/sampling");
-        if (sampling!="nearest" && sampling!="lanczos") bad(f+"/transform/sampling","expected nearest or lanczos");
-        c.lanczos=sampling=="lanczos";
+      const auto &t=v.at("transform"); fields(t,f+"/transform",{"fit","rotation","crop"},{"controls","box","sampling"});
+      if (t.has("box")) {
+        if (named) bad(f+"/transform/box","use clip_placements inside a named layout");
+        auto &layout=p.layouts.front();
+        layout.placements[c.id].box=resolve_box(layout,t.at("box"),f+"/transform/box");
       }
+      if (t.has("sampling")) c.lanczos=lanczos_sampling(t.at("sampling"),f+"/transform/sampling");
       if(t.has("controls")) c.controls=load_clip_controls(t.at("controls"),f+"/transform/controls");
       c.fit=str(t.at("fit"),f+"/transform/fit"); if(c.fit!="fit" && c.fit!="fill") bad(f+"/transform/fit","expected fit or fill");
       c.rotation=num(t.at("rotation"),f+"/transform/rotation",0,270);
@@ -439,7 +522,13 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     p.source = p.clips.front().source;
   }
   load_mix(p);
-  load_titles(p);
+  if (named) load_named_layouts(p);
+  else {
+    std::size_t title_pixels=0;
+    load_titles(p,p.layouts.front(),nullptr,"",title_pixels);
+  }
+  p.width=p.layout().width;
+  p.height=p.layout().height;
   load_effects(p);
   load_reactions(p);
   return p;
@@ -455,25 +544,45 @@ Json sequence_report(const Project &p) {
   }
   for(const auto &c:p.clips) sources.emplace_back(Json::Object{{"source",identity(c)},{"at",c.at.json()},
       {"end",(c.at+duration(c)).json()},{"handles",handles(c)}});
-  return Json::Object{{"ok",true},{"version",2},{"project",p.document},{"resolved",Json::Object{
-      {"sources",std::move(sources)},{"titles",title_report(p)},{"effects",effect_explain(p,{})},{"output_frame_count",p.output_count()},
+  Json::Object resolved{
+      {"sources",std::move(sources)},{"titles",title_report(p.layout())},{"effects",effect_explain(p,{})},{"output_frame_count",p.output_count()},
       {"output_sample_count",p.sample_at(p.finish)},{"duration",p.finish.json()},
       {"picture_indexes",Json::Object{{"built",std::int64_t(picture_indexes.size())},
           {"reused",picture_clip_count-std::int64_t(picture_indexes.size())}}},
       {"sampling","picture interval hold; nearest pixel center by default, optional Lanczos; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
       {"audio_reactions",p.reactions},
-      {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}}}};
+      {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}};
+  if (!p.layout().id.empty()) {
+    Json::Array layouts;
+    for (const auto &layout:p.layouts) {
+      Json::Array video;
+      for (const auto &clip:p.clips) if (clip.kind=="video") {
+        const auto &placement=layout.placement(clip);
+        video.emplace_back(Json::Object{{"clip",clip.id},{"destination",destination_report(layout,placement)},
+            {"sampling",placement.lanczos.value_or(clip.lanczos) ? "lanczos" : "nearest"}});
+      }
+      layouts.emplace_back(Json::Object{{"id",layout.id},{"canvas",Json::Object{{"width",layout.width},{"height",layout.height}}},
+          {"video",std::move(video)},{"titles",title_report(layout)}});
+    }
+    resolved["layouts"]=std::move(layouts);
+    resolved["default_layout"]=p.layout().id;
+  }
+  return Json::Object{{"ok",true},{"version",2},{"project",p.document},{"resolved",std::move(resolved)}};
 }
 Json sequence_explain(const Project &p,std::int64_t index) {
+  const auto &layout=p.layout();
   const auto r=p.request(index); Json::Array video,audio;
   for (const auto &c:p.clips) {
-    if (c.kind=="video" && c.active_at(r.begin)) video.emplace_back(Json::Object{{"source",identity(c)},
+    if (c.kind=="video" && c.active_at(r.begin)) {
+      const auto &placement=layout.placement(c);
+      video.emplace_back(Json::Object{{"source",identity(c)},
         {"frame",c.frames[frame_at(c,r.begin)].json()},{"source_time",c.source_time(r.begin).json()},
-        {"destination",destination_report(p,c)},
-        {"sampling",c.lanczos ? "lanczos" : "nearest"},
+        {"destination",destination_report(layout,placement)},
+        {"sampling",placement.lanczos.value_or(c.lanczos) ? "lanczos" : "nearest"},
         {"alpha",(weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000)).json()},
         {"controls",Json::Object{{"opacity",clip_control(c,"opacity",r.begin,1)},{"x",clip_control(c,"x",r.begin,0)},
           {"y",clip_control(c,"y",r.begin,0)},{"scale",clip_control(c,"scale",r.begin,1)}}},{"handles",handles(c)}});
+    }
     if (c.kind=="audio") {
       const auto &track=*std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
       auto at=c.at+track.delay;
@@ -487,13 +596,15 @@ Json sequence_explain(const Project &p,std::int64_t index) {
           {"sidechain",track.sidechain.empty() ? Json():Json(track.sidechain)}});
     }
   }
-  return Json::Object{{"ok",true},{"version",2},{"frame",index},{"output",Json::Object{{"begin",r.begin.json()},
+  Json::Object result{{"ok",true},{"version",2},{"frame",index},{"output",Json::Object{{"begin",r.begin.json()},
       {"end",r.end.json()},{"first_sample",r.first_sample},{"end_sample",r.end_sample},{"frame_count",p.output_count()}}},
-      {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(p,r.begin)},{"effects",effect_explain(p,r.begin)},
+      {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(layout,r.begin)},{"effects",effect_explain(p,r.begin)},
       {"audio_reactions",reaction_explain(p,r.begin)}};
+  if (!layout.id.empty()) result["layout"]=layout.id;
+  return result;
 }
-std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p) {return sequence_source(p,false);}
-std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p,bool delivery_color) {
-  return std::make_shared<SequenceSource>(p,delivery_color);
+std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p,const SequenceLayout &layout,
+    bool delivery_color,bool include_audio) {
+  return std::make_shared<SequenceSource>(p,layout,delivery_color,include_audio);
 }
 }

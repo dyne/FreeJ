@@ -306,7 +306,7 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
           "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
-      std::cout<<"       freej edit play PROJECT [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
+      std::cout<<"       freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
           "       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"

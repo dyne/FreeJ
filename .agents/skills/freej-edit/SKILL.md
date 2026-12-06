@@ -44,6 +44,12 @@ specific time on the first pass.
 freej edit play rough.json --start 00:00:03 --pause-at 00:00:13
 ```
 
+For a shared edit with named layouts, open the desired view with
+`freej edit play rough.json --layout Portrait`. Press L or focus **Switch
+layout** with Tab and activate it with Enter. Compare the layout name,
+Sequence and Source in the footer. The switch preserves the paused frame
+and keeps the master mix playing during review.
+
 Read the project name, Sequence and Source below the picture. Source shows `--` on a title
 without video. Press Space to pause or resume, Left to go back five seconds,
 Right to advance one frame while paused, or Q to close. Reopen the project

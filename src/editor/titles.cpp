@@ -58,16 +58,36 @@ Json bounds(int l,int t,int r,int b) {
 }
 }
 
-void load_titles(Project &p) {
+void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,const std::string &placement_field,
+    std::size_t &total_pixels) {
   const Json empty_design = Json::Object{};
   const Json &design = p.document.has("design") ? p.document.at("design") : empty_design;
   validate_design(design);
-  const char *format = p.width == p.height ? "square" : (p.width > p.height ? "landscape" : "portrait");
-  if(!p.document.has("titles")) return;
-  auto list=std::get_if<Json::Array>(&p.document.at("titles").value);
+  const int width=layout.width,height=layout.height;
+  const char *format = width == height ? "square" : (width > height ? "landscape" : "portrait");
+  const Json::Array no_titles;
+  const auto *list=p.document.has("titles") ? std::get_if<Json::Array>(&p.document.at("titles").value) : &no_titles;
   if(!list || list->size()>256) bad("/titles","expected at most 256 titles");
+  std::map<std::string,std::pair<int,int>> positions;
+  if (placements) {
+    const auto *entries=std::get_if<Json::Array>(&placements->value);
+    if (!entries || entries->size()>256) bad(placement_field,"expected at most 256 entries");
+    for (std::size_t n=0;n<entries->size();++n) {
+      const auto &entry=(*entries)[n];
+      const auto field=placement_field+"/"+std::to_string(n);
+      fields(entry,field,{"title","x","y"});
+      const auto id=str(entry.at("title"),field+"/title");
+      if (std::none_of(list->begin(),list->end(),[&](const Json &cue) {
+        const auto *candidate=cue.has("id") ? std::get_if<std::string>(&cue.at("id").value) : nullptr;
+        return candidate && *candidate==id;
+      })) bad(field+"/title","unknown title ID");
+      const auto x=number(entry.at("x"),field+"/x",-32768,32768);
+      const auto y=number(entry.at("y"),field+"/y",-32768,32768);
+      if (!positions.try_emplace(id,x,y).second) bad(field+"/title","duplicate title placement");
+    }
+  }
+  if (list->empty()) return;
   std::set<std::string> ids;
-  std::size_t total_pixels=0;
   for(auto key:{"assets","tracks","clips"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
   ids.insert(str(p.document.at("id"),"/id"));
   for(std::size_t n=0;n<list->size();++n) {
@@ -97,11 +117,15 @@ void load_titles(Project &p) {
     int stroke=number(v.at("outline").at("width"),f+"/outline/width",0,8);
     auto ink=color(v.at("outline").at("color"),f+"/outline/color");
     fields(v.at("safe"),f+"/safe",{"left","top","right","bottom"});
-    int sl=number(v.at("safe").at("left"),f+"/safe/left",0,p.width),sr=number(v.at("safe").at("right"),f+"/safe/right",0,p.width);
-    int st=number(v.at("safe").at("top"),f+"/safe/top",0,p.height),sb=number(v.at("safe").at("bottom"),f+"/safe/bottom",0,p.height);
-    if(sl+sr>=p.width || st+sb>=p.height) bad(f+"/safe","safe area must be nonempty");
+    int sl=number(v.at("safe").at("left"),f+"/safe/left",0,width),sr=number(v.at("safe").at("right"),f+"/safe/right",0,width);
+    int st=number(v.at("safe").at("top"),f+"/safe/top",0,height),sb=number(v.at("safe").at("bottom"),f+"/safe/bottom",0,height);
+    if(sl+sr>=width || st+sb>=height) bad(f+"/safe","safe area must be nonempty");
     fields(v.at("transform"),f+"/transform",{"x","y","scale","rotation"});
     c.x=number(v.at("transform").at("x"),f+"/transform/x",-32768,32768);c.y=number(v.at("transform").at("y"),f+"/transform/y",-32768,32768);
+    if (const auto position=positions.find(c.id);position!=positions.end()) {
+      c.x=position->second.first;
+      c.y=position->second.second;
+    }
     auto scale=time(v.at("transform").at("scale"),f+"/transform/scale");
     if(scale<Rational(1,16) || Rational(16)<scale) bad(f+"/transform/scale","expected 1/16..16");
     int rotation=number(v.at("transform").at("rotation"),f+"/transform/rotation",0,270);
@@ -131,8 +155,8 @@ void load_titles(Project &p) {
     c.width=int(ceiling(Rational(rw)*scale));c.height=int(ceiling(Rational(rh)*scale));
     if(c.width>8192 || c.height>8192 || std::uint64_t(c.width)*c.height>16*1024*1024) throw Error("text_overflow",f,"transformed raster exceeds limit");
     if (!anchor.empty()) {
-      const int free_x = p.width - sl - sr - c.width;
-      const int free_y = p.height - st - sb - c.height;
+      const int free_x = width - sl - sr - c.width;
+      const int free_y = height - st - sb - c.height;
       c.anchor_x = anchor.ends_with("left") ? 0 : anchor.ends_with("right") ? 2 : 1;
       c.x += sl + free_x*c.anchor_x/2;
       c.anchor_y = anchor.starts_with("top") ? 0 : anchor.starts_with("bottom") ? 2 : 1;
@@ -142,7 +166,7 @@ void load_titles(Project &p) {
     if(total_pixels>32*1024*1024) throw Error("text_overflow",f,"project title rasters exceed 32 megapixels");
     c.pixels.resize(std::size_t(c.width)*c.height);
     int l=c.width,t=c.height,r=0,b=0;
-    int vl=p.width,vt=p.height,vr=0,vb=0;
+    int vl=width,vt=height,vr=0,vb=0;
     for(int y=0;y<c.height;++y) for(int x=0;x<c.width;++x) {
       int u=std::min(rw-1,int((2LL*x+1)*scale.den/(2*scale.num))),vv=std::min(rh-1,int((2LL*y+1)*scale.den/(2*scale.num)));
       int sx=u,sy=vv;
@@ -153,7 +177,7 @@ void load_titles(Project &p) {
       if(pixel>>24) {
         l=std::min(l,x);t=std::min(t,y);r=std::max(r,x+1);b=std::max(b,y+1);
         const int dx=c.x+x,dy=c.y+y;
-        if(dx>=0 && dx<p.width && dy>=0 && dy<p.height) {
+        if(dx>=0 && dx<width && dy>=0 && dy<height) {
           vl=std::min(vl,dx);vt=std::min(vt,dy);vr=std::max(vr,dx+1);vb=std::max(vb,dy+1);
         }
       }
@@ -161,9 +185,9 @@ void load_titles(Project &p) {
     Json::Array edges,clipped;
     if(l<r) {
       if(c.x+l<sl) edges.emplace_back("left");if(c.y+t<st) edges.emplace_back("top");
-      if(c.x+r>p.width-sr) edges.emplace_back("right");if(c.y+b>p.height-sb) edges.emplace_back("bottom");
+      if(c.x+r>width-sr) edges.emplace_back("right");if(c.y+b>height-sb) edges.emplace_back("bottom");
       if(c.x+l<0) clipped.emplace_back("left");if(c.y+t<0) clipped.emplace_back("top");
-      if(c.x+r>p.width) clipped.emplace_back("right");if(c.y+b>p.height) clipped.emplace_back("bottom");
+      if(c.x+r>width) clipped.emplace_back("right");if(c.y+b>height) clipped.emplace_back("bottom");
     }
     c.metadata=Json::Object{{"id",c.id},{"begin",c.begin.json()},{"end",c.end.json()},{"font",Json::Object{{"path",c.font},{"sha256",c.digest}}},
       {"text",c.text},{"raster_width",raster.width},{"raster_height",raster.height},
@@ -174,45 +198,46 @@ void load_titles(Project &p) {
     auto &metadata = std::get<Json::Object>(c.metadata.value);
     if ((*list)[n].has("role")) metadata["role"] = (*list)[n].at("role");
     if (!anchor.empty()) metadata["anchor"] = anchor;
-    p.titles.push_back(std::move(c));
+    layout.titles.push_back(std::move(c));
 #else
     throw Error("unavailable_capability",f,"this build has no pinned text rasterizer");
 #endif
   }
 }
-Json title_report(const Project &p) {Json::Array out;for(auto &c:p.titles) out.push_back(c.metadata);return out;}
-Json title_explain(const Project &p,Rational t) {Json::Array out;for(auto &c:p.titles) if(!(t<c.begin) && t<c.end) {
+Json title_report(const SequenceLayout &layout) {Json::Array out;for(auto &c:layout.titles) out.push_back(c.metadata);return out;}
+Json title_explain(const SequenceLayout &layout,Rational t) {Json::Array out;for(auto &c:layout.titles) if(!(t<c.begin) && t<c.end) {
   auto report=c.metadata;if(!c.controls.empty()) std::get<Json::Object>(report.value)["audio_scale"]=title_control(c,t);out.push_back(report);
 }return out;}
 
 namespace {
 class TitleSource final : public freej_engine::CompositionSource {
-  const Project &p_;
+  const SequenceLayout &layout_;
   std::shared_ptr<freej_engine::CompositionSource> source_;
   freej_engine::FrameLease paint(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,
       const std::function<void()> &check) {
     std::shared_ptr<freej_engine::Frame> out;
-    for(auto &c:p_.titles) {
+    for(auto &c:layout_.titles) {
       if(r.begin<c.begin || !(r.begin<c.end)) continue;
       if(!out) out=std::make_shared<freej_engine::Frame>(*input);
       const auto scale=title_control(c,r.begin);
       const int width=int(std::ceil(c.width*scale)), height=int(std::ceil(c.height*scale));
       const int origin_x=c.x+(c.width-width)*c.anchor_x/2, origin_y=c.y+(c.height-height)*c.anchor_y/2;
-      int left=std::max(0,origin_x),top=std::max(0,origin_y),right=std::min(p_.width,origin_x+width),bottom=std::min(p_.height,origin_y+height);
+      int left=std::max(0,origin_x),top=std::max(0,origin_y),right=std::min(layout_.width,origin_x+width),bottom=std::min(layout_.height,origin_y+height);
       for(int y=top;y<bottom;++y) {
         if(check && y%64==0) check();
         for(int x=left;x<right;++x) {
           int sx=std::min(c.width-1,int((x-origin_x+0.5)/scale)),sy=std::min(c.height-1,int((y-origin_y+0.5)/scale));
           auto src=c.pixels[std::size_t(sy)*c.width+sx];
           auto rgba=((src&0xffffff)<<8)|(src>>24);
-          over(out->pixels[std::size_t(y)*p_.width+x],rgba);
+          over(out->pixels[std::size_t(y)*layout_.width+x],rgba);
         }
       }
     }
     return out ? out : input;
   }
 public:
-  TitleSource(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source):p_(p),source_(std::move(source)) {}
+  TitleSource(const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source)
+    :layout_(layout),source_(std::move(source)) {}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override {return source_->resolve(r);}
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s) override {
     return paint(r,source_->prepare(r,s),{});
@@ -226,9 +251,9 @@ public:
   freej_engine::MissingPicture missing(freej_engine::SourceSnapshot::Availability a) const override {return source_->missing(a);}
 };
 }
-std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source) {
-  if(p.titles.empty()) return source;
-  return std::make_shared<TitleSource>(p,std::move(source));
+std::shared_ptr<freej_engine::CompositionSource> title_source(const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source) {
+  if(layout.titles.empty()) return source;
+  return std::make_shared<TitleSource>(layout,std::move(source));
 }
 
 Json import_srt(const std::filesystem::path &path) {

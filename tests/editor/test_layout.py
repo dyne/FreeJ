@@ -147,6 +147,13 @@ quit();
     canvas["root"]["imageFit"] = "cover"
     headless(directory, canvas, "cover.png")
     assert pixels(directory / "cover.png") == bytes([255, 0, 0, 255])*16
+    # The same named stage can occupy independent rectangles in two canvases.
+    for w, h, top, stage_height in ((1920, 1080, 0, 1080), (1080, 1920, 620, 608)):
+        stage = {"id": "stage", "width": w, "height": stage_height}
+        children = [{"id": "upper", "height": top}, stage] if top else [stage]
+        scene = {"width": w, "height": h, "root": {"id": "frame", "children": children}}
+        measured = headless(directory, scene)["boxes"]["stage"]
+        assert [measured[key] for key in ("x", "y", "width", "height")] == [0, top, w, stage_height]
     # A higher z wins even when declared first. Check the straight-alpha result.
     layers = {"width": 2, "height": 2, "root": {"id": "page", "children": [
         {"id": "blue", "width": 1, "height": 1, "background": "#0000ff80", "overlay": {"z": 2}},

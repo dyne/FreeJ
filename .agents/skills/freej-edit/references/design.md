@@ -159,6 +159,15 @@ From a source checkout, the keynote fixture generator described in
 `doc/editor.md` creates a Portrait example with a named `stage` box. Keep the
 whole slide in view and check that the lower space stays clear at the pause.
 
+For Landscape and Portrait in one sequence, declare each view under
+`layouts` and choose its ID in `default_layout`. Adapt the slide in the
+Portrait entry with `clip_placements` referencing the stable video clip ID,
+`box: "stage"` and `sampling: "lanczos"`. Keep the Landscape destination at
+the full canvas. Use `title_placements` to set layout-specific x and y offsets
+for one timed title. Inspect `resolved.layouts` with `freej edit validate`.
+Open the sequence with `freej edit play PROJECT --layout Landscape` and
+activate **Switch layout** at the same paused time to compare the framing.
+
 ### Place live layers in Clay boxes
 
 Use `measure_layout(scene).boxes` when you only need positions and sizes.

@@ -385,6 +385,133 @@ def main():
             assert answer["error"]["field"] == "/output" and source.read_bytes() == before, answer
         passed("sampling-validation-and-layout-input-output-protection")
 
+        _, shared_slide = slide_file("shared-slide", width, height, slide, repeats=3)
+        legacy = copy.deepcopy(doc)
+        doc["assets"][0]["path"] = shared_slide.name
+        doc["clips"][0]["range"]["end"] = 2
+        for key in ("canvas", "layout_scene"):
+            del doc[key]
+        del doc["clips"][0]["transform"]["box"]
+        doc["layouts"] = [
+            {"id": "Landscape", "canvas": {"width": 1920, "height": 1080}},
+            {"id": "Portrait", "canvas": {"width": 1080, "height": 1920},
+             "layout_scene": "layouts/portrait.json",
+             "clip_placements": [{"clip": "slide-clip", "box": "stage", "sampling": "lanczos"}],
+             "title_placements": [{"title": "opening", "x": 120, "y": 147}]},
+        ]
+        doc["default_layout"] = "Landscape"
+        resolved = call("validate", cwd=package)["resolved"]
+        landscape, portrait_layout = resolved["layouts"]
+        assert resolved["default_layout"] == "Landscape"
+        assert landscape["canvas"] == {"width": 1920, "height": 1080}
+        assert portrait_layout["canvas"] == {"width": 1080, "height": 1920}
+        full = {"box": None, "x": 0, "y": 0, "width": 1920, "height": 1080}
+        stage = {"box": "stage", **geometry}
+        assert landscape["video"] == [{"clip": "slide-clip", "destination": full, "sampling": "nearest"}]
+        assert portrait_layout["video"] == [{"clip": "slide-clip", "destination": stage, "sampling": "lanczos"}]
+        l_title, p_title = landscape["titles"][0], portrait_layout["titles"][0]
+        assert (l_title["id"], l_title["begin"], l_title["end"]) == (p_title["id"], p_title["begin"], p_title["end"])
+        l_box, p_box = (t["painted_bounds"] for t in (l_title, p_title))
+        assert p_box == {**l_box, "x": l_box["x"]+100, "y": l_box["y"]+102}
+        before = call("explain", "--frame", 1)
+        assert before["video"][0]["source_time"] == q(F(0)) and before["audio"][0]["source_begin"] == q(F(1,5))
+        assert before["output"]["first_sample"] == 1920
+        passed("one-saved-sequence-measures-two-layouts-and-shared-title-cue")
+
+        patch_path = root / "shared-patch.json"
+        patch_path.write_text(json.dumps({
+            "format": "freej-edit-patch", "version": 1, "expected_revision": doc["revision"],
+            "operations": [
+                {"op": "move", "clip": name, "at": q(F(2,25))} for name in ("slide-clip", "speech")
+            ] + [
+                {"op": "trim", "clip": "slide-clip", "range": {"unit": "frames", "start": 1, "end": 3}},
+                {"op": "trim", "clip": "speech", "range": {"unit": "time", "start": q(F(6,25)), "end": q(F(8,25))}},
+            ],
+        }))
+        doc = call("patch", "--patch", patch_path)["project"]
+        assert doc["revision"] == 2
+        traces, taps, sound = [], [], []
+        for layout_id, canvas_width, destination in (("Landscape", 1920, full), ("Portrait", 1080, stage)):
+            doc["default_layout"] = layout_id
+            gap = call("explain", "--frame", 1)
+            assert gap["video"] == gap["audio"] == []
+            trace = call("explain", "--frame", 2)
+            assert trace.pop("layout") == layout_id
+            assert trace["video"][0].pop("destination") == destination
+            assert trace["video"][0].pop("sampling") == ("nearest" if layout_id == "Landscape" else "lanczos")
+            traces.append(trace)
+            taps.append(call("audio-tap", "--frame", 2, "--tap", "master"))
+            render()
+            rgb = pixels()
+            assert len(rgb) == 4*picture_bytes
+            opening, cut = rgb[:picture_bytes], rgb[2*picture_bytes:3*picture_bytes]
+            bounds = l_box if layout_id == "Landscape" else p_box
+            white = bytes([255])*3
+            assert any(pixel(opening, canvas_width, x, y) == white
+                       for x in range(bounds["x"], bounds["x"]+bounds["width"])
+                       for y in range(bounds["y"], bounds["y"]+bounds["height"]))
+            if layout_id == "Landscape":
+                assert [pixel(cut, 1920, x, y) for x,y in ((0,0),(1919,0),(0,1079),(1919,1079))] == list(markers)
+            else:
+                assert cut[620*1080*3:1227*1080*3] == reference
+                assert pixel(cut,1080,500,619) == bytes((5,50,86))
+                assert pixel(cut,1080,500,1228) == bytes((80,44,22))
+            sound.append(pcm())
+        assert traces[0] == traces[1]
+        trace = traces[0]
+        assert trace["video"][0]["source"]["clip"] == "slide-clip"
+        assert trace["video"][0]["source_time"] == q(F(1,25))
+        assert trace["audio"][0]["source"]["clip"] == "speech"
+        assert trace["audio"][0]["source_begin"] == q(F(6,25))
+        for span in (trace["output"], {"first_sample": trace["audio"][0]["output_first_sample"],
+                                       "end_sample": trace["audio"][0]["output_end_sample"]}):
+            assert (span["first_sample"], span["end_sample"]) == (3840, 5760)
+        samples = struct.pack("<7680f", *(v/32768 for pair in sa[11520:15360] for v in pair))
+        assert sound[0] == sound[1] == bytes(3840*2*4) + samples
+        assert taps[0] == taps[1] and taps[0]["pcm_f32le_sha256"] == hashlib.sha256(samples[:1920*2*4]).hexdigest()
+        passed("one-move-and-trim-patch-updates-both-layouts-with-exact-shared-PCM")
+
+        named = copy.deepcopy(doc)
+        patch_path.write_text(json.dumps({"format": "freej-edit-patch", "version": 1, "expected_revision": 2,
+                                         "operations": [{"op": "split", "clip": "slide-clip",
+                                                         "time": q(F(3,25)), "new_clip": "slide-tail"}]}))
+        split = call("patch", "--patch", patch_path)
+        doc = split["project"]
+        assert doc["layouts"][1]["clip_placements"][-1] == {"clip": "slide-tail", "box": "stage", "sampling": "lanczos"}
+        tail = call("explain", "--frame", 3)["video"][0]
+        assert tail["destination"] == stage and tail["source"]["clip"] == "slide-tail"
+        patch_path.write_text(json.dumps(split["inverse"]))
+        restored = call("patch", "--patch", patch_path)["project"]
+        assert restored == {**named, "revision": 4}
+        passed("split-and-inverse-preserve-named-clip-placement")
+
+        for field, corrupt in [
+                ("/default_layout", lambda d: d.pop("default_layout")),
+                ("/default_layout", lambda d: d.update(default_layout="Missing")),
+                ("/canvas", lambda d: d.update(canvas=legacy["canvas"])),
+                ("/layout_scene", lambda d: d.update(layout_scene=legacy["layout_scene"])),
+                ("/clips/0/transform/box", lambda d: d["clips"][0]["transform"].update(box="stage")),
+                ("/layouts/1/id", lambda d: d["layouts"][1].update(id="Landscape")),
+                ("/layouts/1/layout_scene", lambda d: d["layouts"][1]["canvas"].update(height=1080)),
+                ("/layouts/1/clip_placements/0/clip", lambda d: d["layouts"][1]["clip_placements"][0].update(clip="missing")),
+                ("/layouts/1/clip_placements/0/clip", lambda d: d["layouts"][1]["clip_placements"][0].update(clip="speech")),
+                ("/layouts/1/clip_placements/1/clip", lambda d: d["layouts"][1]["clip_placements"].append(
+                    {"clip": "slide-clip", "box": "stage"})),
+                ("/layouts/1/clip_placements/0/box", lambda d: d["layouts"][1]["clip_placements"][0].update(box="unknown")),
+                ("/layouts/1/title_placements/0/title", lambda d: d["layouts"][1]["title_placements"][0].update(title="missing")),
+                ("/layouts/1/title_placements/1/title", lambda d: d["layouts"][1]["title_placements"].append(
+                    {"title": "opening", "x": 0, "y": 0})),
+        ]:
+            doc = copy.deepcopy(named)
+            corrupt(doc)
+            # Validate every layout even when the malformed layout is secondary.
+            if doc.get("default_layout") == "Portrait":
+                doc["default_layout"] = "Landscape"
+            answer = call("validate", error="invalid_request")
+            assert answer["error"]["field"] == field, answer
+        passed("reject-duplicate-dangling-and-mixed-layout-references")
+
+        doc = legacy
         backdrop, slide_color = bytes((18,40,64)), bytes((220,80,40))
         _, four_three = slide_file("four-three",4,3,slide_color*12,2)
         scene_path.write_text(json.dumps({"width": 13, "height": 15, "root": {
