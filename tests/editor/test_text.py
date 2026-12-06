@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+from keynote_fixture import add_caption_glossary
 from test_probe import run
 from test_resolve import workspace, document_time as q
 
@@ -248,11 +249,108 @@ def main():
         assert caption['painted_bounds'] == {'x':l,'y':t,'width':r-l,'height':b-t}
         assert 64 <= l < r <= width-64 and height-332 <= t < b <= height-70
         call('render','-o',root/'font.ttf',error='invalid_request')
-        role['font'] = dict(role['font'], sha256='0'*64)
+        font_pin = role['font']
+        role['font'] = dict(font_pin, sha256='0'*64)
         assert call('validate',error='font_digest_mismatch')['error']['field'] == '/subtitle_style/font/sha256'
-        assert captions.read_bytes() == original_srt
-        doc = saved
+        role['font'] = font_pin
         passed('source-subtitle-native-raster-safe-ink-exclusive-end-and-font-pin')
+
+        caption_patch = root/'caption.patch.json'
+        edit = {'op':'set_caption','attachment':'captions','sha256':hashlib.sha256(original_srt).hexdigest(),
+                'cue':'srt-7','text':'Prêt à Zürich…','hidden':False}
+        def patch_caption(op):
+            caption_patch.write_text(json.dumps({'format':'freej-edit-patch','version':1,
+                                                  'expected_revision':doc['revision'],'operations':[op]}))
+            return call('patch','--patch',caption_patch)
+        replaced = patch_caption(edit)
+        doc = replaced['project']
+        corrected, = call('explain','--frame',1)['subtitles']
+        assert corrected['cue'] == caption['cue'] and corrected['visible']
+        assert corrected['caption'] == {'text':edit['text'],'hidden':False}
+        call('render','-o',output)
+        decoded = run([ffmpeg,'-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough',
+                       '-f','rawvideo','-']).stdout
+        assert len(decoded) == 4*stride
+        corrected_pixels = decoded[stride:2*stride]
+        assert corrected_pixels != base and corrected_pixels != frames[1]
+        hidden = patch_caption(dict(edit,hidden=True))
+        doc = hidden['project']
+        suppressed, = call('explain','--frame',1)['subtitles']
+        assert suppressed['cue'] == caption['cue'] and suppressed['caption'] == {'text':edit['text'],'hidden':True}
+        assert not suppressed['visible'] and suppressed['painted_bounds'] is None
+        call('render','-o',output)
+        assert run([ffmpeg,'-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough',
+                    '-f','rawvideo','-']).stdout == base*4
+        caption_patch.write_text(json.dumps(hidden['inverse']))
+        doc = call('patch','--patch',caption_patch)['project']
+        assert call('explain','--frame',1)['subtitles'] == [corrected]
+        assert captions.read_bytes() == original_srt
+        passed('caption-replace-hide-and-undo-use-native-raster-and-preserve-SRT')
+
+        add_caption_glossary(root, doc)
+        glossary_project, glossary_source = root/'glossary-layouts.json', root/'glossary.srt'
+        original_glossary = glossary_project.read_bytes()
+        original_glossary_source = glossary_source.read_bytes()
+        glossary_doc = json.loads(original_glossary)
+        files_before = set(root.iterdir())
+        def glossary(command, *args, error=None):
+            result = subprocess.run([str(cli),'edit',command,str(glossary_project),*args,'--json'],
+                                    capture_output=True,env=env,timeout=30)
+            answer = json.loads(result.stdout)
+            if error is None:
+                assert result.returncode == 0 and answer['ok'], (answer,result.stderr)
+            else:
+                assert result.returncode == 2 and answer['error']['field'] == error, answer
+            return answer
+        # This fixture reuses the attachment ID from the source project.
+        report = glossary('suggest-captions','--attachment','captions')
+        expected = {
+            'srt-1':'BIP SHRINCS and BIP SHRINCS.',
+            'srt-2':'BIP SHRINCS and BIP SHRINCS.',
+            'srt-3':'BIP SHRINCS and BIP SHRINCS.',
+            'srt-4':'BIP SHRINCS and BIP SHRINCS.',
+            'srt-5':'SHRINCS, SHRINCS, ECDSA and ECDSA.',
+            'srt-6':'SHA-256, SHA-256 and Blockstream Research.',
+            'srt-7':'Blockstream Research, SLH-DSA, SLH-DSA and SLH-DSA.',
+            'srt-10':'SHRINCS the diagram.',
+            'srt-11':'À Zürich, use (ECDSA).',
+        }
+        assert report['dry_run'] and report['expected_revision'] == doc['revision']
+        assert report['sha256'] == hashlib.sha256(original_glossary_source).hexdigest()
+        assert {suggestion['cue']['id']:suggestion['after'] for suggestion in report['suggestions']} == expected
+        for suggestion in report['suggestions']:
+            assert suggestion['before'] == suggestion['cue']['text']
+            assert suggestion['operation']['text'] == suggestion['after']
+            assert suggestion['operation']['sha256'] == report['sha256']
+        assert glossary_project.read_bytes() == original_glossary and glossary_source.read_bytes() == original_glossary_source
+        assert set(root.iterdir()) == files_before
+        glossary('suggest-captions','--attachment','unknown',error='/attachment')
+        passed('caption-glossary-longest-phrases-case-boundaries-and-read-only-suggestions')
+
+        selected = [s['operation'] for s in report['suggestions'] if s['cue']['id'] != 'srt-10']
+        caption_patch.write_text(json.dumps({'format':'freej-edit-patch','version':1,
+                                              'expected_revision':report['expected_revision'],'operations':selected}))
+        draft = glossary('patch','--patch',str(caption_patch),'--dry-run')
+        assert draft['dry_run'] and not draft['applied'] and set(root.iterdir()) == files_before
+        assert glossary_project.read_bytes() == original_glossary and glossary_source.read_bytes() == original_glossary_source
+        applied = glossary('patch','--patch',str(caption_patch))
+        assert applied['applied'] and applied['project'] == draft['project']
+        assert applied['revision'] == report['expected_revision']+1
+        pending, = glossary('suggest-captions','--attachment','captions')['suggestions']
+        assert pending['cue']['id'] == 'srt-10' and pending['before'] == 'Shrink the diagram.'
+        assert glossary_source.read_bytes() == original_glossary_source
+        passed('caption-glossary-accepted-fixture-terms-stay-correct-on-second-pass')
+
+        for variants in [[], ['first\nword'], ['first_word'], ['a b c d e f g h i'], ['a'*81]]:
+            invalid = dict(glossary_doc,caption_glossary=[{'replacement':'Term','variants':variants}])
+            glossary_project.write_text(json.dumps(invalid))
+            field = '/caption_glossary/0/variants' + ('/0' if variants else '')
+            glossary('validate',error=field)
+        conflicting = [{'replacement':'One','variants':['a-b']},{'replacement':'Two','variants':['A B']}]
+        glossary_project.write_text(json.dumps(dict(glossary_doc,caption_glossary=conflicting)))
+        glossary('validate',error='/caption_glossary/1/variants/0')
+        passed('caption-glossary-rejects-unbounded-and-conflicting-phrases')
+        doc = saved
 
         # Clipping must discard the extrema of glyphs that disappear entirely.
         black = root/'black.rgb'

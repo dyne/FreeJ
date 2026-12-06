@@ -187,6 +187,29 @@ the slide destination at the same frame in both layouts. The
 and 64 px side margins below the Portrait slide. A project can pin a local
 Liberation Sans file in its role.
 
+Use `edit validate PROJECT --json` to read the saved revision, subtitle
+attachment ID, SRT digest and source cue ID. To edit one cue, save a
+`set_caption` operation in a revision-checked patch and run
+`edit patch PROJECT --patch FILE --dry-run --json` before applying. For
+example, use `{"op":"set_caption","attachment":"captions","sha256":"<SRT digest>","cue":"srt-1","text":null,"hidden":true}`
+to hide a cue across its occurrences. Supply a string with `hidden: false`
+to show replacement text. Set `text: null` and `hidden: false` to restore the
+imported caption, or apply the returned `inverse` to undo the last change
+at its expected revision. `edit explain` shows the original `cue` and the
+edited `caption`. On an SRT digest mismatch, inspect the pinned and reimported
+cue identities before reapplying edits. The patch writes the project only.
+
+For terminology review, save a `caption_glossary` array of rules with
+`replacement` and `variants` in the project. For example, use
+`{"replacement":"BIP SHRINCS","variants":["bib shrink","bib shrinks"]}`.
+Run `edit suggest-captions PROJECT --attachment ID --json` to preview
+matching whole words and phrases. FreeJ folds ASCII case, accepts spaces or
+a single hyphen between words and considers the longest match first. Copy
+the chosen cue `operation` objects into a patch with the report's
+`expected_revision`. Apply via `edit patch`. Leave out any cue to keep its
+current wording. The generated `glossary-layouts.json` example includes
+ambiguous matches so an editor can review each cue.
+
 ### Place live layers in Clay boxes
 
 Use `measure_layout(scene).boxes` when you only need positions and sizes.

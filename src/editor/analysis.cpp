@@ -181,7 +181,7 @@ Json analyze(const Project &p,const std::string &tap,const Json &requested,const
 #endif
 }
 
-void load_reactions(Project &p) {
+void load_reactions(Project &p,ProjectLoadMode mode) {
   if(!p.document.has("audio_reactions")) return;
   auto list=std::get_if<Json::Array>(&p.document.at("audio_reactions").value);if(!list || list->size()>64) bad("/audio_reactions","expected at most 64 mappings");
   if(p.output_count()>65536) throw Error("unavailable_capability","/audio_reactions","control curve exceeds 65536 frames");
@@ -224,7 +224,9 @@ void load_reactions(Project &p) {
     auto attack=real(time(v.at("attack"),"/audio_reactions/attack"))*p.sample_rate,release=real(time(v.at("release"),"/audio_reactions/release"))*p.sample_rate;
     std::filesystem::path cache;
     if(p.document.has("analysis_cache")) {
-      cache=str(p.document.at("analysis_cache"),"/analysis_cache");if(cache.is_absolute()) bad("/analysis_cache","expected project-relative cache directory");cache=p.project_path.parent_path()/cache;
+      const auto relative=std::filesystem::path(str(p.document.at("analysis_cache"),"/analysis_cache"));
+      if (relative.is_absolute()) bad("/analysis_cache","expected project-relative cache directory");
+      if (mode==ProjectLoadMode::regular) cache=p.project_path.parent_path()/relative;
     }
     auto tap=str(v.at("tap"),"/audio_reactions/tap"),name=str(v.at("feature"),"/audio_reactions/feature");
     auto analysis=analyze(p,tap,v.at("analysis"),cache);auto &points=std::get<Json::Array>(analysis.at("points").value);

@@ -36,6 +36,7 @@ The fixture uses the bundled illustrated interview and its synthetic speech.
 Use `--portrait` to also generate a marked slide, its frame artwork and both
 revisions of the framed portrait. It creates `layouts.json` and
 `subtitle-layouts.json` with Landscape and Portrait views of one cut.
+`glossary-layouts.json` uses that cut with a transcript for terminology review.
 
 ```sh
 python3 tests/editor/keynote_fixture.py keynote-review --portrait
@@ -504,8 +505,8 @@ rejected if either resulting half lacks its fade handles. `restore_split` is
 the generated inverse operation, requiring adjacent matching stable IDs and
 contiguous source/timeline ranges.
 
-The command locks `.PROJECT.freej-lock`, rereads the saved revision under that
-lock, validates every operation, and publishes one complete new project via a
+When applying a patch, the command locks `.PROJECT.freej-lock`, rereads the saved
+revision under that lock, validates every operation, and publishes one complete new project via a
 synced sibling temporary file and atomic rename. The persistent lock file must
 remain in place so cooperating writers share one lock across project renames.
 Project symlinks are rejected. Assets are read only. The lock coordinates CLI
@@ -514,7 +515,8 @@ The new project file has private permissions and normalized JSON formatting.
 Atomic visibility does not promise persistence through a filesystem/power loss.
 
 Dry-run returns the predicted new project, conservative half-open affected
-frame/sample ranges and an `inverse` patch without replacing the saved project.
+frame/sample ranges and an `inverse` patch. It creates no project lock or
+analysis cache.
 The same prediction is returned by a successful apply. Revision numbers increase
 by one, including when an inverse restores the previous timeline. Save the
 returned `inverse` as a patch file and apply it against its expected revision.
@@ -645,6 +647,86 @@ role. At 00:00:13, switch between the two layouts to inspect the same cue.
 `validate` reports the layout's `subtitle_style` with its named box and safe
 rectangle. `explain` reports each active cue's `visible`, `box` and
 `painted_bounds`. Hidden captions retain their original source timing and text.
+
+### Correct an individual caption
+
+Run `freej edit validate PROJECT --json` and read `project.revision` and
+`resolved.subtitle_attachments`. Copy the attachment's `id`, `sha256` and
+the cue's `id` into a patch. For example, to hide `srt-1` from the generated
+`keynote-review/subtitle-layouts.json`, copy the digest for
+`keynote-captions` from that report.
+
+```json
+{"format":"freej-edit-patch","version":1,"expected_revision":1,
+ "operations":[{"op":"set_caption","attachment":"keynote-captions","sha256":"<SRT SHA-256>",
+                "cue":"srt-1","text":null,"hidden":true}]}
+```
+
+Save this as `caption.patch.json`. Preview the change in the dry-run
+report, then apply it to the same saved revision.
+
+```sh
+freej edit patch keynote-review/subtitle-layouts.json --patch caption.patch.json --dry-run --json
+freej edit patch keynote-review/subtitle-layouts.json --patch caption.patch.json --json
+```
+
+Set `text` to the replacement string and `hidden` to `false` to show corrected
+text. Each operation sets both fields. To hide an existing correction while
+keeping its text, send that replacement with `hidden: true`. Set `text: null`
+and `hidden: false` to restore the original caption. To undo an edit, apply
+the returned `inverse` to its expected revision.
+
+The change follows the cue across every clip occurrence and layout. The
+saved project stores the change under `caption_overrides` on its attachment.
+`validate` lists the original `cues` alongside any `caption_overrides`.
+`explain` preserves the original `cue` and reports the effective text and
+visibility override in `caption` for an edited occurrence. The SRT stays
+byte-for-byte intact. If a reimport changes the digest, review the new cue
+IDs before creating new edits. To validate the old edits, restore the pinned
+SRT. To attach the reimport, discard or archive the previous overrides and
+confirm each correction against the new cues before reapplying it.
+
+### Review terminology suggestions
+
+Save term rules in the project's `caption_glossary`. Each rule lists its
+preferred `replacement` spelling and its `variants`. For example:
+
+```json
+"caption_glossary": [
+  {"replacement":"BIP SHRINCS","variants":["bib shrink","bib shrinks","lip shrink","lip shrinks",
+    "kip shrink","kip shrinks","nip shrink","nip shrinks"]},
+  {"replacement":"SHRINCS","variants":["shrink","shrinks"]},
+  {"replacement":"ECDSA","variants":["ECBSA"]},
+  {"replacement":"SHA-256","variants":["shard 56"]},
+  {"replacement":"Blockstream Research","variants":["Bloxham Research"]},
+  {"replacement":"SLH-DSA","variants":["SLH DSA","SLHDSA"]}
+]
+```
+
+FreeJ allows up to 32 rules with 1 to 32 variants each. Use 1 to 8
+ASCII letter or digit words per phrase, with an 80-byte limit. Words in
+glossary entries can be separated by spaces or a single ASCII hyphen.
+Caption matching ignores ASCII case and accepts spaces, tabs or a single
+ASCII hyphen between words. Phrases stay on one line. The longest match at
+each starting word wins. A preferred spelling participates in the matching,
+so `SLH-DSA` stays as written and `slh dsa` becomes `SLH-DSA`. FreeJ rejects
+normalized phrases that specify conflicting replacements. Underscores and
+non-ASCII characters count as part of a word, so embedded matches such as
+`shrink` in `Éshrink` are left intact.
+
+```sh
+freej edit suggest-captions keynote-review/glossary-layouts.json --attachment keynote-captions --json
+```
+
+The command is a dry run. The report includes the saved `expected_revision`,
+the original `cue`, and the `before` and `after` text for each suggestion.
+It evaluates the current caption text and preserves its hidden state. Copy
+only the accepted `operation` objects to the `operations` array of a
+`freej-edit-patch` version 1 file. Use the report's `expected_revision`.
+For example, select the correction for `srt-1` and leave out `srt-10` to
+preserve “Shrink the diagram.” Then apply the selection with
+`freej edit patch keynote-review/glossary-layouts.json --patch accepted.json --json`.
+Run `suggest-captions` again to review the remaining cues.
 
 ## Installed effects and timeline controls
 

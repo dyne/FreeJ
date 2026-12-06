@@ -313,6 +313,123 @@ def main():
         assert not list(root.glob(".*.freej-preview-*")) and not list(root.glob(".*.freej-edit-*"))
         assert [hashlib.sha256(a.read_bytes()).hexdigest() for a in assets] == hashes
         passed("failed-preview-cleans-staging-preserves-prior-bundle-and-assets")
+
+        source = root / "captions.srt"
+        srt = ("1\r\n00:00:00,040 --> 00:00:00,080\r\n...\r\n\r\n"
+               "2\r\n00:00:00,080 --> 00:00:00,120\r\n...\r\n\r\n"
+               "3\r\n00:00:00,120 --> 00:00:00,160\r\nfunctions. Please give a\r\n\r\n"
+               "4\r\n00:00:00,160 --> 00:00:00,200\r\nfunctions. Please give a\r\n\r\n"
+               "5\r\n00:00:00,200 --> 00:00:00,240\r\n...\r\n").encode()
+        source.write_bytes(srt)
+        digest = hashlib.sha256(srt).hexdigest()
+        attachment = {"id":"captions","asset":"a","stream":0,"path":source.name,
+                      "sha256":digest,"source_time_base":q(F(1,1000))}
+        sequence = json.loads(normal)
+        sequence["subtitle_attachments"] = [attachment]
+        sequence["clips"].append(clip("again","a","picture",1,5,F(2)))
+        project.write_text(json.dumps(sequence))
+        revision = sequence["revision"]
+        before = project.read_bytes()
+
+        def caption(n, text=None, hidden=False):
+            return {"op":"set_caption","attachment":"captions","sha256":digest,
+                    "cue":f"srt-{n}","text":text,"hidden":hidden}
+
+        def occurrence(frame):
+            item, = call("explain","--frame",frame)["subtitles"]
+            return item
+
+        replacement = "Été à Zürich…"
+        ops = [caption(1,hidden=True),caption(3,hidden=True),caption(2,replacement)]
+        predicted = patch(ops,dry=True)
+        assert project.read_bytes() == before and not predicted["applied"]
+        applied = patch(ops)
+        assert applied["project"] == predicted["project"] == json.loads(project.read_text())
+        assert applied["affected"][0]["before"] == {"text":"...","hidden":False}
+        assert applied["affected"][0]["after"] == {"text":"...","hidden":True}
+        for frame,text in [(1,"..."),(3,"functions. Please give a"),
+                           (50,"..."),(52,"functions. Please give a")]:
+            entry = occurrence(frame)
+            assert entry["cue"]["text"] == text and entry["caption"] == {"text":text,"hidden":True}
+        for frame in [2,51]:
+            entry = occurrence(frame)
+            assert entry["cue"]["text"] == "..." and entry["caption"] == {"text":replacement,"hidden":False}
+        for frame,text in [(4,"functions. Please give a"),(5,"...")]:
+            entry = occurrence(frame)
+            assert entry["cue"]["text"] == text and "caption" not in entry
+        validated = call("validate")["resolved"]["subtitle_attachments"][0]
+        assert [cue["text"] for cue in validated["cues"]] == ["...","...","functions. Please give a","functions. Please give a","..."]
+        assert validated["caption_overrides"]["srt-2"] == {"text":replacement,"hidden":False}
+        assert validated["sha256"] == digest
+        edited = project.read_bytes()
+        patch([caption(4,hidden=True)],expected=revision,error="stale_revision")
+        patch([caption(4,hidden=True),caption(999,hidden=True)],error="invalid_request")
+        assert project.read_bytes() == edited
+        assert source.read_bytes() == srt
+        passed("caption-patch-uses-cue-ID-across-occurrences-and-preserves-original-text")
+
+        inverse(applied)
+        assert "caption_overrides" not in json.loads(project.read_text())["subtitle_attachments"][0]
+        assert all("caption" not in occurrence(n) for n in range(1,6))
+        patch(ops)
+        restored = patch([caption(1),caption(2)])
+        assert "caption" not in occurrence(1) and "caption" not in occurrence(2)
+        inverse(restored)
+        assert occurrence(1)["caption"]["hidden"] and occurrence(2)["caption"]["text"] == replacement
+        passed("caption-restore-and-generated-inverse-preserve-source-cues")
+
+        edited = project.read_bytes()
+        remapped = srt.replace(b"1\r\n",b"999\r\n",1).replace(b"2\r\n00",b"1\r\n00",1)
+        source.write_bytes(remapped)
+        call("validate",error="subtitle_digest_mismatch")
+        project_with_reimport = json.loads(edited)
+        project_with_reimport["subtitle_attachments"][0]["sha256"] = hashlib.sha256(remapped).hexdigest()
+        project.write_text(json.dumps(project_with_reimport))
+        message = call("validate",error="subtitle_digest_mismatch")["error"]
+        assert message["field"].endswith("/caption_overrides/srt-1/sha256")
+        del project_with_reimport["subtitle_attachments"][0]["caption_overrides"]
+        project.write_text(json.dumps(project_with_reimport))
+        remapped_project = project.read_bytes()
+        rejected = patch([caption(1,hidden=True)],error="subtitle_digest_mismatch")["error"]
+        assert rejected["field"] == "/patch/operations/0/sha256"
+        assert occurrence(2)["cue"]["id"] == "srt-1" and "caption" not in occurrence(2)
+        assert project.read_bytes() == remapped_project and source.read_bytes() == remapped
+        passed("caption-edits-reject-reimport-with-reassigned-cue-number")
+
+        terms = root / "terms.srt"
+        term_bytes = (b"1\n00:00:00,040 --> 00:00:00,080\nECBSA.\n\n"
+                      b"2\n00:00:00,080 --> 00:00:00,120\nECBSA.\n\n"
+                      b"3\n00:00:00,120 --> 00:00:00,160\nShrink the diagram.\n")
+        terms.write_bytes(term_bytes)
+        term_digest = hashlib.sha256(term_bytes).hexdigest()
+        project_with_reimport["subtitle_attachments"] = [dict(attachment,path=terms.name,sha256=term_digest)]
+        project_with_reimport["caption_glossary"] = [
+            {"replacement":"ECDSA","variants":["ECBSA"]}, {"replacement":"SHRINCS","variants":["shrink","shrinks"]},
+        ]
+        project.write_text(json.dumps(project_with_reimport))
+        patch([dict(caption(2,hidden=True),sha256=term_digest)])
+        before = project.read_bytes()
+        report = call("suggest-captions","--attachment","captions")
+        choice = {entry["cue"]["id"]:entry["operation"] for entry in report["suggestions"]}
+        assert set(choice) == {"srt-1","srt-2","srt-3"}
+        assert project.read_bytes() == before and terms.read_bytes() == term_bytes
+        selected = [choice["srt-1"],choice["srt-2"]]
+        revision = report["expected_revision"]
+        dry = patch(selected,expected=revision,dry=True)
+        assert project.read_bytes() == before and dry["dry_run"] and not dry["applied"]
+        applied = patch(selected,expected=revision)
+        assert applied["project"] == dry["project"]
+        assert occurrence(1)["caption"] == {"text":"ECDSA.","hidden":False}
+        assert occurrence(2)["caption"] == {"text":"ECDSA.","hidden":True}
+        assert occurrence(3)["cue"]["text"] == "Shrink the diagram." and "caption" not in occurrence(3)
+        saved = project.read_bytes()
+        remaining, = call("suggest-captions","--attachment","captions")["suggestions"]
+        assert remaining["operation"] == choice["srt-3"]
+        patch(selected,expected=revision,error="stale_revision")
+        assert project.read_bytes() == saved and terms.read_bytes() == term_bytes
+        inverse(applied)
+        assert "caption" not in occurrence(1) and occurrence(2)["caption"] == {"text":"ECBSA.","hidden":True}
+        passed("caption-glossary-selection-preserves-declined-and-hidden-cues-and-is-idempotent")
     print(f"PASS edit-audition: {count} cases")
 
 

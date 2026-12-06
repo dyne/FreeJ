@@ -172,6 +172,44 @@ def add_subtitles(directory, project):
         }},
     }
     (directory / "subtitle-layouts.json").write_text(json.dumps(project, indent=2) + "\n")
+    add_caption_glossary(directory, project)
+
+
+def add_caption_glossary(directory, project):
+    examples = [
+        "Bib shrink and bib-shrinks.",
+        "Lip shrinks and lip-shrink.",
+        "kip-shrink and Kip shrinks.",
+        "NIP SHRINKS and NiP - shrink.",
+        "shrink, Shrinks, ECBSA and ecbsa.",
+        "shard 56, ShArD-56 and Bloxham Research.",
+        "bloxham-research, slh dsa, SLHDSA and slh-dsa.",
+        "BIP SHRINCS, SHRINCS, ECDSA, SHA-256, Blockstream Research and SLH-DSA.",
+        "preshrink, shrinkwrap, Éshrink, ECBSAx, shard 560 and Bloxham Researcher.",
+        "Shrink the diagram.",
+        "À Zürich, use (ECBSA).",
+    ]
+    source = directory / "glossary.srt"
+    # Each example occupies 320 ms across the last four source seconds.
+    def clock(offset):
+        return f"01:36:{10 + offset//1000:02},{offset%1000:03}"
+    srt = "\n\n".join(f"{i+1}\n{clock(i*320)} --> {clock((i+1)*320)}\n{text}"
+                        for i, text in enumerate(examples)).encode()
+    source.write_bytes(srt + b"\n")
+    project = copy.deepcopy(project)
+    attachment = project["subtitle_attachments"][0]
+    attachment.pop("caption_overrides", None)
+    attachment.update(path=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+    project["caption_glossary"] = [
+        {"replacement": "BIP SHRINCS", "variants": [f"{prefix} {word}"
+         for prefix in ("bib", "lip", "kip", "nip") for word in ("shrink", "shrinks")]},
+        {"replacement": "SHRINCS", "variants": ["shrink", "shrinks"]},
+        {"replacement": "ECDSA", "variants": ["ECBSA"]},
+        {"replacement": "SHA-256", "variants": ["shard 56"]},
+        {"replacement": "Blockstream Research", "variants": ["Bloxham Research"]},
+        {"replacement": "SLH-DSA", "variants": ["SLH DSA", "SLHDSA"]},
+    ]
+    (directory / "glossary-layouts.json").write_text(json.dumps(project, indent=2) + "\n")
 
 
 if __name__ == "__main__":

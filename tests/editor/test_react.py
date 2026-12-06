@@ -143,6 +143,25 @@ def main():
         mapping={'id':'pulse','target':{'kind':'title','id':'caption','parameter':'scale'},'tap':'source:song','feature':'peak',
             'analysis':settings,'gain':.1,'bias':1,'min':1,'max':1.04,'attack':q(F(0)),'release':q(F(0))}
         doc['audio_reactions']=[mapping];doc['analysis_cache']='reaction-cache'
+        srt = b'1\n00:00:00,040 --> 00:00:00,080\nECBSA.\n'
+        (root/'terms.srt').write_bytes(srt)
+        doc['subtitle_attachments'] = [{'id':'terms','asset':'visual','stream':0,'path':'terms.srt',
+                                        'sha256':hashlib.sha256(srt).hexdigest(),'source_time_base':q(F(1,1000))}]
+        doc['caption_glossary'] = [{'replacement':'ECDSA','variants':['ECBSA']}]
+        suggestion = call('suggest-captions','--attachment','terms')
+        operation, = suggestion['suggestions']
+        assert operation['after'] == 'ECDSA.'
+        clip_patch = root/'caption-edit.json'
+        clip_patch.write_text(json.dumps({'format':'freej-edit-patch','version':1,
+                                         'expected_revision':suggestion['expected_revision'],
+                                         'operations':[operation['operation']]}))
+        before = project.read_bytes()
+        dry = call('patch','--patch',clip_patch,'--dry-run')
+        assert dry['dry_run'] and not dry['applied'] and project.read_bytes() == before
+        assert not (root/'reaction-cache').exists() and not (root/'.project.json.freej-lock').exists()
+        del doc['subtitle_attachments'], doc['caption_glossary']
+        passed('caption-suggestions-and-patch-dry-run-create-no-analysis-cache-or-project-lock')
+
         report=call('validate');control=report['resolved']['audio_reactions'][0]['curve']
         expected=[]
         for n in range(frames):

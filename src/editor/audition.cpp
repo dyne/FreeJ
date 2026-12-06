@@ -51,6 +51,43 @@ const SequenceClip &clip(const Project &p,const std::string &id) {
   auto found=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==id;});
   if(found==p.clips.end()) invalid("/clip","unknown stable clip ID"); return *found;
 }
+Json set_caption(const Project &current,Json &document,const Json &op,const std::string &field,Json::Array &affected) {
+  fields(op,field,{"op","attachment","sha256","cue","text","hidden"});
+  const auto id=str(op.at("attachment"),field+"/attachment");
+  const auto digest=str(op.at("sha256"),field+"/sha256");
+  const auto cue_id=str(op.at("cue"),field+"/cue");
+  const auto *hidden=std::get_if<bool>(&op.at("hidden").value);
+  if (!hidden) invalid(field+"/hidden","expected a boolean");
+  const auto &replacement=op.at("text");
+  if (!replacement.null()) str(replacement,field+"/text");
+  const auto attachment=std::find_if(current.subtitles.begin(),current.subtitles.end(),[&](const auto &entry) {
+    return entry.id==id;
+  });
+  if (attachment==current.subtitles.end())
+    invalid(field+"/attachment","unknown subtitle attachment; inspect with edit validate");
+  if (digest!=attachment->srt.digest)
+    throw Error("subtitle_digest_mismatch",field+"/sha256","patch targets a different SRT; inspect the current digest and cue IDs with edit validate");
+  const auto cue=std::find_if(attachment->srt.cues.begin(),attachment->srt.cues.end(),[&](const auto &entry) {
+    return entry.id==cue_id;
+  });
+  if (cue==attachment->srt.cues.end()) invalid(field+"/cue","unknown cue ID; inspect with edit validate");
+
+  auto &attachments=std::get<Json::Array>(std::get<Json::Object>(document.value).at("subtitle_attachments").value);
+  auto &entry=std::get<Json::Object>(attachments[attachment-current.subtitles.begin()].value);
+  auto &edits=std::get<Json::Object>(entry.try_emplace("caption_overrides",Json::Object{}).first->second.value);
+  auto undo=std::get<Json::Object>(op.value);
+  const auto prior=edits.find(cue_id);
+  undo["text"]=prior==edits.end() ? Json() : prior->second.at("text");
+  undo["hidden"]=prior==edits.end() ? Json(false) : prior->second.at("hidden");
+  if (replacement.null() && !*hidden) edits.erase(cue_id);
+  else edits[cue_id]=Json::Object{{"sha256",digest},{"text",replacement},{"hidden",*hidden}};
+  if (edits.empty()) entry.erase("caption_overrides");
+
+  affected.emplace_back(Json::Object{{"attachment",id},{"sha256",digest},{"cue",cue->json()},
+      {"before",Json::Object{{"text",undo.at("text").null() ? Json(cue->text) : undo.at("text")},{"hidden",undo.at("hidden")}}},
+      {"after",Json::Object{{"text",replacement.null() ? Json(cue->text) : replacement},{"hidden",*hidden}}}});
+  return undo;
+}
 void split_layout_placements(Json &document,const std::string &left,const std::string &right,
     bool restore,const std::string &field) {
   if (!document.has("layouts")) return;
@@ -271,8 +308,10 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
   auto project=std::filesystem::absolute(path);
   if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(project))) invalid("/project","patch requires a regular project without a symlink");
   project=std::filesystem::canonical(project);
-  Lock lock(project);
-  auto current=load_project(project);
+  std::optional<Lock> lock;
+  if (!dry_run) lock.emplace(project);
+  const auto mode=dry_run ? ProjectLoadMode::read_only : ProjectLoadMode::regular;
+  auto current=load_project(project,mode);
   if(!current.sequence) throw Error("unavailable_capability","/project","patch requires a version-2 sequence");
   if(number(current.document.at("revision"),"/revision")!=expected)
     throw Error("stale_revision","/patch/expected_revision","saved revision changed; retry is not applied twice");
@@ -280,7 +319,16 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
   Json::Array inverse,affected;
   for(std::size_t n=0;n<operations->size();++n) {
     const auto &op=(*operations)[n]; const auto f="/patch/operations/"+std::to_string(n);
-    auto name=str(op.at("op"),f+"/op"),id=str(op.at("clip"),f+"/clip");
+    auto name=str(op.at("op"),f+"/op");
+    if (name=="set_caption") {
+      auto undo=set_caption(current,document,op,f,affected);
+      current=load_sequence(document,project,mode);
+      inverse.insert(inverse.begin(),std::move(undo));
+      continue;
+    }
+    if (name!="move" && name!="trim" && name!="split" && name!="restore_split")
+      invalid(f+"/op","expected move, trim, split, generated restore_split or set_caption");
+    auto id=str(op.at("clip"),f+"/clip");
     const auto before=clip(current,id);
     auto &list=std::get<Json::Array>(std::get<Json::Object>(document.value).at("clips").value);
     auto found=std::find_if(list.begin(),list.end(),[&](const auto &v){return str(v.at("id"),f)==id;});
@@ -307,7 +355,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       undo=Json::Object{{"op","restore_split"},{"clip",id},{"right",new_id},{"original",original}};
       list.insert(list.begin()+position+1,std::move(right));
       split_layout_placements(document,id,new_id,false,f);
-    } else if(name=="restore_split") {
+    } else {
       fields(op,f,{"op","clip","right","original"});auto right=str(op.at("right"),f+"/right");
       if(position+1>=list.size() || str(list[position+1].at("id"),f)!=right || str(op.at("original").at("id"),f)!=id)
         invalid(f,"inverse split requires adjacent matching stable IDs");
@@ -322,8 +370,8 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       undo=Json::Object{{"op","split"},{"clip",id},{"time",right_clip.at.json()},{"new_clip",right}};
       list[position]=op.at("original");list.erase(list.begin()+position+1);
       split_layout_placements(document,id,right,true,f);
-    } else invalid(f+"/op","expected move, trim, split or generated restore_split");
-    auto next=load_sequence(document,project);
+    }
+    auto next=load_sequence(document,project,mode);
     const auto &after=clip(next,id);
     if(name=="restore_split") {
       const auto &right=clip(current,str(op.at("right"),f));
@@ -338,12 +386,14 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
     inverse.insert(inverse.begin(),std::move(undo));current=std::move(next);
   }
   std::get<Json::Object>(document.value)["revision"]=expected+1;
-  auto result=load_sequence(document,project);
+  const auto bytes=document.dump()+"\n";
+  if (bytes.size()>4*1024*1024) invalid("/project","patched project exceeds 4 MiB");
+  auto result=load_sequence(document,project,mode);
   Json report=Json::Object{{"ok",true},{"version",1},{"dry_run",dry_run},{"applied",!dry_run},
       {"previous_revision",expected},{"revision",expected+1},{"project",document},{"affected",std::move(affected)},
       {"inverse",Json::Object{{"format","freej-edit-patch"},{"version",1},{"expected_revision",expected+1},{"operations",std::move(inverse)}}},
       {"resolved",result.report().at("resolved")}};
-  if(!dry_run) {PendingProject pending(project);pending.publish(project,document.dump()+"\n");}
+  if(!dry_run) {PendingProject pending(project);pending.publish(project,bytes);}
   return report;
 }
 }

@@ -34,4 +34,4 @@ freej edit preview rough.json --around-end video-1 --proposal choice.json -o alt
 freej edit patch rough.json --patch choice.json --json > applied.json
 ```
 
-Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split and restore_split. To change text, routing or effects with a script, write a new project variant beside the original, keep its asset paths resolvable and validate it before rendering. Inspect affected cuts when composing several changes.
+Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split, restore_split and set_caption. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for cue edits. To change titles, routing or effects with a script, write a new project variant beside the original, keep its asset paths resolvable and validate it before rendering. Inspect affected cuts when composing several changes.

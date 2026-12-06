@@ -61,7 +61,7 @@ void load_subtitles(Project &p,const std::map<std::string,MediaInfo> &assets,std
   for (std::size_t i=0;i<entries->size();++i) {
     const auto &entry=(*entries)[i];
     const auto field="/subtitle_attachments/"+std::to_string(i);
-    fields(entry,field,{"id","asset","stream","path","sha256","source_time_base"});
+    fields(entry,field,{"id","asset","stream","path","sha256","source_time_base"},{"caption_overrides"});
     SubtitleAttachment subtitle;
     subtitle.id=str(entry.at("id"),field+"/id");
     if (!ids.insert(subtitle.id).second) bad(field+"/id","IDs must be globally unique");
@@ -84,7 +84,29 @@ void load_subtitles(Project &p,const std::map<std::string,MediaInfo> &assets,std
       bad(field+"/sha256","expected lowercase SHA-256");
     subtitle.srt=read_srt(p.project_path.parent_path()/subtitle.path,field+"/path");
     if (subtitle.srt.digest!=digest)
-      throw Error("subtitle_digest_mismatch",field+"/sha256","SRT bytes do not match pinned digest");
+      throw Error("subtitle_digest_mismatch",field+"/sha256","SRT bytes do not match pinned digest; restore the pinned file or review the reimport");
+    if (entry.has("caption_overrides")) {
+      const auto overrides_field=field+"/caption_overrides";
+      const auto *overrides=std::get_if<Json::Object>(&entry.at("caption_overrides").value);
+      if (!overrides || overrides->size()>256) bad(overrides_field,"expected an object with at most 256 cue IDs");
+      for (const auto &[id,edit]:*overrides) {
+        const auto edit_field=overrides_field+"/"+id;
+        fields(edit,edit_field,{"sha256","text","hidden"});
+        if (str(edit.at("sha256"),edit_field+"/sha256")!=digest)
+          throw Error("subtitle_digest_mismatch",edit_field+"/sha256","caption edit belongs to an earlier SRT; restore that SRT or review the cue IDs before reapplying");
+        if (std::none_of(subtitle.srt.cues.begin(),subtitle.srt.cues.end(),[&](const auto &cue){return cue.id==id;}))
+          bad(edit_field,"unknown cue ID; inspect the pinned SRT with edit import-srt");
+        const auto *hidden=std::get_if<bool>(&edit.at("hidden").value);
+        if (!hidden) bad(edit_field+"/hidden","expected a boolean");
+        CaptionOverride change{std::nullopt,*hidden};
+        if (!edit.at("text").null()) {
+          change.text=str(edit.at("text"),edit_field+"/text");
+          if (change.text->size()>16384) throw Error("text_overflow",edit_field+"/text","caption exceeds 16384 UTF-8 bytes");
+        }
+        if (!change.text && !change.hidden) bad(edit_field,"omit an unedited cue from caption_overrides");
+        subtitle.caption_overrides.emplace(id,std::move(change));
+      }
+    }
     p.subtitles.push_back(std::move(subtitle));
   }
 }
@@ -94,8 +116,13 @@ Json subtitle_report(const Project &p) {
   for (const auto &subtitle:p.subtitles) {
     Json::Array cues;
     for (const auto &cue:subtitle.srt.cues) cues.push_back(cue.json());
-    entries.emplace_back(Json::Object{{"id",subtitle.id},{"path",subtitle.path},{"sha256",subtitle.srt.digest},
-        {"source",subtitle.source_json()},{"source_time_base",srt_time_base.json()},{"cues",std::move(cues)}});
+    Json::Object edits;
+    for (const auto &[id,edit]:subtitle.caption_overrides)
+      edits.emplace(id,Json::Object{{"text",edit.text ? Json(*edit.text) : Json()},{"hidden",edit.hidden}});
+    Json::Object report{{"id",subtitle.id},{"path",subtitle.path},{"sha256",subtitle.srt.digest},
+        {"source",subtitle.source_json()},{"source_time_base",srt_time_base.json()},{"cues",std::move(cues)}};
+    if (!edits.empty()) report.emplace("caption_overrides",std::move(edits));
+    entries.emplace_back(std::move(report));
   }
   return entries;
 }
@@ -465,13 +492,14 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
   return found==placements.end() ? full_canvas : found->second;
 }
 
-Project load_sequence(Json doc,const std::filesystem::path &path) {
+Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
-      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","effects","audio_reactions","analysis_cache"});
+      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
   const auto &d=p.document;
+  if (d.has("caption_glossary")) p.caption_glossary=load_caption_glossary(d.at("caption_glossary"));
   std::set<std::string> ids;
   auto id=[&](const Json &v,const std::string &field) {
     auto s=str(v,field); if (!ids.insert(s).second) bad(field,"IDs must be globally unique"); return s;
@@ -604,7 +632,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   p.width=p.layout().width;
   p.height=p.layout().height;
   load_effects(p);
-  load_reactions(p);
+  load_reactions(p,mode);
   return p;
 }
 
