@@ -431,6 +431,192 @@ void large_contour_scene() {
     std::puts("PASS large contours: 32769-wide and 32769-tall canvases");
 }
 
+void path_scene() {
+    Context context;
+    auto *screen = attach_screen(context);
+    evaluate(context, R"JS(
+        var drawing = new GeometryLayer(96, 64);
+        if (!add_layer(drawing)) throw Error("register path canvas");
+        function resetPathCanvas() {
+            drawing.color(0, 0, 0, 0);
+            drawing.clear();
+            drawing.color(18, 52, 86);
+        }
+        function expectPoint(point, x, y) {
+            if (!point || Math.hypot(point[0] - x, point[1] - y) > 1e-10)
+                throw Error("unexpected path point: " + point + " expected " + [x, y]);
+        }
+        function expectPathError(call) {
+            try { call(); } catch (error) {
+                if (error instanceof Error) return;
+                throw error;
+            }
+            throw Error("expected a catchable path error");
+        }
+
+        var empty = drawing.path();
+        if (empty.closePath().pointAt(0.5) !== null) throw Error("empty path point");
+        var anchor = drawing.path().moveTo(4.25, 4.5).moveTo(6.5, 6.25);
+        anchor.lineTo(6.5, 6.25).closePath();
+        expectPoint(anchor.pointAt(0), 6.5, 6.25);
+        expectPoint(anchor.pointAt(1), 6.5, 6.25);
+        var elbow = drawing.path().moveTo(2, 4).lineTo(32, 4)
+            .lineTo(32, 4).lineTo(32, 14);
+        expectPoint(elbow.pointAt(-2), 2, 4);
+        expectPoint(elbow.pointAt(0.5), 22, 4);
+        expectPoint(elbow.pointAt(0.75), 32, 4);
+        expectPoint(elbow.pointAt(2), 32, 14);
+        elbow.pointAt(0.5)[0] = 67;
+        expectPoint(elbow.pointAt(0.5), 22, 4);
+        resetPathCanvas();
+        drawing.stroke(empty);
+        drawing.stroke(anchor);
+        drawing.stroke(elbow, {end: 0});
+        drawing.stroke(elbow, {end: -1});
+    )JS", "neutral paths and distance-weighted elbow");
+    auto *layer = dynamic_cast<GeoLayer *>(screen->layers.begin());
+    require(layer && screen->layers.len() == 1, "find the JS path canvas");
+    auto canvas = [&] { return static_cast<const uint32_t *>(layer->feed()); };
+    auto at = [](const uint32_t *pixels, int x, int y) { return pixels[96 * y + x]; };
+    constexpr int pixel_count = 96 * 64;
+    const uint32_t ink = pixel(18, 52, 86);
+    const uint32_t other_ink = pixel(0xe2, 0x33, 0x44);
+    const uint32_t *pixels = canvas();
+    require(std::none_of(pixels, pixels + pixel_count, [](uint32_t p) { return p != 0; }),
+            "empty, move-only and zero-progress strokes leave all pixels blank");
+
+    evaluate(context, "drawing.stroke(elbow, {end: 0.5});", "forward elbow reveal");
+    pixels = canvas();
+    const std::vector<uint32_t> halfway(pixels, pixels + pixel_count);
+    require(at(pixels, 2, 4) == ink && at(pixels, 22, 4) == ink && at(pixels, 23, 4) == 0 &&
+            at(pixels, 32, 5) == 0, "half distance ends exactly at the forward tip");
+    evaluate(context, "resetPathCanvas(); drawing.stroke(elbow, {end: 2});", "full elbow reveal");
+    pixels = canvas();
+    require(at(pixels, 32, 14) == ink && at(pixels, 31, 14) == 0, "clamped full elbow endpoint");
+    evaluate(context, "resetPathCanvas(); drawing.stroke(elbow, {end: 0.5});", "reverse elbow reveal");
+    require(std::equal(halfway.begin(), halfway.end(), canvas()), "reverse scrub reproduces the forward pixels");
+
+    evaluate(context, R"JS(
+        resetPathCanvas();
+        drawing.stroke(elbow, {end: 0.5, offset: [1.5, 13.25]});
+        drawing.stroke(elbow, {end: 0.5, offset: [40, 13], color: 0xe23344ff});
+        expectPoint(elbow.pointAt(0.5), 22, 4);
+    )JS", "one path and two offsets");
+    pixels = canvas();
+    require(at(pixels, 24, 17) == ink && at(pixels, 25, 17) == 0 &&
+            at(pixels, 62, 17) == other_ink && at(pixels, 63, 17) == 0 &&
+            at(pixels, 22, 4) == 0, "translation applies before rounding and only affects painting");
+
+    evaluate(context, R"JS(
+        var gap = drawing.path().moveTo(2, 22).lineTo(9, 22)
+            .moveTo(25, 34).lineTo(43, 34).moveTo(90, 62);
+        expectPoint(gap.pointAt(7 / 25), 9, 22);
+        expectPoint(gap.pointAt(9 / 25), 27, 34);
+        expectPoint(gap.pointAt(1), 43, 34);
+        resetPathCanvas();
+        drawing.stroke(gap, {end: 7 / 25});
+    )JS", "exact disjoint breakpoint");
+    pixels = canvas();
+    require(at(pixels, 9, 22) == ink && at(pixels, 25, 34) == 0,
+            "exact disjoint break paints only the preceding contour");
+    evaluate(context, "resetPathCanvas(); drawing.stroke(gap, {end: 9/25});", "second contour reveal");
+    pixels = canvas();
+    require(at(pixels, 9, 22) == ink && at(pixels, 17, 28) == 0 && at(pixels, 25, 34) == ink &&
+            at(pixels, 27, 34) == ink && at(pixels, 28, 34) == 0, "subpaths never paint across their gap");
+
+    evaluate(context, R"JS(
+        elbow.lineTo(62, 14);
+        expectPoint(elbow.pointAt(0.5), 32, 9);
+        resetPathCanvas();
+        drawing.stroke(elbow, {end: 0.5});
+    )JS", "path mutation updates measured distance");
+    pixels = canvas();
+    require(at(pixels, 32, 9) == ink && at(pixels, 32, 10) == 0, "mutation changes the measured raster tip");
+
+    evaluate(context, R"JS(
+        const controls = [[5, 27], [12, 55], [85, 6], [82, 48]];
+        var curve = drawing.path().moveTo(...controls[0])
+            .bezierCurveTo(...controls[1], ...controls[2], ...controls[3]);
+        function referenceCubic(control) {
+            const samples = [[...control[0], 0]];
+            for (let i = 1; i <= 32768; ++i) {
+                const t = i / 32768, u = 1 - t;
+                const weights = [u*u*u, 3*u*u*t, 3*u*t*t, t*t*t];
+                const x = control.reduce((sum, pair, j) => sum + pair[0] * weights[j], 0);
+                const y = control.reduce((sum, pair, j) => sum + pair[1] * weights[j], 0);
+                const prev = samples[i - 1];
+                samples.push([x, y, prev[2] + Math.hypot(x - prev[0], y - prev[1])]);
+            }
+            return function (progress) {
+                const distance = progress * samples[samples.length - 1][2];
+                const i = samples.findIndex(point => point[2] >= distance);
+                if (i === 0) return samples[0];
+                const prev = samples[i - 1], next = samples[i];
+                const t = (distance - prev[2]) / (next[2] - prev[2]);
+                return [prev[0] + t * (next[0] - prev[0]), prev[1] + t * (next[1] - prev[1])];
+            };
+        }
+        const curveReference = referenceCubic(controls);
+        var curveTip;
+        function scrubCurve(progress) {
+            resetPathCanvas();
+            drawing.stroke(curve, {end: progress});
+            curveTip = curve.pointAt(progress);
+            const reference = curveReference(progress);
+            if (Math.hypot(curveTip[0] - reference[0], curveTip[1] - reference[1]) > 1)
+                throw Error("cubic distance error at " + progress + ": " + curveTip + " vs " + reference);
+        }
+        expectPoint(curve.pointAt(0), 5, 27);
+        expectPoint(curve.pointAt(1), 82, 48);
+    )JS", "independent high-resolution cubic reference");
+    const int steps[] = {10, 25, 50, 75, 90, 100, 90, 75, 50, 25, 10};
+    for (int step : steps) {
+        evaluate(context, "scrubCurve(" + std::to_string(step) + "/100);", "scrub cubic by distance");
+        pixels = canvas();
+        const std::vector<uint32_t> before(pixels, pixels + pixel_count);
+        evaluate(context, "drawing.pixel(Math.round(curveTip[0]), Math.round(curveTip[1]), 0xe23344ff);",
+                 "identify the rounded pointAt pixel");
+        pixels = canvas();
+        require(std::count(pixels, pixels + pixel_count, other_ink) == 1,
+                "pointAt identifies one visible raster pixel");
+        const auto tip = std::find(pixels, pixels + pixel_count, other_ink);
+        require(before[tip - pixels] == ink, "the rendered curve reaches rounded pointAt during both scrub directions");
+    }
+
+    evaluate(context, R"JS(
+        resetPathCanvas();
+        drawing.pixel(0, 0);
+        const outOfRange = drawing.path().moveTo(2, 2).lineTo(12, 2).lineTo(32767, 4);
+        expectPathError(() => drawing.stroke(outOfRange, {offset: [1, 0]}));
+        expectPathError(() => drawing.stroke(elbow, {end: NaN}));
+        expectPathError(() => drawing.stroke(elbow, {end: Infinity}));
+        expectPathError(() => drawing.stroke(elbow, {offset: [, 0]}));
+        expectPathError(() => drawing.stroke(elbow, {offset: [0, NaN]}));
+        expectPathError(() => drawing.stroke(elbow, {color: "red"}));
+        expectPathError(() => drawing.stroke(Object.create(elbow)));
+        expectPathError(() => elbow.pointAt(-Infinity));
+        expectPathError(() => elbow.pointAt.call({}, 0.5));
+        expectPathError(() => empty.lineTo(0, 0));
+        expectPathError(() => elbow.bezierCurveTo(0, 0, 1, 1, 2, 32768));
+        expectPoint(elbow.pointAt(1), 62, 14);
+
+        const full = drawing.path().moveTo(0, 0);
+        for (let i = 0; i < 65535; ++i) full.lineTo(1 + i % 2, 0);
+        expectPathError(() => full.bezierCurveTo(5, 9, 20, 7, 30, 1));
+        expectPoint(full.pointAt(1), 1, 0);
+        full.lineTo(3, 0);
+        expectPathError(() => full.lineTo(4, 0));
+        expectPoint(full.pointAt(1), 3, 0);
+    )JS", "path validation and bounded mutation");
+    pixels = canvas();
+    require(pixels[0] == ink &&
+            std::none_of(pixels + 1, pixels + pixel_count, [](uint32_t p) { return p != 0; }),
+            "rejected path operations preserve the entire canvas");
+    evaluate(context, "drawing.stroke(elbow);", "valid stroke after rejected options");
+    require(at(canvas(), 62, 14) == ink, "stroke recovers after validation errors");
+    std::puts("PASS distance paths: neutral, elbow, gap, offsets, mutation, 11 cubic tips and validation");
+}
+
 #ifdef WITH_TEXTLAYER
 void settle_text(ViewPort &screen) {
     for (Layer *layer = screen.layers.begin(); layer; layer = static_cast<Layer *>(layer->next)) {
@@ -1725,6 +1911,7 @@ int main(int argc, char **argv) {
             scene();
             contour_scene();
             large_contour_scene();
+            path_scene();
             return EXIT_SUCCESS;
         }
         if (argc == 3 && std::string(argv[1]) == "scroller")

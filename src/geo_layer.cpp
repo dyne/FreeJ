@@ -24,6 +24,7 @@
 #include <jutils.h>
 #include <context.h>
 #include <geo_layer.h>
+#include <cmath>
 #include <cstring>
 #include <SDL_gfxPrimitives.h>
 #include "sdl_pixels.h"
@@ -325,6 +326,41 @@ int GeoLayer::polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {
       error("error in %s", __PRETTY_FUNCTION__);
       return -1;
     }
+  }
+  return 0;
+}
+
+int GeoLayer::stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t col) {
+  if (!(progress >= 0.0 && progress <= 1.0))
+    return -1;
+  const auto &segments = path.segments();
+  if (progress == 0.0 || segments.empty())
+    return 0;
+
+  const auto tip = path.sample(progress);
+  const auto end_at = [&](std::size_t i) { return i == tip.segment ? tip.point : segments[i].to; };
+  const auto fits_raster = [&](GeoPath::Point point) {
+    const double x = point.x + offset.x;
+    const double y = point.y + offset.y;
+    return x >= GeoPath::min_coordinate && x <= GeoPath::max_coordinate &&
+           y >= GeoPath::min_coordinate && y <= GeoPath::max_coordinate;
+  };
+  for (std::size_t i = 0; i <= tip.segment; ++i) {
+    if (!fits_raster(segments[i].from) || !fits_raster(end_at(i)))
+      return -1;
+  }
+
+  std::lock_guard<std::mutex> lock(drawing_mutex_);
+  if (!surf)
+    return -1;
+  for (std::size_t i = 0; i <= tip.segment; ++i) {
+    const auto from = segments[i].from;
+    const auto to = end_at(i);
+    if (lineColor(surf, static_cast<int16_t>(std::lround(from.x + offset.x)),
+                  static_cast<int16_t>(std::lround(from.y + offset.y)),
+                  static_cast<int16_t>(std::lround(to.x + offset.x)),
+                  static_cast<int16_t>(std::lround(to.y + offset.y)), col) < 0)
+      return -1;
   }
   return 0;
 }

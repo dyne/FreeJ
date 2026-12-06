@@ -68,6 +68,51 @@ curve and pixel rounding. The points define one curve of degree `n - 1`.
 Argument errors throw a catchable JavaScript error before changing any
 pixels. A native drawing failure also raises a script error.
 
+### GeometryLayer distance paths
+
+`layer.path()` makes an empty path that can be reused across frames and on
+other GeometryLayers. It is available in builds with or without Cairo.
+The path methods `moveTo(x, y)`, `lineTo(x, y)`,
+`bezierCurveTo(c1x, c1y, c2x, c2y, x, y)`, and `closePath()` return the
+path. Use `moveTo` before the first line or cubic. Each move starts a new
+subpath without adding distance. Closing adds the straight edge back to its
+anchor and leaves the pen there. Closing an empty path is a no-op.
+
+Path coordinates are finite numbers in [−32768, 32767] in layer-local
+pixels and can have fractional parts. `path.pointAt(p)` returns a fresh
+`[x, y]` pair at fraction `p` of the total measured distance. Progress
+must be finite and is clamped to [0, 1]. Zero-length segments and moves
+consume no distance. A path with no drawn segments returns its latest
+anchor, or `null` if it is empty. On paths with distance, the exact break
+between disjoint subpaths returns the preceding endpoint. Position zero
+starts at the first positive-length segment and position one reaches the
+last, regardless of unused anchors.
+
+`layer.stroke(path[, options])` draws the same measured prefix. The
+optional fields are `end` (defaults to 1, with the same progress rules),
+`color` (packed numeric `0xRRGGBBAA`, defaults to the current layer color),
+and `offset` (a dense two-element array, defaults to `[0, 0]`). Offset
+coordinates have the same limits as path coordinates. The translated prefix
+must also fit the same range. Stroke rounds each translated endpoint to the
+nearest pixel, with half values rounded away from zero, then clips to the
+canvas. For an in-bounds positive reveal tip, this paints the nearest pixel
+to `pointAt(end) + offset`. Zero progress and paths without any positive
+length paint nothing. Stroke adds marks to the current canvas. Clear the
+layer before redrawing to scrub backward.
+
+Cubics are approximated by straight segments at subpixel precision. The
+measured segments and their cumulative distances are retained as the path
+is extended, so sampling and stroke use the same approximation on each
+frame. A path holds up to 65,536 measured segments. An invalid argument or a
+cubic exceeding the flattening budget raises a catchable error before
+changing the path or canvas.
+
+```javascript
+const route = layer.path().moveTo(10, 10).lineTo(40, 10).lineTo(40, 20);
+layer.stroke(route, {end: 0.5});
+const tip = route.pointAt(0.5); // [30, 10]
+```
+
 ### Promise checkpoints
 
 FreeJ takes a checkpoint after the outer script evaluation and on frame

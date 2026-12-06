@@ -65,31 +65,35 @@ function layoutTransition(viewport, box, options = {}) {
 
 // Draw into a dedicated transparent GeometryLayer. Progress 0..1 walks the
 // perimeter clockwise at constant distance per unit of progress.
-function traceLayoutBorder(layer, progress, {color = [193, 224, 120], spark = true} = {}) {
-    if (!Number.isFinite(progress)) throw new TypeError("expected finite border progress");
-    const w = layer.w, h = layer.h;
-    layer.color(0, 0, 0, 0);
-    layer.clear();
-    if (progress <= 0 || w < 5 || h < 5) return;
-    const points = [[2,2], [w-3,2], [w-3,h-3], [2,h-3], [2,2]];
-    const perimeter = 2*(w+h-10);
-    if (!perimeter) return;
-    let remaining = Math.min(1, progress)*perimeter;
-    let head = points[0];
-    layer.color(...color, 255);
-    for (let i=1; i<points.length && remaining>0; ++i) {
-        const [ax,ay] = points[i-1], [bx,by] = points[i];
-        const length = Math.abs(bx-ax) + Math.abs(by-ay);
-        if (!length) continue;
-        const t = Math.min(1, remaining/length);
-        head = [Math.round(ax+(bx-ax)*t), Math.round(ay+(by-ay)*t)];
-        layer.line(ax,ay,...head);
-        remaining -= length;
-    }
-    if (spark && progress < 1) {
-        layer.color(...color, 140);
-        layer.circle_fill(...head, 2);
-        layer.color(255,255,255,255);
-        layer.pixel(...head);
-    }
-}
+var traceLayoutBorder = (() => {
+    const borders = new WeakMap();
+    return function traceLayoutBorder(layer, progress, {color = [193, 224, 120], spark = true} = {}) {
+        if (!Number.isFinite(progress)) throw new TypeError("expected finite border progress");
+        const w = layer.w, h = layer.h;
+        layer.color(0, 0, 0, 0);
+        layer.clear();
+
+        let border = borders.get(layer);
+        if (border && (border.w !== w || border.h !== h)) {
+            borders.delete(layer);
+            border = undefined;
+        }
+        if (progress <= 0 || w < 5 || h < 5 || (w === 5 && h === 5)) return;
+        if (!border) {
+            const path = layer.path().moveTo(2, 2).lineTo(w-3, 2)
+                .lineTo(w-3, h-3).lineTo(2, h-3).closePath();
+            border = {w, h, path};
+            borders.set(layer, border);
+        }
+
+        layer.color(...color, 255);
+        layer.stroke(border.path, {end:progress});
+        if (spark && progress < 1) {
+            const head = border.path.pointAt(progress).map(Math.round);
+            layer.color(...color, 140);
+            layer.circle_fill(...head, 2);
+            layer.color(255, 255, 255, 255);
+            layer.pixel(...head);
+        }
+    };
+})();

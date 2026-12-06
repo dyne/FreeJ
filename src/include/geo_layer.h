@@ -26,6 +26,7 @@
 #include <vector>
 #include <SDL3/SDL.h>
 
+#include <geo_path.h>
 #include <layer.h>
 
 #include <factory.h>
@@ -119,6 +120,7 @@ class GeoLayer: public Layer {
 		  { return trigon_fill(x1, y1, x2, y2, x3, y3, color); }
   
   int polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col);
+  int stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t col);
   int polygon(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col);
   int polygon(int16_t *vx, int16_t *vy, int num_vertex)
   		{ return polygon(vx, vy, num_vertex, color); }

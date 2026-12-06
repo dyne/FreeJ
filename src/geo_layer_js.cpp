@@ -23,12 +23,18 @@
 #include <jsparser_data.h>
 #include <config.h>
 #include <geo_layer.h>
+#include <algorithm>
 #include <cmath>
 #include <js/PropertyDescriptor.h>
 #include <limits>
 #include <new>
 
 DECLARE_CLASS("GeometryLayer", geometry_layer_class);
+
+namespace {
+JS(geometry_layer_path);
+JS(geometry_layer_stroke);
+}
 
 ////////////////////////////////
 // Geometry Layer methods
@@ -59,6 +65,8 @@ JSFunctionSpec geometry_layer_methods[] = {
   JS_FN("polygon", (js_method<geometry_layer_polygon, &geometry_layer_class>), 1, 0),
   JS_FN("polygon_fill", (js_method<geometry_layer_polygon_fill, &geometry_layer_class>), 1, 0),
   JS_FN("bezier", (js_method<geometry_layer_bezier, &geometry_layer_class>), 2, 0),
+  JS_FN("path", (js_method<geometry_layer_path, &geometry_layer_class>), 0, 0),
+  JS_FN("stroke", (js_method<geometry_layer_stroke, &geometry_layer_class>), 1, 0),
   JS_FS_END
 };
 
@@ -590,6 +598,174 @@ bool draw_contour(JSContext *cx, GeoLayer &layer, unsigned argc,
     return false;
   if ((layer.*draw)(contour.x.data(), contour.y.data(), int(contour.x.size()), color) < 0)
     JS_ERROR("could not draw contour");
+  return true;
+}
+
+void finalize_path(JS::GCContext *, JSObject *object) {
+  delete JS::GetMaybePtrFromReservedSlot<GeoPath>(object, 0);
+}
+
+const JSClassOps path_class_ops = {
+  nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, finalize_path,
+  nullptr, nullptr, nullptr
+};
+const JSClass path_class = {
+  "GeometryPath", JSCLASS_HAS_RESERVED_SLOTS(1), &path_class_ops
+};
+
+GeoPath *path_value(JSObject *object) {
+  return JS::GetClass(object) == &path_class
+    ? JS::GetMaybePtrFromReservedSlot<GeoPath>(object, 0) : nullptr;
+}
+
+bool read_path_point(JSContext *cx, JS::HandleValue x, JS::HandleValue y,
+                     GeoPath::Point &point) {
+  if (!js_get_double(cx, x, point.x) || !js_get_double(cx, y, point.y))
+    return false;
+  if (point.x < GeoPath::min_coordinate || point.x > GeoPath::max_coordinate ||
+      point.y < GeoPath::min_coordinate || point.y > GeoPath::max_coordinate)
+    JS_ERROR("path coordinates must be within the signed 16-bit range");
+  return true;
+}
+
+bool read_path_offset(JSContext *cx, JS::HandleValue value, GeoPath::Point &offset) {
+  uint32_t length;
+  if (!array_length(cx, value, length))
+    return false;
+  if (length != 2)
+    JS_ERROR("stroke offset must contain exactly two coordinates");
+  JS::RootedObject array(cx, &value.toObject());
+  JS::RootedValue x(cx), y(cx);
+  return contour_element(cx, array, 0, &x) && contour_element(cx, array, 1, &y) &&
+         read_path_point(cx, x, y, offset);
+}
+
+template<typename Change>
+bool update_path(JSContext *cx, JS::HandleObject object, JS::MutableHandleValue result,
+                 Change change) {
+  auto *path = path_value(object);
+  if (!path)
+    JS_ERROR("expected a GeometryLayer path receiver");
+  try {
+    if (!change(*path)) {
+      if (!path->has_anchor())
+        JS_ERROR("use moveTo to start a contour");
+      JS_ERROR("path exceeds the flattening budget");
+    }
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+  result.setObject(*object);
+  return true;
+}
+
+JS(path_move_to) {
+  JS_CHECK_ARGC(2);
+  GeoPath::Point point;
+  return read_path_point(cx, argv[0], argv[1], point) &&
+         update_path(cx, obj, rval, [point](GeoPath &path) {
+           path.move_to(point);
+           return true;
+         });
+}
+
+JS(path_line_to) {
+  JS_CHECK_ARGC(2);
+  GeoPath::Point point;
+  return read_path_point(cx, argv[0], argv[1], point) &&
+         update_path(cx, obj, rval, [point](GeoPath &path) { return path.line_to(point); });
+}
+
+JS(path_bezier_curve_to) {
+  JS_CHECK_ARGC(6);
+  GeoPath::Point control1, control2, end;
+  return read_path_point(cx, argv[0], argv[1], control1) &&
+         read_path_point(cx, argv[2], argv[3], control2) &&
+         read_path_point(cx, argv[4], argv[5], end) &&
+         update_path(cx, obj, rval, [=](GeoPath &path) {
+           return path.cubic_to(control1, control2, end);
+         });
+}
+
+JS(path_close) {
+  return update_path(cx, obj, rval, [](GeoPath &path) { return path.close(); });
+}
+
+JS(path_point_at) {
+  JS_CHECK_ARGC(1);
+  const auto *path = path_value(obj);
+  if (!path)
+    JS_ERROR("expected a GeometryLayer path receiver");
+  double progress;
+  if (!js_get_double(cx, argv[0], progress))
+    return false;
+  const auto point = path->point_at(std::clamp(progress, 0.0, 1.0));
+  if (!point) {
+    rval.setNull();
+    return true;
+  }
+  JS::RootedValueArray<2> coordinates(cx);
+  coordinates[0].setDouble(point->x);
+  coordinates[1].setDouble(point->y);
+  JS::RootedObject array(cx, JS::NewArrayObject(cx, coordinates));
+  if (!array)
+    return false;
+  rval.setObject(*array);
+  return true;
+}
+
+const JSFunctionSpec path_methods[] = {
+  JS_FN("moveTo", js_method<path_move_to>, 2, 0),
+  JS_FN("lineTo", js_method<path_line_to>, 2, 0),
+  JS_FN("bezierCurveTo", js_method<path_bezier_curve_to>, 6, 0),
+  JS_FN("closePath", js_method<path_close>, 0, 0),
+  JS_FN("pointAt", js_method<path_point_at>, 1, 0),
+  JS_FS_END
+};
+
+JS(geometry_layer_path) {
+  JS::RootedObject object(cx, JS_NewObject(cx, &path_class));
+  if (!object || !JS_DefineFunctions(cx, object, path_methods))
+    return false;
+  auto *path = new (std::nothrow) GeoPath;
+  if (!path) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+  JS::SetReservedSlot(object, 0, JS::PrivateValue(path));
+  rval.setObject(*object);
+  return true;
+}
+
+JS(geometry_layer_stroke) {
+  JS_CHECK_ARGC(1);
+  const auto *path = argv[0].isObject() ? path_value(&argv[0].toObject()) : nullptr;
+  if (!path)
+    JS_ERROR("expected a GeometryLayer path");
+
+  double progress = 1.0;
+  GeoPath::Point offset{0.0, 0.0};
+  JS::RootedValue color(cx);
+  if (argc > 1 && !argv[1].isUndefined()) {
+    if (!argv[1].isObject())
+      JS_ERROR("expected a stroke options object");
+    JS::RootedObject options(cx, &argv[1].toObject());
+    JS::RootedValue end(cx), translation(cx);
+    if (!JS_GetProperty(cx, options, "end", &end) ||
+        (!end.isUndefined() && !js_get_double(cx, end, progress)) ||
+        !JS_GetProperty(cx, options, "offset", &translation) ||
+        (!translation.isUndefined() && !read_path_offset(cx, translation, offset)) ||
+        !JS_GetProperty(cx, options, "color", &color))
+      return false;
+    if (!color.isUndefined() && !color.isNumber())
+      JS_ERROR("expected a packed numeric color");
+  }
+
+  GET_LAYER(GeoLayer);
+  const uint32_t ink = color.isUndefined() ? lay->get_color() : JS::ToUint32(color.toNumber());
+  if (lay->stroke(*path, std::clamp(progress, 0.0, 1.0), offset, ink) < 0)
+    JS_ERROR("could not stroke path");
   return true;
 }
 
