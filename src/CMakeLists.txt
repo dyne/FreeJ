@@ -15,7 +15,11 @@ file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/editor-schemas.inc" CONTENT "@edito
 
 add_library(freej_editor OBJECT ../lib/clay/clay.c editor/layout.cpp editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/title_design.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp)
+target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp
+    editor/local_write.cpp editor/review_notes.cpp)
+file(RELATIVE_PATH freej_editor_font "${CMAKE_INSTALL_FULL_BINDIR}"
+    "${CMAKE_INSTALL_FULL_DOCDIR}/editor/layouts/DejaVuSans.ttf")
+set_property(SOURCE editor/play.cpp APPEND PROPERTY COMPILE_DEFINITIONS FREEJ_EDITOR_FONT="${freej_editor_font}")
 target_include_directories(freej_editor PRIVATE "${PROJECT_BINARY_DIR}" include)
 target_link_libraries(freej_editor PRIVATE freej_dependencies)
 

@@ -55,6 +55,18 @@ without video. Press Space to pause or resume, Left to go back five seconds,
 Right to advance one frame while paused, or Q to close. Reopen the project
 after saving a revision to review the new edit.
 
+To capture feedback, pause on the frame and choose **Add note** or press N.
+Type the comment and choose **Save note** or press Enter. The confirmation
+identifies the note and the loaded revision. List notes with
+`freej edit notes PROJECT --json`, or read one with
+`freej edit note PROJECT --id note-1 --json`. Copy `PROJECT.notes.json`
+with the project and its assets when handing off the review.
+
+Open the note with `freej edit play PROJECT --note note-1`. The paused window
+shows its original revision and position beside the current review context.
+If the original layout or occurrence is unavailable, inspect the returned
+choices and supply `--layout NAME` or `--frame N` as appropriate.
+
 For a long talk, use `freej edit play rough.json --layout Portrait --start
 00:29:52 --timings` to review the closing seconds. The player reads the
 needed audio range. The timing report includes source validation, first

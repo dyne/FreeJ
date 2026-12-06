@@ -1,12 +1,11 @@
 #include "render.h"
+#include "local_write.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
 #include <set>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <linux/fs.h>
 #include <unistd.h>
@@ -157,39 +156,6 @@ std::string bmp(const freej_engine::Frame &frame) {
   }
   return bytes;
 }
-struct Lock {
-  int fd=-1;
-  explicit Lock(const std::filesystem::path &project) {
-    auto path=project.parent_path()/("."+project.filename().string()+".freej-lock");
-    fd=::open(path.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
-    if(fd<0) io("open project lock");
-    struct stat status{};
-    if(fstat(fd,&status)<0 || !S_ISREG(status.st_mode)) {::close(fd);fd=-1;invalid("/project","lock must be a regular file");}
-    if(flock(fd,LOCK_EX)<0) {auto saved=errno;::close(fd);fd=-1;errno=saved;io("lock project");}
-  }
-  ~Lock() {if(fd>=0) ::close(fd);}
-};
-struct PendingProject {
-  std::filesystem::path path;
-  int fd=-1;
-  explicit PendingProject(const std::filesystem::path &project) {
-    auto text=(project.parent_path()/("."+project.filename().string()+".freej-edit-XXXXXX")).string();
-    std::vector<char> name(text.begin(),text.end());name.push_back(0);
-    fd=mkstemp(name.data());if(fd<0) io("create pending project");path=name.data();
-  }
-  ~PendingProject() {if(fd>=0) ::close(fd);if(!path.empty()) ::unlink(path.c_str());}
-  void publish(const std::filesystem::path &project,const std::string &text) {
-    std::size_t offset=0;
-    while(offset<text.size()) {
-      auto n=::write(fd,text.data()+offset,text.size()-offset);
-      if(n<0 && errno==EINTR) continue;
-      if(n<=0) io("write pending project");offset+=std::size_t(n);
-    }
-    if(::fsync(fd)<0) io("sync pending project");
-    auto handle=fd;fd=-1;if(::close(handle)<0) io("close pending project");
-    if(::rename(path.c_str(),project.c_str())<0) io("publish project revision");path.clear();
-  }
-};
 }
 
 Json preview(const Project &p,const std::filesystem::path &output,const std::string &cut,std::int64_t context,
@@ -308,8 +274,8 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
   auto project=std::filesystem::absolute(path);
   if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(project))) invalid("/project","patch requires a regular project without a symlink");
   project=std::filesystem::canonical(project);
-  std::optional<Lock> lock;
-  if (!dry_run) lock.emplace(project);
+  std::optional<LocalWriteLock> lock;
+  if (!dry_run) lock.emplace(project,"/project","/output","project");
   const auto mode=dry_run ? ProjectLoadMode::read_only : ProjectLoadMode::regular;
   auto current=load_project(project,mode);
   if(!current.sequence) throw Error("unavailable_capability","/project","patch requires a version-2 sequence");
@@ -393,7 +359,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       {"previous_revision",expected},{"revision",expected+1},{"project",document},{"affected",std::move(affected)},
       {"inverse",Json::Object{{"format","freej-edit-patch"},{"version",1},{"expected_revision",expected+1},{"operations",std::move(inverse)}}},
       {"resolved",result.report().at("resolved")}};
-  if(!dry_run) {PendingProject pending(project);pending.publish(project,bytes);}
+  if(!dry_run) publish_local_file(project,bytes,"/output","project revision");
   return report;
 }
 }

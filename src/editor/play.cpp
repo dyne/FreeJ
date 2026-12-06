@@ -2,12 +2,16 @@
 #include "play_profile.h"
 #include "mix.h"
 #include "render.h"
+#include "review_notes.h"
 #include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <optional>
+#include <string_view>
 
 namespace freej_edit {
 namespace {
@@ -39,28 +43,115 @@ void check(bool ok,const char *operation) {
 template<typename T,void (*destroy)(T *)>
 using Handle=std::unique_ptr<T,decltype(destroy)>;
 
+struct NoteDraft {
+  Json position;
+  std::string text, composition, error;
+  std::size_t caret=0;
+
+  std::size_t previous() const {
+    auto index=caret;
+    if (index) {
+      do { --index; } while (index && (std::uint8_t(text[index])&0xc0)==0x80);
+    }
+    return index;
+  }
+  std::size_t next() const {
+    auto index=caret;
+    if (index<text.size()) {
+      do { ++index; } while (index<text.size() && (std::uint8_t(text[index])&0xc0)==0x80);
+    }
+    return index;
+  }
+  void insert(std::string_view input) {
+    if (input.size()>review_note_text_limit-text.size()) {
+      error="Note is limited to 4096 UTF-8 bytes";
+      return;
+    }
+    text.insert(caret,input);
+    caret+=input.size();
+    composition.clear();
+    error.clear();
+  }
+  void edit(SDL_Keycode key) {
+    switch (key) {
+      case SDLK_LEFT: caret=previous(); break;
+      case SDLK_RIGHT: caret=next(); break;
+      case SDLK_HOME: caret=0; break;
+      case SDLK_END: caret=text.size(); break;
+      case SDLK_BACKSPACE: {
+        const auto start=previous();
+        text.erase(start,caret-start);
+        caret=start;
+        error.clear();
+        break;
+      }
+      case SDLK_DELETE: text.erase(caret,next()-caret); error.clear(); break;
+    }
+  }
+};
+
+struct NoteFont {
+  bool initialized=TTF_Init();
+  Handle<TTF_Font,TTF_CloseFont> font{nullptr,TTF_CloseFont};
+
+  explicit NoteFont(const SequenceLayout &layout) {
+    if (!initialized) return;
+    if (const auto *base=SDL_GetBasePath()) {
+      const auto path=std::filesystem::path(base)/FREEJ_EDITOR_FONT;
+      font.reset(TTF_OpenFont(path.c_str(),15));
+    }
+    if (!font) font.reset(TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",15));
+    if (!font && !layout.titles.empty()) font.reset(TTF_OpenFont(layout.titles.front().font.c_str(),15));
+  }
+  ~NoteFont() {
+    font.reset();
+    if (initialized) TTF_Quit();
+  }
+};
+
+constexpr SDL_Color review_ink{242,246,251,255};
+constexpr SDL_Color review_focus{139,217,207,255};
+
+struct ReturnedNote {
+  std::size_t layout;
+  std::int64_t frame;
+  std::string heading,original,source,comment;
+};
+
+std::string visible_prefix(const std::string &text,std::size_t limit) {
+  if (text.size()<=limit) return text;
+  auto end=limit-3;
+  while (end && (std::uint8_t(text[end])&0xc0)==0x80) --end;
+  return text.substr(0,end)+"...";
+}
+
 struct Devices {
   Handle<SDL_Window,SDL_DestroyWindow> window{nullptr,SDL_DestroyWindow};
   Handle<SDL_Renderer,SDL_DestroyRenderer> renderer{nullptr,SDL_DestroyRenderer};
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
   Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
-  std::string name_line,sequence_line,source_line;
+  std::string name_line,sequence_line,source_line,title,note_status;
   const bool named,switchable;
-  bool focused=false,hovered=false,pressed=false;
+  bool focused=false,hovered=false,pressed=false,paused=false;
+  bool note_focused=false,note_pressed=false;
+  bool show_returned_note=false;
+  std::optional<NoteDraft> draft;
+  std::optional<NoteFont> note_font;
+  std::optional<ReturnedNote> returned_note;
   int width=0,height=0;
-  const int footer;
-  SDL_FRect switch_button{};
+  const int footer,min_width;
+  SDL_FRect switch_button{},note_button{},save_button{},cancel_button{};
 
   Devices(const Project &p,const SequenceLayout &layout)
-    :named(!layout.id.empty()),switchable(p.layouts.size()>1),footer(named ? 72 : 40) {
+    :named(!layout.id.empty()),switchable(p.layouts.size()>1),footer(named ? 72 : 40),
+      min_width(switchable ? 460 : named ? 240 : 190) {
     SDL_Rect desktop{};
     check(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&desktop),"get desktop dimensions");
     const double scale=std::min({1.,desktop.w*0.9/layout.width,(desktop.h*0.9-footer)/layout.height});
-    const int min_width=switchable ? 460 : named ? 240 : 190;
     window.reset(SDL_CreateWindow("FreeJ",std::max(min_width,int(layout.width*scale)),
                                   std::max(1,int(layout.height*scale))+footer,SDL_WINDOW_RESIZABLE));
     check(bool(window),"open review window");
-    if (named) check(SDL_SetWindowMinimumSize(window.get(),min_width,footer+32),"set review window minimum size");
+    if (named) set_note_window_minimum(false);
     renderer.reset(SDL_CreateRenderer(window.get(),nullptr));
     check(bool(renderer),"create renderer");
     if (p.audio_channels) {
@@ -69,11 +160,21 @@ struct Devices {
       check(bool(audio),"open audio playback device");
     }
   }
+  void set_note_window_minimum(bool editing) {
+    const auto min_w=editing ? std::max(min_width,240) : (named ? min_width : 0);
+    const auto min_h=editing ? footer+136 : (named ? footer+32 : 0);
+    check(SDL_SetWindowMinimumSize(window.get(),min_w,min_h),"set review window minimum size");
+  }
   void show(const Frame &picture,const std::string &label,const std::string &name,
-      std::string sequence,std::string source) {
+      std::string sequence,std::string source,bool is_paused,bool show_note) {
     name_line=name;
     sequence_line=std::move(sequence);
     source_line=std::move(source);
+    title=label;
+    paused=is_paused;
+    show_returned_note=show_note;
+    note_status.clear();
+    if (!paused) note_focused=false;
     if (width!=int(picture.layout.width) || height!=int(picture.layout.height)) {
       width=int(picture.layout.width);
       height=int(picture.layout.height);
@@ -81,8 +182,18 @@ struct Devices {
       check(bool(texture),"create preview texture");
     }
     check(SDL_UpdateTexture(texture.get(),nullptr,picture.pixels.data(),picture.layout.stride_bytes),"upload composite");
+    refresh();
+  }
+  void refresh() {
     redraw();
+    auto label=title;
+    if (show_returned_note) label+=" | "+returned_note->heading+" | "+returned_note->original+" | "+returned_note->source;
+    if (draft) label+=draft->error.empty() ? " | Add note" : " | Add note | "+draft->error;
+    else if (!note_status.empty()) label+=" | "+note_status;
     check(SDL_SetWindowTitle(window.get(),label.c_str()),"set review timecode");
+  }
+  void color(SDL_Color color) {
+    check(SDL_SetRenderDrawColor(renderer.get(),color.r,color.g,color.b,color.a),"set review color");
   }
   void text(float x,float y,float scale,const std::string &value) {
     auto *r=renderer.get();
@@ -105,7 +216,7 @@ struct Devices {
     const auto fill=pressed ? SDL_Color{58,87,98,255} : hovered ? SDL_Color{45,67,81,255} : SDL_Color{36,52,66,255};
     check(SDL_SetRenderDrawColor(r,fill.r,fill.g,fill.b,fill.a) && SDL_RenderFillRect(r,&switch_button),
         "draw layout switch");
-    const auto border=focused ? SDL_Color{139,217,207,255} : SDL_Color{104,127,144,255};
+    const auto border=focused ? review_focus : SDL_Color{104,127,144,255};
     check(SDL_SetRenderDrawColor(r,border.r,border.g,border.b,border.a) && SDL_RenderRect(r,&switch_button),
         "draw layout switch border");
     if (focused) {
@@ -116,11 +227,106 @@ struct Devices {
     text(switch_button.x+12,switch_button.y+11,1.25f,"Switch layout (L)");
   }
   bool hits_switch(SDL_Event event) const {
-    if (!switchable) return false;
+    return switchable && hits(event,switch_button);
+  }
+  bool hits(SDL_Event event,const SDL_FRect &button) const {
     check(SDL_ConvertEventToRenderCoordinates(renderer.get(),&event),"read layout switch pointer");
     const SDL_FPoint point=event.type==SDL_EVENT_MOUSE_MOTION ? SDL_FPoint{event.motion.x,event.motion.y} :
         SDL_FPoint{event.button.x,event.button.y};
-    return SDL_PointInRectFloat(&point,&switch_button);
+    return SDL_PointInRectFloat(&point,&button);
+  }
+  void button(const SDL_FRect &rect,const std::string &label,bool focus=false) {
+    auto *r=renderer.get();
+    color({36,52,66,255});
+    check(SDL_RenderFillRect(r,&rect),"draw review button");
+    color(focus ? review_focus : SDL_Color{104,127,144,255});
+    check(SDL_RenderRect(r,&rect),"draw review button border");
+    color(review_ink);
+    text(rect.x+8,rect.y+(rect.h-8)/2,1,label);
+  }
+  float note_text(const std::string &value,std::size_t caret,const SDL_Rect &bounds) {
+    auto *r=renderer.get();
+    if (value.empty()) return float(bounds.x);
+    auto *font=note_font->font.get();
+    if (font) {
+      const auto prefix=value.substr(0,caret);
+      int prefix_width=0;
+      if (!prefix.empty()) check(TTF_GetStringSize(font,prefix.data(),prefix.size(),&prefix_width,nullptr),"measure note caret");
+      Handle<SDL_Surface,SDL_DestroySurface> glyphs{
+        TTF_RenderText_Blended(font,value.data(),value.size(),review_ink),SDL_DestroySurface};
+      check(bool(glyphs),"render note text");
+      Handle<SDL_Texture,SDL_DestroyTexture> ink{SDL_CreateTextureFromSurface(r,glyphs.get()),SDL_DestroyTexture};
+      const auto offset=std::max(0,prefix_width-bounds.w+2);
+      const SDL_FRect dest{float(bounds.x-offset),float(bounds.y+(bounds.h-glyphs->h)/2),
+          float(glyphs->w),float(glyphs->h)};
+      check(ink && SDL_RenderTexture(r,ink.get(),nullptr,&dest),"draw note text");
+      return float(bounds.x+prefix_width-offset);
+    }
+    std::string ascii;
+    std::size_t before=0;
+    const char *from=value.data();
+    auto remaining=value.size();
+    while (remaining) {
+      if (value.size()-remaining<caret) ++before;
+      auto code=SDL_StepUTF8(&from,&remaining);
+      ascii+=code>=32 && code<127 ? char(code) : '?';
+    }
+    const auto prefix_width=int(before*8);
+    const auto offset=std::max(0,prefix_width-bounds.w+2);
+    text(bounds.x-offset,bounds.y+(bounds.h-8)/2,1,ascii);
+    return float(bounds.x+prefix_width-offset);
+  }
+  void draw_note_editor(int width,float picture_bottom) {
+    auto *r=renderer.get();
+    const float w=std::min(width-16,560);
+    const float x=(width-w)/2;
+    const float y=std::max(0.f,picture_bottom-132);
+    const SDL_FRect panel{x,y,w,124};
+    color({21,31,43,255});
+    check(SDL_RenderFillRect(r,&panel),"draw note editor");
+    color({104,127,144,255});
+    check(SDL_RenderRect(r,&panel),"draw note editor border");
+    color(review_ink);
+    text(x+12,y+10,1.25f,"Add note");
+    const SDL_FRect field{x+12,y+28,w-24,30};
+    color({10,18,28,255});
+    check(SDL_RenderFillRect(r,&field),"draw note input");
+    color(review_focus);
+    check(SDL_RenderRect(r,&field),"draw note input focus");
+    const SDL_Rect inset{int(field.x)+6,int(field.y)+2,int(field.w)-12,int(field.h)-4};
+    check(SDL_SetRenderClipRect(r,&inset),"clip note input");
+    auto value=draft->text;
+    value.insert(draft->caret,draft->composition);
+    color(review_ink);
+    const auto caret=note_text(value,draft->caret+draft->composition.size(),inset);
+    color(review_focus);
+    check(SDL_RenderLine(r,caret,field.y+6,caret,field.y+24) && SDL_SetRenderClipRect(r,nullptr),"draw note caret");
+    if (!draft->error.empty()) {
+      color({255,204,175,255});
+      const auto columns=std::size_t((w-24)/8);
+      auto message=draft->error;
+      if (message.size()>columns) message=message.substr(0,columns-3)+"...";
+      text(x+12,y+64,1,message);
+    }
+    save_button={x+12,y+84,96,26};
+    cancel_button={x+116,y+84,88,26};
+    button(save_button,"Save note");
+    button(cancel_button,"Cancel");
+  }
+  void draw_returned_note(int w,float panel_y,float area) {
+    auto *r=renderer.get();
+    const SDL_FRect panel{0,panel_y,float(w),area-panel_y};
+    color({30,43,56,255});
+    check(SDL_RenderFillRect(r,&panel),"draw review note");
+    const auto columns=std::size_t(std::max(4,(w-24)/8));
+    color(review_focus);
+    text(12,panel_y+9,1,visible_prefix(returned_note->heading,columns));
+    color(review_ink);
+    text(12,panel_y+25,1,visible_prefix(returned_note->original,columns));
+    const SDL_Rect comment{12,int(panel_y)+38,std::max(1,w-24),22};
+    check(SDL_SetRenderClipRect(r,&comment),"clip review note");
+    note_text(visible_prefix(returned_note->comment,columns*2),0,comment);
+    check(SDL_SetRenderClipRect(r,nullptr),"reset review note clip");
   }
   void redraw() {
     if (!texture) return;
@@ -128,16 +334,31 @@ struct Devices {
     int w,h;
     check(SDL_GetRenderOutputSize(r,&w,&h),"read window size");
     float area=std::max(1,h-footer);
-    float scale=std::min(float(w)/width,area/height);
-    SDL_FRect image{(w-width*scale)/2,(area-height*scale)/2,width*scale,height*scale};
+    const auto picture_bottom=show_returned_note ? std::max(1.f,area-64) : area;
+    float scale=std::min(float(w)/width,picture_bottom/height);
+    SDL_FRect image{(w-width*scale)/2,(picture_bottom-height*scale)/2,width*scale,height*scale};
     check(SDL_SetRenderDrawColor(r,0,0,0,255) && SDL_RenderClear(r) && SDL_RenderTexture(r,texture.get(),nullptr,&image),
         "draw composite");
     if (named) draw_layout_footer(w,area);
     else {
       check(SDL_SetRenderDrawColor(r,255,255,255,255)
-          && SDL_RenderDebugText(r,5,area+3,name_line.c_str())
+          && SDL_RenderDebugText(r,5,area+3,paused ? name_line.substr(0,std::max(1,(w-128)/8)).c_str() : name_line.c_str())
           && SDL_RenderDebugText(r,5,area+15,sequence_line.c_str())
           && SDL_RenderDebugText(r,5,area+27,source_line.c_str()),"draw review footer");
+    }
+    if (paused) {
+      note_button=named ? SDL_FRect{float(w-126),area+55,114,15} :
+          SDL_FRect{float(w-122),area+2,114,14};
+      button(note_button,"Add note (N)",note_focused);
+    }
+    if (show_returned_note) draw_returned_note(w,picture_bottom,area);
+    if (draft) draw_note_editor(w,area);
+    else if (!note_status.empty()) {
+      const SDL_FRect strip{0,std::max(0.f,picture_bottom-22),float(w),22};
+      color({21,31,43,255});
+      check(SDL_RenderFillRect(r,&strip),"draw note confirmation");
+      color(review_ink);
+      text(8,strip.y+7,1,note_status);
     }
     check(SDL_RenderPresent(r),"present composite");
   }
@@ -162,6 +383,10 @@ public:
         do {
           if (event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
           if (event.type==SDL_EVENT_WINDOW_EXPOSED || event.type==SDL_EVENT_WINDOW_RESIZED) devices_.redraw();
+          if (devices_.draft) {
+            edit_note(event);
+            continue;
+          }
           if (devices_.switchable && event.type==SDL_EVENT_MOUSE_MOTION) {
             const bool hovered=devices_.hits_switch(event);
             if (hovered!=devices_.hovered) { devices_.hovered=hovered; devices_.redraw(); }
@@ -170,9 +395,14 @@ public:
             devices_.hovered=false;
             devices_.redraw();
           }
-          if (devices_.switchable && event.type==SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button==SDL_BUTTON_LEFT) {
+          if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button==SDL_BUTTON_LEFT) {
             devices_.pressed=devices_.focused=devices_.hits_switch(event);
+            devices_.note_pressed=devices_.note_focused=paused_ && devices_.hits(event,devices_.note_button);
             devices_.redraw();
+          }
+          if (devices_.note_pressed && event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
+            devices_.note_pressed=false;
+            if (paused_ && devices_.hits(event,devices_.note_button)) begin_note();
           }
           if (devices_.pressed && event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
             devices_.pressed=false;
@@ -183,13 +413,17 @@ public:
           switch (event.key.key) {
             case SDLK_ESCAPE: case SDLK_Q: return;
             case SDLK_TAB:
-              if (devices_.switchable) { devices_.focused=!devices_.focused; devices_.redraw(); }
+              focus_next();
               break;
             case SDLK_L:
               if (devices_.switchable) switch_layout();
               break;
             case SDLK_RETURN: case SDLK_KP_ENTER:
-              if (devices_.focused) switch_layout();
+              if (devices_.note_focused && paused_) begin_note();
+              else if (devices_.focused) switch_layout();
+              break;
+            case SDLK_N:
+              if (paused_) begin_note();
               break;
             case SDLK_SPACE:
               if (paused_) locate(ended_ ? 0 : current_->request.frame,false);
@@ -216,6 +450,67 @@ public:
   }
 
 private:
+  void focus_next() {
+    if (devices_.note_focused) devices_.note_focused=false;
+    else if (devices_.focused) {
+      devices_.focused=false;
+      devices_.note_focused=paused_;
+    } else if (devices_.switchable) devices_.focused=true;
+    else devices_.note_focused=paused_;
+    devices_.redraw();
+  }
+  void begin_note() {
+    const auto &layout=p_.layouts[layout_];
+    if (!devices_.note_font) devices_.note_font.emplace(layout);
+    auto position=review_position(p_,layout,current_->request,review_revision(p_));
+    devices_.set_note_window_minimum(true);
+    check(SDL_StartTextInput(devices_.window.get()),"start note input");
+    devices_.note_status.clear();
+    devices_.draft.emplace(NoteDraft{std::move(position),{},{},{},0});
+    devices_.refresh();
+  }
+  void finish_note(std::string status={}) {
+    devices_.draft.reset();
+    devices_.note_status=std::move(status);
+    check(SDL_StopTextInput(devices_.window.get()),"stop note input");
+    devices_.set_note_window_minimum(false);
+    devices_.refresh();
+  }
+  void save_note() {
+    auto &draft=*devices_.draft;
+    if (!draft.composition.empty()) return;
+    std::string id;
+    try {
+      id=append_review_note(p_.project_path,draft.position,draft.text);
+    } catch (const Error &error) {
+      draft.error=error.message;
+      devices_.refresh();
+      return;
+    }
+    finish_note("Saved "+id+" (rev "+draft.position.at("revision").at("number").dump()+")");
+  }
+  void edit_note(const SDL_Event &event) {
+    auto &draft=*devices_.draft;
+    if (event.type==SDL_EVENT_TEXT_INPUT) {
+      draft.insert(event.text.text);
+    } else if (event.type==SDL_EVENT_TEXT_EDITING) {
+      draft.composition=event.edit.text;
+    } else if (event.type==SDL_EVENT_KEY_DOWN) {
+      switch (event.key.key) {
+        case SDLK_ESCAPE: finish_note(); return;
+        case SDLK_RETURN: case SDLK_KP_ENTER:
+          if (!event.key.repeat) save_note();
+          return;
+        default:
+          if (draft.composition.empty()) draft.edit(event.key.key);
+      }
+    } else if (event.type==SDL_EVENT_MOUSE_BUTTON_UP && event.button.button==SDL_BUTTON_LEFT) {
+      if (devices_.hits(event,devices_.save_button)) save_note();
+      else if (devices_.hits(event,devices_.cancel_button)) finish_note();
+      return;
+    } else return;
+    devices_.refresh();
+  }
   std::unique_ptr<CompositionClock> picture_clock() const {
     const auto &layout=p_.layouts[layout_];
     CompositionOptions options;
@@ -238,17 +533,16 @@ private:
     const auto &name=layout.id.empty() ? project : layout.id;
     std::string label=name+" | Sequence "+timecode(t);
     // Clip order is compositor order. The uppermost active video is the review reference.
-    auto clip=std::find_if(p_.clips.rbegin(),p_.clips.rend(),[&](const auto &c) {
-      return c.kind=="video" && c.active_at(t);
-    });
     std::string source="--";
-    if (clip!=p_.clips.rend()) {
+    if (const auto *clip=review_video_clip(p_,t)) {
       source=timecode(clip->source_time(t));
       label+=" | "+clip->id+" source "+source;
     }
     else label+=" | No video clip";
     if (paused_) label+=ended_ ? " | End" : " | Paused";
-    devices_.show(*current_->views.front(),label,name,"Sequence "+timecode(t),"Source   "+source);
+    const auto &note=devices_.returned_note;
+    const bool show_note=note && paused_ && note->frame==current_->request.frame && note->layout==layout_;
+    devices_.show(*current_->views.front(),label,name,"Sequence "+timecode(t),"Source   "+source,paused_,show_note);
     if (timings_ && paused_) std::cerr<<label<<'\n';
   }
   void reset_audio() {
@@ -339,20 +633,34 @@ private:
 };
 }
 
-void play_command(int argc,char **argv) {
+int play_command(int argc,char **argv) {
   auto opened=Clock::now();
   if (argc<3) throw Error("invalid_request","/project","play requires a saved sequence");
   std::optional<Rational> start,stop;
-  std::optional<std::string> layout_id;
+  std::optional<std::string> layout_id,note_id;
+  std::optional<std::int64_t> frame_override;
   bool timings=false;
   for (int i=3;i<argc;++i) {
     std::string arg=argv[i];
     if (arg=="--start" && !start && i+1<argc) start=parse_time(argv[++i]);
     else if (arg=="--pause-at" && !stop && i+1<argc) stop=parse_time(argv[++i]);
     else if (arg=="--layout" && !layout_id && i+1<argc) layout_id=argv[++i];
+    else if (arg=="--note" && !note_id && i+1<argc) {
+      note_id=argv[++i];
+      if (note_id->empty()) throw Error("invalid_request","/note","expected a review note ID");
+    } else if (arg=="--frame" && !frame_override && i+1<argc) {
+      std::string_view value=argv[++i];
+      std::int64_t frame=0;
+      const auto parsed=std::from_chars(value.data(),value.data()+value.size(),frame);
+      if (parsed.ec!=std::errc() || parsed.ptr!=value.data()+value.size() || frame<0)
+        throw Error("invalid_request","/frame","expected a nonnegative frame number");
+      frame_override=frame;
+    }
     else if (arg=="--timings" && !timings) timings=true;
     else throw Error("invalid_request","/arguments","unknown, incomplete or repeated play option: "+arg);
   }
+  if ((note_id && (start || stop)) || (frame_override && !note_id))
+    throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
   PlayProfile profile(timings);
   auto p=[&] {
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
@@ -361,7 +669,7 @@ void play_command(int argc,char **argv) {
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
   auto selected=p.default_layout;
-  if (layout_id) {
+  if (layout_id && !note_id) {
     auto found=std::find_if(p.layouts.begin(),p.layouts.end(),[&](const auto &layout) {
       return !layout.id.empty() && layout.id==*layout_id;
     });
@@ -373,16 +681,45 @@ void play_command(int argc,char **argv) {
     auto pos=t*p.cadence;
     return pos.num/pos.den;
   };
-  auto begin=frame(start.value_or(Rational()));
+  std::int64_t begin=0;
   std::optional<std::int64_t> pause;
-  if (stop) {
-    if (*stop<start.value_or(Rational())) throw Error("invalid_request","/pause-at","pause precedes start");
-    pause=frame(*stop);
+  std::optional<ReturnedNote> returned;
+  if (note_id) {
+    const auto note=read_review_note(p.project_path,*note_id);
+    const auto revision=review_revision(p);
+    auto target=locate_review_note(p,note,revision,layout_id,frame_override);
+    if (!target.frame) {
+      std::cout<<Json(Json::Object{{"ok",false},{"note",note},{"current_revision",revision},
+          {"error",std::move(target.issue)}}).dump()<<'\n';
+      return 2;
+    }
+    selected=target.layout;
+    begin=*target.frame;
+    pause=begin;
+    const auto &original=note.at("position");
+    const auto &label=original.at("layout").null() ? original.at("sequence") : original.at("layout");
+    const auto &source=original.at("source_time");
+    returned=ReturnedNote{selected,begin,*note_id+" | "+target.status+" | Revision "+revision.at("number").dump(),
+        "Original "+std::get<std::string>(label.value)+" | Sequence "+timecode(review_note_time(original.at("sequence_time")))+
+            " | rev "+original.at("revision").at("number").dump(),
+        "Source "+(source.null() ? "--" : timecode(review_note_time(source))),
+        std::get<std::string>(note.at("text").value)};
+  } else {
+    begin=frame(start.value_or(Rational()));
+    if (stop) {
+      if (*stop<start.value_or(Rational())) throw Error("invalid_request","/pause-at","pause precedes start");
+      pause=frame(*stop);
+    }
   }
   auto flags=SDL_INIT_VIDEO|(p.audio_channels ? SDL_INIT_AUDIO : 0u);
   check(SDL_InitSubSystem(flags),"initialize preview devices");
   struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
   Devices devices(p,p.layouts[selected]);
+  if (returned) {
+    devices.note_font.emplace(p.layouts[selected]);
+    devices.returned_note=std::move(returned);
+  }
   Player(p,devices,selected,pause,timings).run(begin,opened,loaded);
+  return 0;
 }
 }
