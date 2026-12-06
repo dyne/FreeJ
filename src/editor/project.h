@@ -41,18 +41,45 @@ struct SequenceClip {
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
   bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
 };
+struct SubtitleCue {
+  std::string id, text;
+  Rational begin, end;
+  Json json() const;
+};
+inline const Rational srt_time_base{1,1000};
+struct SrtFile {
+  std::string digest;
+  std::vector<SubtitleCue> cues;
+};
+struct SubtitleAttachment {
+  std::string id, path, asset, source_digest;
+  int stream=0;
+  SrtFile srt;
+  Json source_json() const;
+};
 struct OutputFrame {
   std::int64_t index=0, source_index=0, first_sample=0, end_sample=0;
   Rational begin, end, source_time;
+};
+struct TextBounds {
+  int left, top, right, bottom;
 };
 struct Title {
   std::string id,text,font,digest;
   Rational begin,end;
   int x=0,y=0,width=0,height=0;
   int anchor_x=0,anchor_y=0; // 0=start, 1=center, 2=end along the safe area
+  TextBounds ink{}, safe{};
   std::vector<std::uint32_t> pixels;
   Json metadata;
   std::map<std::string,Automation> controls;
+};
+struct SubtitleStyle {
+  SequenceBox box;
+  TextBounds safe_area;
+  int x, y;
+  std::string role;
+  std::vector<std::vector<Title>> rasters; // One raster per attachment and source cue.
 };
 struct VideoPlacement {
   std::optional<SequenceBox> box;
@@ -64,6 +91,7 @@ struct SequenceLayout {
   std::shared_ptr<const SequenceScene> scene;
   std::map<std::string,VideoPlacement> placements;
   std::vector<Title> titles;
+  std::optional<SubtitleStyle> subtitles;
   const VideoPlacement &placement(const SequenceClip &clip) const;
 };
 struct Project {
@@ -72,6 +100,7 @@ struct Project {
   std::size_t default_layout=0;
   int audio_channels=0;
   std::vector<SequenceClip> clips;
+  std::vector<SubtitleAttachment> subtitles;
   std::vector<Effect> effects;
   std::vector<AudioTrack> audio_tracks;
   double master_gain=1;
@@ -99,6 +128,11 @@ void load_titles(const Project &project,SequenceLayout &layout,const Json *place
     std::size_t &total_pixels);
 Json title_report(const SequenceLayout &layout);
 Json title_explain(const SequenceLayout &layout,Rational time);
+void load_subtitle_style(const Project &project,SequenceLayout &layout,SequenceBox box,const std::string &role,
+    const std::string &field,std::size_t &total_pixels);
+Json subtitle_style_report(const SequenceLayout &layout);
+Json subtitle_explain(const Project &project,const SequenceLayout &layout,Rational tick);
+SrtFile read_srt(const std::filesystem::path &path,const std::string &field);
 Json import_srt(const std::filesystem::path &path);
 Json edit_capabilities();
 void load_effects(Project &project);

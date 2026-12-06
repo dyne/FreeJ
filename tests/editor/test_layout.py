@@ -151,9 +151,19 @@ quit();
     for w, h, top, stage_height in ((1920, 1080, 0, 1080), (1080, 1920, 620, 608)):
         stage = {"id": "stage", "width": w, "height": stage_height}
         children = [{"id": "upper", "height": top}, stage] if top else [stage]
+        if top:
+            children += [{"id":"lower","height":692},
+                         {"id":"caption-region","width":1080,"height":520,
+                          "overlay":{"anchor":"top-left","x":0,"y":1400,"z":1}}]
         scene = {"width": w, "height": h, "root": {"id": "frame", "children": children}}
-        measured = headless(directory, scene)["boxes"]["stage"]
+        boxes = headless(directory, scene)["boxes"]
+        measured = boxes["stage"]
         assert [measured[key] for key in ("x", "y", "width", "height")] == [0, top, w, stage_height]
+        if top:
+            captions = boxes["caption-region"]
+            assert [captions[k] for k in ("x","y","width","height")] == [0,1400,1080,520]
+            assert measured["y"]+measured["height"] < captions["y"]
+    print("PASS portrait Clay subtitle box begins below the slide")
     # A higher z wins even when declared first. Check the straight-alpha result.
     layers = {"width": 2, "height": 2, "root": {"id": "page", "children": [
         {"id": "blue", "width": 1, "height": 1, "background": "#0000ff80", "overlay": {"z": 2}},
