@@ -145,3 +145,28 @@ Use a new PNG filename. Omit `-o` for the geometry report alone. Inspect the
 width, height, x, y and rendered line count under `boxes[id]`. Compare both
 formats at delivery size. Check faces after a cover crop, the longest label
 at the narrowest measure, and lower-third contrast over actual footage.
+
+### Place live layers in Clay boxes
+
+Use `measure_layout(scene).boxes` when you only need positions and sizes.
+Attach each visual layer to the screen, then call `layer.place(box, fit)`.
+A movie keeps playing and a generator keeps drawing into the assigned box.
+The default `contain` centers the whole frame. Use `cover` for a centered crop
+or `stretch` to fill both axes. The named boxes returned by
+`ImageLayer.layout(scene).boxes` work the same way.
+
+```javascript
+const slots = measure_layout({width:get_width(), height:get_height(),
+    root:{id:"stage", direction:"row", children:[
+        {id:"interview", height:"grow"}, {id:"art", width:160, height:"grow"}
+    ]}}).boxes;
+add_layer(movie);
+add_layer(generator);
+movie.place(slots.interview, "cover");
+generator.place(slots.art);
+```
+
+Add layers in back-to-front order for overlays. Clay chooses the rectangles,
+and the screen's layer stack determines which live source is on top. Recompute
+and reapply the boxes when the viewport or design changes. Call
+`layer.place(null)` to return to its ordinary positioning.

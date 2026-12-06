@@ -11,7 +11,7 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
-install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js editor-demo/layouts/README.md
+install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js editor-demo/layouts/live-layout.js editor-demo/layouts/README.md
     images/freej-at-piksel2005.jpg images/dyne-at-wintercamp.jpg
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"

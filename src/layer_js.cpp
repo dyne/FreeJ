@@ -23,6 +23,7 @@
 #include <callbacks_js.h>
 #include <jsparser_data.h>
 #include <layer.h>
+#include <cmath>
 //#include <fps.h>
 #include <blitter.h>
 
@@ -45,6 +46,7 @@ JSFunctionSpec layer_methods[] = {
     JS_FN("rem_filter", (js_method<layer_rem_filter, &layer_class>), 1, 0),
     JS_FN("rotate", (js_method<layer_rotate, &layer_class>), 1, 0),
     JS_FN("zoom", (js_method<layer_zoom, &layer_class>), 2, 0),
+    JS_FN("place", (js_method<layer_place, &layer_class>), 1, 0),
     JS_FN("fit", (js_method<layer_fit, &layer_class>), 0, 0),
     JS_FS_END
 };
@@ -378,6 +380,41 @@ JS(layer_stop) {
   lay->active = false;
   lay->stop();
 
+  return true;
+}
+
+// A measured box is in viewport pixels. Round its edges together so adjacent
+// fractional Clay slots share exactly the same boundary.
+JS(layer_place) {
+  JS_CHECK_ARGC(1);
+  std::optional<SDL_Rect> box;
+  LayoutFit fit = LayoutFit::contain;
+  if (!argv[0].isNull()) {
+    if (!argv[0].isObject()) JS_ERROR("expected a layout box or null");
+    JS::RootedObject object(cx, &argv[0].toObject());
+    auto read = [&](const char *key, double &out) {
+      JS::RootedValue value(cx);
+      return JS_GetProperty(cx, object, key, &value) && js_get_double(cx, value, out);
+    };
+    double x, y, w, h;
+    if (!read("x", x) || !read("y", y) || !read("width", w) || !read("height", h)) return false;
+    if (std::abs(x) > 16777216 || std::abs(y) > 16777216 || w < 0 || h < 0 || w > 4096 || h > 4096)
+      JS_ERROR("layout box is outside supported pixel bounds");
+    const int left = std::lround(x), top = std::lround(y);
+    box = SDL_Rect{left, top, int(std::lround(x+w))-left, int(std::lround(y+h))-top};
+    if (argc > 1) {
+      std::string mode;
+      if (!js_get_string(cx, argv[1], mode)) return false;
+      if (mode == "cover") fit = LayoutFit::cover;
+      else if (mode == "stretch") fit = LayoutFit::stretch;
+      else if (mode != "contain") JS_ERROR("fit must be contain, cover or stretch");
+    }
+  }
+  GET_LAYER(Layer);
+  std::lock_guard<Layer> lock(*lay);
+  if (!lay->blitter) JS_ERROR("attach the layer to a screen before placing it");
+  lay->blitter->set_placement(box, fit);
+  lay->need_crop = true;
   return true;
 }
 

@@ -49,9 +49,9 @@ JS(image_layer_open) {
   return true;
 }
 
-JS(image_layer_layout) {
+static bool script_layout(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
+                          JS::MutableHandleValue rval, ImageLayer *lay) {
   JS_CHECK_ARGC(1);
-  GET_LAYER(ImageLayer);
   JS::RootedValue input(cx,argv[0]);
   JS::RootedString encoded(cx);
   struct Writer { JSContext *cx; JS::RootedString &out; } writer{cx,encoded};
@@ -64,12 +64,13 @@ JS(image_layer_layout) {
   if (!JS_Stringify(cx,&input,nullptr,JS::UndefinedHandleValue,write,&writer)) return false;
   std::string json, output;
   if (!js_get_string(cx,JS::StringValue(encoded),json)) return false;
-  if (argc>1 && !js_get_string(cx,argv[1],output)) return false;
+  if (lay && argc>1 && !js_get_string(cx,argv[1],output)) return false;
   try {
-    auto frame=freej_edit::shape_layout(freej_edit::Json::parse(json),".");
+    auto frame=freej_edit::shape_layout(freej_edit::Json::parse(json),".",lay != nullptr);
     auto report=frame.report.dump();
     JS::RootedString result(cx,js_new_utf8_string(cx,report.data(),report.size()));
     if (!result || !JS_ParseJSON(cx,result,rval)) return false;
+    if (!lay) return true;
     if (argc>1) freej_edit::save_layout(frame,output);
     if (!lay->set_surface(frame.surface.get(),"layout")) {
       JS_ReportErrorASCII(cx,"could not install layout surface"); return false;
@@ -83,4 +84,13 @@ JS(image_layer_layout) {
     JS_ReportErrorUTF8(cx,"%s",e.what());
   }
   return false;
+}
+
+JS(measure_layout) {
+  return script_layout(cx,argc,argv,rval,nullptr);
+}
+
+JS(image_layer_layout) {
+  GET_LAYER(ImageLayer);
+  return script_layout(cx,argc,argv,rval,lay);
 }
