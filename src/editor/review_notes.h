@@ -15,6 +15,13 @@ std::string append_review_note(const std::filesystem::path &project, Json positi
 Json list_review_notes(const std::filesystem::path &project);
 Json read_review_note(const std::filesystem::path &project, const std::string &id);
 
+struct ReviewApproval {
+  std::string id;
+  bool created;
+};
+ReviewApproval approve_review_layout(const Project &project,const SequenceLayout &layout);
+Json review_status(const std::filesystem::path &project);
+
 struct NoteReturn {
   std::size_t layout;
   std::optional<std::int64_t> frame;

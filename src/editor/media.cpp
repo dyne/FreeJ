@@ -1,9 +1,11 @@
 #include "media.h"
+#include "review_inputs.h"
 #include "play_profile.h"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -65,6 +67,14 @@ Input open(const std::filesystem::path &path,const std::function<bool()> *cancel
   }
   AVDictionary *options=nullptr;
   av_dict_set(&options,"protocol_whitelist","file",0);
+  if (path.parent_path()=="/proc/self/fd") {
+    // A watched demuxer can read the pinned asset only. Playlists or reference
+    // media that open additional files cannot prove those bytes were watched.
+    raw->io_open=[](AVFormatContext *ctx,AVIOContext **io,const char *url,int flags,AVDictionary **opts) {
+      if (!ctx->url || std::strcmp(ctx->url,url)!=0) return AVERROR(EACCES);
+      return avio_open2(io,url,flags,&ctx->interrupt_callback,opts);
+    };
+  }
   int status=avformat_open_input(&raw,path.c_str(),nullptr,&options);
   av_dict_free(&options);
   if (status<0) fail("open media",status);
@@ -221,11 +231,16 @@ Json FrameStamp::json() const {
 MediaInfo inspect(const std::filesystem::path &path) {
   return inspect(path,nullptr);
 }
-MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata) {
-  auto input=open(path);
+const std::filesystem::path &MediaInfo::input_path() const {
+  return review_input ? review_input->opened_path() : path;
+}
+
+MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,bool watch) {
   MediaInfo info;
   info.path=std::filesystem::canonical(path);
-  info.digest=hash(path);
+  if (watch) info.review_input=std::make_shared<ReviewInput>(path);
+  auto input=open(watch ? info.input_path() : path);
+  info.digest=info.review_input ? info.review_input->digest() : hash(path);
   const auto tag=[&](const char *key) -> Json {
     const auto *entry=av_dict_get(input->metadata,key,nullptr,0);
     return entry ? Json(entry->value) : Json();

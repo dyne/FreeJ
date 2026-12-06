@@ -376,11 +376,15 @@ def check_layout_footer(capture, focused, has_source=True, desktop=(640,480)):
 
 
 def await_layout_focus(display, window):
+    await_footer_focus(display, window, 209, 20)
+
+
+def await_footer_focus(display, window, right, y):
     geometry = xlib["WindowAttributes"]()
     assert display.x.XGetWindowAttributes(display.ptr, window, C.byref(geometry))
     deadline = time.monotonic()+3
     while time.monotonic()<deadline:
-        image = display.x.XGetImage(display.ptr, window, geometry.width-209, geometry.height-LAYOUT_FOOTER+20,
+        image = display.x.XGetImage(display.ptr, window, geometry.width-right, geometry.height-LAYOUT_FOOTER+y,
                                     1, 1, C.c_ulong(-1).value, 2)
         assert image
         try:
@@ -389,7 +393,7 @@ def await_layout_focus(display, window):
         finally:
             display.x.XDestroyImage(image)
         time.sleep(0.01)
-    raise AssertionError("Switch layout did not show keyboard focus")
+    raise AssertionError(f"review control did not show keyboard focus at right={right}, y={y}")
 
 
 def check_window_picture(capture, layout, extra_footer=0):
@@ -704,7 +708,7 @@ def exercise_notes(cli, root):
                 # A malformed concurrent replacement must survive the rejected save
                 # byte-for-byte, and the player's draft stays available for retry.
                 valid = sidecar.read_bytes()
-                malformed = b'{"format":"freej-review-notes","version":2,"notes":[]}\n'
+                malformed = b'{"format":"freej-review-notes","version":99,"notes":[]}\n'
                 sidecar.write_bytes(malformed)
                 key(display, portrait, 0xff0d)
                 assert await_title(display, a, paused, "expected freej-review-notes version 1") == portrait

@@ -161,13 +161,19 @@ std::shared_ptr<const SequenceScene> prepare_layout_scene(const Project &p,const
   if (relative.is_absolute()) bad(field,"expected project-relative path");
   const auto path=p.project_path.parent_path()/relative;
   try {
-    const auto doc=read_project_document(path);
+    auto scene=std::make_shared<SequenceScene>();
+    auto opened=path;
+    if (p.watching_inputs) {
+      auto file=std::make_shared<ReviewInput>(path);
+      opened=file->opened_path();
+      scene->review_inputs.emplace("scene",std::move(file));
+    }
+    const auto doc=read_project_document(opened);
     if (num(doc.at("width"),"/width",1,4096)!=view.width ||
         num(doc.at("height"),"/height",1,4096)!=view.height)
       bad("/canvas","scene size must match the sequence canvas");
-    auto layout=shape_layout(doc,path.parent_path());
+    auto layout=shape_layout(doc,path.parent_path(),true,p.watching_inputs ? &scene->review_inputs : nullptr);
     const auto &surface=*layout.surface;
-    auto scene=std::make_shared<SequenceScene>();
     scene->boxes=layout.report.at("boxes");
     scene->inputs=std::move(layout.assets);
     scene->inputs.push_back(path);
@@ -441,7 +447,7 @@ private:
       if (check) check();
       auto index=frame_at(c,r.begin);
       if (index!=indices_[n]) {
-        if (!readers_[n]) readers_[n]=std::make_unique<PictureReader>(c.source.path,c.stream);
+        if (!readers_[n]) readers_[n]=std::make_unique<PictureReader>(c.source.input_path(),c.stream);
         pictures_[n]=readers_[n]->read(c.frames,index,[&]{if(check) check();return false;},delivery_color_);
         indices_[n]=index;
       }
@@ -501,7 +507,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
   return found==placements.end() ? full_canvas : found->second;
 }
 
-Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode) {
+Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
       {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
@@ -515,6 +521,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   };
   id(d.at("id"),"/id");
   const bool named=d.has("layouts");
+  p.watching_inputs=named && watch_inputs;
   if (named) {
     if (d.has("canvas")) bad("/canvas","use the canvas inside each named layout");
     if (d.has("layout_scene")) bad("/layout_scene","use layout_scene inside a named layout");
@@ -537,7 +544,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     auto f="/assets/"+std::to_string(n); fields(aa[n],f,{"id","path"}); auto name=id(aa[n].at("id"),f+"/id");
     auto relative=std::filesystem::path(str(aa[n].at("path"),f+"/path"));
     if (relative.is_absolute()) bad(f+"/path","expected project-relative path");
-    try { assets.emplace(name,inspect(p.project_path.parent_path()/relative)); }
+    try { assets.emplace(name,inspect(p.project_path.parent_path()/relative,nullptr,p.watching_inputs)); }
     catch (Error &e) {e.field=f+"/path"; throw;}
   }
   load_subtitles(p,assets,ids);
@@ -566,7 +573,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     const auto &range=v.at("range"); fields(range,f+"/range",{"unit","start","end"}); auto unit=str(range.at("unit"),f+"/range/unit");
     if (c.kind=="video") {
       const auto [index,inserted]=picture_indexes.try_emplace({c.asset,c.stream});
-      if (inserted) index->second=scan_video(c.source.path,c.stream);
+      if (inserted) index->second=scan_video(c.source.input_path(),c.stream);
       c.frames=index->second;
     }
     if (unit=="frames" && c.kind=="video") {
@@ -581,7 +588,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     if (c.kind=="audio") {
       if (v.at("transform").has("box")) bad(f+"/transform/box","named box requires a video clip");
       if (!v.at("transform").null()) bad(f+"/transform","audio transform must be null");
-      auto data=validate_audio(c.source.path,c.stream,c.begin,c.end,c.audio_index);
+      auto data=validate_audio(c.source.input_path(),c.stream,c.begin,c.end,c.audio_index);
       if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
       c.available_begin=data.origin; c.available_end=data.end;
       p.audio_channels=channels;

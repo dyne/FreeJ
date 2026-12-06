@@ -2,6 +2,7 @@
 #define FREEJ_EDITOR_PROJECT_H
 #include "caption_glossary.h"
 #include "media.h"
+#include "review_inputs.h"
 #include "../engine/composition_tick.h"
 #include <optional>
 class Filter;
@@ -31,6 +32,7 @@ struct SequenceScene {
   Json boxes;
   std::vector<std::uint32_t> artwork;
   std::vector<std::filesystem::path> inputs;
+  ReviewInputs review_inputs;
 };
 struct SequenceClip {
   std::string id, asset, track, kind, fit;
@@ -105,6 +107,7 @@ struct SequenceLayout {
 };
 struct Project {
   bool sequence=false;
+  bool watching_inputs=false;
   std::vector<SequenceLayout> layouts;
   std::size_t default_layout=0;
   int audio_channels=0;
@@ -133,9 +136,11 @@ struct Project {
   Json explain(std::int64_t index) const;
 };
 enum class ProjectLoadMode { regular, read_only };
-Project load_project(const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular);
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
+    bool watch_inputs=false);
 Json read_project_document(const std::filesystem::path &path);
-Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular);
+Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
+    bool watch_inputs=false);
 void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
     std::size_t &total_pixels);
 Json title_report(const SequenceLayout &layout);

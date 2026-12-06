@@ -94,15 +94,23 @@ struct Scene {
   std::filesystem::path dir;
   std::string font_path, format;
   bool render_pixels;
+  ReviewInputs *review_inputs;
   std::map<std::string,Node> nodes;
   std::map<int,std::unique_ptr<TTF_Font,decltype(&TTF_CloseFont)>> fonts;
   std::map<std::string,LayoutSurface> images;
   bool clay_error=false, measure_error=false;
 
+  std::filesystem::path input(const std::string &name,const std::filesystem::path &path) {
+    if (!review_inputs) return path;
+    auto &file=(*review_inputs)[name];
+    if (!file) file=std::make_shared<ReviewInput>(path);
+    return file->opened_path();
+  }
+
   TTF_Font *font(int size) {
     if (!fonts.contains(size)) {
       if (font_path.empty()) fail("font","text requires a scene font path");
-      auto *f=TTF_OpenFont((dir/font_path).c_str(),float(size));
+      auto *f=TTF_OpenFont(input("font",dir/font_path).c_str(),float(size));
       if (!f) fail("font",SDL_GetError());
       fonts.emplace(size,decltype(fonts)::mapped_type(f,TTF_CloseFont));
     }
@@ -149,7 +157,14 @@ struct Scene {
     if (n.has("image")) {
       auto &file=str(n.at("image"),"image");
       if (render_pixels && !images.contains(file)) {
-        auto *image=IMG_Load((dir/file).c_str());
+        const auto original=dir/file;
+        SDL_Surface *image=nullptr;
+        if (review_inputs) {
+          const auto opened=input("image:"+file,original);
+          const auto ext=original.extension().string();
+          auto *stream=SDL_IOFromFile(opened.c_str(),"rb");
+          if (stream) image=IMG_LoadTyped_IO(stream,true,ext.empty() ? nullptr : ext.c_str()+1);
+        } else image=IMG_Load(original.c_str());
         if (!image) fail(id+"/image","could not load "+file+": "+SDL_GetError());
         images.emplace(file,surface(image));
       }
@@ -195,7 +210,7 @@ void picture(SDL_Surface *dst, SDL_Rect box, const Node &n) {
 }
 } // namespace
 
-LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir, bool render_pixels) {
+LayoutFrame shape_layout(const Json &doc,const std::filesystem::path &dir,bool render_pixels,ReviewInputs *review_inputs) {
   fields(doc,"/",{"width","height","font","design","root"});
   int w=number(doc,"width",0,1,4096), h=number(doc,"height",0,1,4096);
   if (!w || !h) fail("canvas","width and height are required");
@@ -206,7 +221,8 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir, bool
   const Json empty=Json::Object{};
   const auto &design=doc.has("design") ? doc.at("design") : empty;
   validate_design(design);
-  Scene state{design,dir,doc.has("font") ? str(doc.at("font"),"font") : "",w>h?"landscape":w<h?"portrait":"square",render_pixels};
+  Scene state{design,dir,doc.has("font") ? str(doc.at("font"),"font") : "",
+      w>h?"landscape":w<h?"portrait":"square",render_pixels,review_inputs};
   std::vector<char> memory(Clay_MinMemorySize());
   auto *ctx=Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(memory.size(),memory.data()),
     {float(w),float(h)},{[](Clay_ErrorData err){static_cast<Scene *>(err.userData)->clay_error=true;},&state});

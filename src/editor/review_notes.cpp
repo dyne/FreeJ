@@ -1,8 +1,10 @@
 #include "review_notes.h"
+#include "delivery.h"
 #include "local_write.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,6 +27,14 @@ std::filesystem::path notes_path(const std::filesystem::path &project) {
 std::string note_id(std::size_t index) {
   return "note-"+std::to_string(index+1);
 }
+
+std::string approval_id(std::size_t index) {
+  return "approval-"+std::to_string(index+1);
+}
+
+struct ReviewState {
+  Json::Array notes,approvals;
+};
 
 struct NoteInput {
   int fd;
@@ -91,7 +101,21 @@ void check_note(const Json &note,std::size_t index) {
   }
 }
 
-Json::Array load_notes(const std::filesystem::path &path) {
+void check_approval(const Json &record,std::size_t index) {
+  if (note_field<std::string>(record,"id")!=approval_id(index))
+    invalid_notes("missing or out-of-order layout approval ID");
+  if (note_field<std::string>(record,"sequence").empty() || note_field<std::string>(record,"layout").empty())
+    invalid_notes("layout approval needs a sequence and layout");
+  if (note_field<std::int64_t>(record.at("revision"),"number")<1)
+    invalid_notes("layout approval needs a positive revision");
+  check_sha256(record.at("revision"),"project_sha256");
+  check_sha256(record,"watched_sha256");
+  const auto &timestamp=note_field<std::string>(record,"approved_at");
+  if (timestamp.size()!=20 || timestamp[10]!='T' || timestamp.back()!='Z')
+    invalid_notes("layout approval needs a UTC action time");
+}
+
+ReviewState load_reviews(const std::filesystem::path &path) {
   NoteInput input{::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)};
   if (input.fd<0) {
     if (errno==ENOENT) return {};
@@ -113,18 +137,42 @@ Json::Array load_notes(const std::filesystem::path &path) {
   }
   try {
     auto doc=Json::parse(text);
-    if (note_field<std::string>(doc,"format")!=notes_format || note_field<std::int64_t>(doc,"version")!=1)
-      invalid_notes("expected freej-review-notes version 1");
+    const auto version=note_field<std::int64_t>(doc,"version");
+    if (note_field<std::string>(doc,"format")!=notes_format || (version!=1 && version!=2))
+      invalid_notes("expected freej-review-notes version 1 or 2");
     auto &object=std::get<Json::Object>(doc.value);
-    if (object.size()!=3) invalid_notes("unknown review notes document field");
+    if (object.size()!=std::size_t(version+2)) invalid_notes("invalid review sidecar fields");
     note_field<Json::Array>(doc,"notes");
     auto &notes=std::get<Json::Array>(object.at("notes").value);
     for (std::size_t n=0;n<notes.size();++n) check_note(notes[n],n);
-    return std::move(notes);
+    if (version==1) return {std::move(notes),{}};
+    note_field<Json::Array>(doc,"approvals");
+    auto &approvals=std::get<Json::Array>(object.at("approvals").value);
+    for (std::size_t n=0;n<approvals.size();++n) check_approval(approvals[n],n);
+    return {std::move(notes),std::move(approvals)};
   } catch (const Error &error) {
     if (error.code=="invalid_notes") throw;
     invalid_notes(error.message);
   }
+}
+
+void save_reviews(const std::filesystem::path &path,ReviewState state) {
+  const bool has_approvals=!state.approvals.empty();
+  Json::Object doc{{"format",notes_format},{"version",has_approvals ? 2 : 1},{"notes",std::move(state.notes)}};
+  if (has_approvals) doc.emplace("approvals",std::move(state.approvals));
+  const auto bytes=Json(std::move(doc)).dump()+"\n";
+  if (bytes.size()>file_limit) invalid_notes("review sidecar exceeds 8 MiB");
+  publish_local_file(path,bytes,"/notes","review sidecar");
+}
+
+std::string approval_time() {
+  const auto now=std::time(nullptr);
+  std::tm utc{};
+  char timestamp[21];
+  if (now==std::time_t(-1) || !::gmtime_r(&now,&utc) ||
+      std::strftime(timestamp,sizeof(timestamp),"%Y-%m-%dT%H:%M:%SZ",&utc)!=20)
+    throw Error("approval_time_error","/approvals","could not read the approval time");
+  return timestamp;
 }
 }
 
@@ -136,9 +184,8 @@ const SequenceClip *review_video_clip(const Project &project, Rational time) {
 }
 
 Json review_revision(const Project &project) {
-  const auto document=project.document.dump();
   return Json::Object{{"number",project.document.at("revision")},
-      {"project_sha256",digest_bytes(reinterpret_cast<const std::uint8_t *>(document.data()),document.size())}};
+      {"project_sha256",identity_digest(project.document)}};
 }
 
 Json review_position(const Project &project, const SequenceLayout &layout,
@@ -171,26 +218,72 @@ std::string append_review_note(const std::filesystem::path &project, Json positi
     throw Error("invalid_request","/notes/text","enter a note of 1 to 4096 UTF-8 bytes");
   const auto path=notes_path(project);
   LocalWriteLock lock(path,"/notes","/notes","review notes");
-  auto notes=load_notes(path);
-  auto id=note_id(notes.size());
-  notes.emplace_back(Json::Object{{"id",id},{"position",std::move(position)},{"text",text}});
-  const auto bytes=Json(Json::Object{{"format",notes_format},{"version",1},{"notes",std::move(notes)}}).dump()+"\n";
-  if (bytes.size()>file_limit) invalid_notes("review notes exceed 8 MiB");
-  publish_local_file(path,bytes,"/notes","review notes");
+  auto state=load_reviews(path);
+  auto id=note_id(state.notes.size());
+  state.notes.emplace_back(Json::Object{{"id",id},{"position",std::move(position)},{"text",text}});
+  save_reviews(path,std::move(state));
   return id;
 }
 
 Json list_review_notes(const std::filesystem::path &project) {
-  return load_notes(notes_path(named_project(project)));
+  return load_reviews(notes_path(named_project(project))).notes;
 }
 
 Json read_review_note(const std::filesystem::path &project, const std::string &id) {
-  auto notes=load_notes(notes_path(named_project(project)));
+  auto notes=load_reviews(notes_path(named_project(project))).notes;
   auto found=std::find_if(notes.begin(),notes.end(),[&](const auto &note) {
     return std::get<std::string>(note.at("id").value)==id;
   });
   if (found==notes.end()) throw Error("note_not_found","/id","unknown review note: "+id);
   return std::move(*found);
+}
+
+ReviewApproval approve_review_layout(const Project &project,const SequenceLayout &layout) {
+  const auto time=approval_time();
+  const auto watched=watched_identity(project,layout);
+  const auto &sequence=std::get<std::string>(project.document.at("id").value);
+  const auto path=notes_path(project.project_path);
+  LocalWriteLock lock(path,"/notes","/notes","review sidecar");
+  auto state=load_reviews(path);
+  for (const auto &record:state.approvals) {
+    if (note_field<std::string>(record,"sequence")==sequence && note_field<std::string>(record,"layout")==layout.id &&
+        note_field<std::string>(record,"watched_sha256")==watched)
+      return {note_field<std::string>(record,"id"),false};
+  }
+  auto id=approval_id(state.approvals.size());
+  state.approvals.emplace_back(Json::Object{{"id",id},{"sequence",sequence},{"layout",layout.id},
+      {"revision",review_revision(project)},{"watched_sha256",watched},{"approved_at",time}});
+  save_reviews(path,std::move(state));
+  return {std::move(id),true};
+}
+
+Json review_status(const std::filesystem::path &path) {
+  const auto project=load_project(path,ProjectLoadMode::read_only,true);
+  if (!project.sequence || !project.watching_inputs)
+    throw Error("invalid_request","/layout","review status requires a sequence with named layouts");
+  const auto &sequence=std::get<std::string>(project.document.at("id").value);
+  auto state=load_reviews(notes_path(project.project_path));
+  Json::Array layouts;
+  for (const auto &layout:project.layouts) {
+    Json watched,error,approval;
+    Json::Array earlier;
+    try { watched=watched_identity(project,layout); }
+    catch (const Error &e) {
+      error=Json::Object{{"code",e.code},{"field",e.field},{"message",e.message}};
+    }
+    const auto *identity=std::get_if<std::string>(&watched.value);
+    for (const auto &record:state.approvals) {
+      if (note_field<std::string>(record,"sequence")!=sequence || note_field<std::string>(record,"layout")!=layout.id)
+        continue;
+      if (identity && note_field<std::string>(record,"watched_sha256")==*identity) approval=record.at("id");
+      else if (identity) earlier.push_back(record.at("id"));
+    }
+    layouts.emplace_back(Json::Object{{"layout",layout.id},{"watched_sha256",watched},{"approval_id",approval},
+        {"status",watched.null() ? "unverified" : approval.null() ? "pending" : "approved"},
+        {"earlier_approval_ids",std::move(earlier)},{"error",std::move(error)}});
+  }
+  return Json::Object{{"ok",true},{"sequence",sequence},{"revision",review_revision(project)},
+      {"layouts",std::move(layouts)},{"approvals",std::move(state.approvals)}};
 }
 
 Rational review_note_time(const Json &time) {
