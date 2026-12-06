@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -619,6 +620,107 @@ void drawing_frames() {
   require(coherent, "a concurrent clear must publish a complete drawing snapshot");
 }
 
+// Park the real producer immediately before feed. Its next arrival proves
+// the previous feed, filters and frame-store publication all finished.
+class SteppedDrawingLayer : public GeoLayer {
+public:
+  void start_sampling() {
+    require(start() == 0, "start drawing worker");
+    wait_for_feed();
+  }
+
+  freej_engine::FrameLease sample() {
+    permit_.release();
+    wait_for_feed();
+    auto frame = freej_engine::FrameAccess::layer(*this);
+    require(frame != nullptr, "worker published a frame before returning to feed");
+    return frame;
+  }
+
+  void finish() {
+    if (!closing_.exchange(true)) {
+      permit_.release();
+      stop();
+    }
+  }
+  ~SteppedDrawingLayer() override { finish(); }
+  bool settled() { return !is_running() && !parked_ && !timed_out_; }
+
+private:
+  void wait_for_feed() {
+    require(arrived_.try_acquire_for(std::chrono::seconds(3)) && parked_ && !timed_out_,
+            "drawing worker reached the next sampling barrier");
+  }
+  void *feed() override {
+    if (closing_) return nullptr;
+    parked_ = true;
+    arrived_.release();
+    const bool released = permit_.try_acquire_for(std::chrono::seconds(3));
+    parked_ = false;
+    if (!released) {
+      timed_out_ = true;
+      stop(); // Owner joins in finish(), including on assertion failure.
+      return nullptr;
+    }
+    return closing_ ? nullptr : GeoLayer::feed();
+  }
+
+  std::binary_semaphore arrived_{0};
+  std::counting_semaphore<> permit_{0};
+  std::atomic<bool> closing_{false}, parked_{false}, timed_out_{false};
+};
+
+void batch_publication() {
+  using Kind = GeoDrawing::Kind;
+  constexpr int width = 32, height = 16;
+  constexpr uint32_t red = 0xff0000ff, blue = 0x0000ffff;
+  const uint32_t red_pixel = expected_pixel(255, 0, 0), blue_pixel = expected_pixel(0, 0, 255);
+  SteppedDrawingLayer layer;
+  require(layer.init(width, height, 32), "initialize stepped drawing fixture");
+  layer.set_color(red);
+  require(layer.clear() == 0, "seed the published drawing");
+  layer.start_sampling();
+
+  std::vector<uint32_t> old(width * height, red_pixel);
+  auto frame = layer.sample();
+  require(frame->pixels == old, "worker published the complete seed");
+  for (int pass = 0; pass < 4; ++pass) {
+    GeoDrawing drawing;
+    const bool blue_canvas = pass % 2 == 0;
+    const int16_t row = blue_canvas ? 2 : 12;
+    require(drawing.append({Kind::clear, blue_canvas ? blue : red}), "record first command");
+    const auto recorded = layer.sample();
+    require(recorded->generation == frame->generation + 1 && recorded->pixels == old,
+            "fresh worker frame during recording retains the complete old drawing");
+    require(drawing.append({Kind::line, blue_canvas ? red : blue, 0, row, width - 1, row}) &&
+            layer.publish(drawing), "commit the next two-color drawing");
+    std::vector<uint32_t> next(width * height, blue_canvas ? blue_pixel : red_pixel);
+    std::fill_n(next.begin() + row * width, width, blue_canvas ? red_pixel : blue_pixel);
+    frame = layer.sample();
+    require(frame->generation == recorded->generation + 1 && frame->pixels == next &&
+            recorded->pixels == old, "commit publishes the new drawing and retains the old lease");
+    old = std::move(next);
+  }
+
+  GeoDrawing rejected;
+  require(rejected.append({Kind::clear, 0}) && rejected.append({Kind::circle_fill, blue, 8, 8, -1}),
+          "record a native raster failure after a scratch clear");
+  require(!layer.publish(rejected), "native circle failure aborts publication");
+  const auto rollback = layer.sample();
+  require(rollback->generation == frame->generation + 1 && rollback->pixels == old,
+          "the worker still sees the complete previous canvas after native failure");
+  GeoDrawing overlay;
+  require(overlay.append({Kind::pixel, blue, 3, 5}) && layer.publish(overlay),
+          "recover with an overlay over the last good drawing");
+  old[5 * width + 3] = blue_pixel;
+  frame = layer.sample();
+  require(frame->generation == rollback->generation + 1 && frame->pixels == old,
+          "a failed scratch clear never leaks into the recovered drawing");
+  layer.finish();
+  require(layer.settled() && frame->pixels == old, "released and joined drawing worker");
+  std::puts("PASS batch publication: 4 old/new pairs, native rollback, overlay recovery, worker joined");
+}
+
 void native_wrapper() {
   require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE), "select SDL dummy video");
   Context context;
@@ -699,6 +801,7 @@ int main(int argc, char **argv) {
       native_wrapper();
       std::puts("PASS native wrapper");
       drawing_frames();
+      batch_publication();
       std::puts("PASS drawing bounds and snapshots");
       contour_frame();
       std::puts("PASS scripted contour frame");

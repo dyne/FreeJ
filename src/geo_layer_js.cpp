@@ -25,6 +25,7 @@
 #include <geo_layer.h>
 #include <algorithm>
 #include <cmath>
+#include <js/Promise.h>
 #include <js/PropertyDescriptor.h>
 #include <limits>
 #include <new>
@@ -34,6 +35,49 @@ DECLARE_CLASS("GeometryLayer", geometry_layer_class);
 namespace {
 JS(geometry_layer_path);
 JS(geometry_layer_stroke);
+JS(geometry_layer_draw);
+
+// Script calls share one owner thread. Reentrant calls can arrive through
+// another wrapper/realm, so key the guard by native layer throughout the stack.
+struct DrawingScope;
+thread_local DrawingScope *active_drawing = nullptr;
+
+struct DrawingScope {
+  GeoLayer &layer;
+  JS::HandleObject target;
+  GeoDrawing drawing;
+  const uint32_t ink;
+  bool failed = false;
+  DrawingScope *previous;
+
+  DrawingScope(GeoLayer &layer, JS::HandleObject target)
+    : layer(layer), target(target), ink(layer.get_color()), previous(active_drawing) {
+    JS::SetReservedSlot(target, 0, JS::PrivateValue(this));
+    active_drawing = this;
+  }
+  void expire() { JS::SetReservedSlot(target, 0, JS::UndefinedValue()); }
+  ~DrawingScope() {
+    expire();
+    active_drawing = previous;
+  }
+};
+
+template<BindingMethod method>
+JS(guard_canvas_write) {
+  GET_LAYER(GeoLayer);
+  for (auto *scope = active_drawing; scope; scope = scope->previous) {
+    if (&scope->layer == lay) {
+      scope->failed = true;
+      JS_ERROR("use the scoped drawing target inside draw()");
+    }
+  }
+  return method(cx, obj, argc, argv, rval);
+}
+
+template<BindingMethod method>
+bool canvas_write(JSContext *cx, unsigned argc, JS::Value *frame) {
+  return js_method<guard_canvas_write<method>, &geometry_layer_class>(cx, argc, frame);
+}
 }
 
 ////////////////////////////////
@@ -41,32 +85,33 @@ JS(geometry_layer_stroke);
 
 JSFunctionSpec geometry_layer_methods[] = {
   ENTRY_METHODS(geometry_layer_class)  ,
-  JS_FN("clear", (js_method<geometry_layer_clear, &geometry_layer_class>), 0, 0),
-  JS_FN("color", (js_method<geometry_layer_color, &geometry_layer_class>), 4, 0),
-  JS_FN("pixel", (js_method<geometry_layer_pixel, &geometry_layer_class>), 2, 0),
-  JS_FN("hline", (js_method<geometry_layer_hline, &geometry_layer_class>), 3, 0),
-  JS_FN("vline", (js_method<geometry_layer_vline, &geometry_layer_class>), 3, 0),
-  JS_FN("rectangle", (js_method<geometry_layer_rectangle, &geometry_layer_class>), 4, 0),
-  JS_FN("rectangle_fill", (js_method<geometry_layer_rectangle_fill, &geometry_layer_class>), 4, 0),
-  JS_FN("line", (js_method<geometry_layer_line, &geometry_layer_class>), 4, 0),
-  JS_FN("aaline", (js_method<geometry_layer_aaline, &geometry_layer_class>), 4, 0),
-  JS_FN("circle", (js_method<geometry_layer_circle, &geometry_layer_class>), 3, 0),
-  JS_FN("aacircle", (js_method<geometry_layer_aacircle, &geometry_layer_class>), 3, 0),
-  JS_FN("circle_fill", (js_method<geometry_layer_circle_fill, &geometry_layer_class>), 3, 0),
-  JS_FN("ellipse", (js_method<geometry_layer_ellipse, &geometry_layer_class>), 4, 0),
-  JS_FN("aaellipse", (js_method<geometry_layer_aaellipse, &geometry_layer_class>), 4, 0),
-  JS_FN("ellipse_fill", (js_method<geometry_layer_ellipse_fill, &geometry_layer_class>), 4, 0),
-  JS_FN("pie", (js_method<geometry_layer_pie, &geometry_layer_class>), 5, 0),
-  JS_FN("pie_fill", (js_method<geometry_layer_pie_fill, &geometry_layer_class>), 5, 0),
-  JS_FN("trigon", (js_method<geometry_layer_trigon, &geometry_layer_class>), 6, 0),
-  JS_FN("aatrigon", (js_method<geometry_layer_aatrigon, &geometry_layer_class>), 6, 0),
-  JS_FN("trigon_fill", (js_method<geometry_layer_trigon_fill, &geometry_layer_class>), 6, 0),
-  JS_FN("polyline", (js_method<geometry_layer_polyline, &geometry_layer_class>), 1, 0),
-  JS_FN("polygon", (js_method<geometry_layer_polygon, &geometry_layer_class>), 1, 0),
-  JS_FN("polygon_fill", (js_method<geometry_layer_polygon_fill, &geometry_layer_class>), 1, 0),
-  JS_FN("bezier", (js_method<geometry_layer_bezier, &geometry_layer_class>), 2, 0),
+  JS_FN("clear", canvas_write<geometry_layer_clear>, 0, 0),
+  JS_FN("color", canvas_write<geometry_layer_color>, 4, 0),
+  JS_FN("pixel", canvas_write<geometry_layer_pixel>, 2, 0),
+  JS_FN("hline", canvas_write<geometry_layer_hline>, 3, 0),
+  JS_FN("vline", canvas_write<geometry_layer_vline>, 3, 0),
+  JS_FN("rectangle", canvas_write<geometry_layer_rectangle>, 4, 0),
+  JS_FN("rectangle_fill", canvas_write<geometry_layer_rectangle_fill>, 4, 0),
+  JS_FN("line", canvas_write<geometry_layer_line>, 4, 0),
+  JS_FN("aaline", canvas_write<geometry_layer_aaline>, 4, 0),
+  JS_FN("circle", canvas_write<geometry_layer_circle>, 3, 0),
+  JS_FN("aacircle", canvas_write<geometry_layer_aacircle>, 3, 0),
+  JS_FN("circle_fill", canvas_write<geometry_layer_circle_fill>, 3, 0),
+  JS_FN("ellipse", canvas_write<geometry_layer_ellipse>, 4, 0),
+  JS_FN("aaellipse", canvas_write<geometry_layer_aaellipse>, 4, 0),
+  JS_FN("ellipse_fill", canvas_write<geometry_layer_ellipse_fill>, 4, 0),
+  JS_FN("pie", canvas_write<geometry_layer_pie>, 5, 0),
+  JS_FN("pie_fill", canvas_write<geometry_layer_pie_fill>, 5, 0),
+  JS_FN("trigon", canvas_write<geometry_layer_trigon>, 6, 0),
+  JS_FN("aatrigon", canvas_write<geometry_layer_aatrigon>, 6, 0),
+  JS_FN("trigon_fill", canvas_write<geometry_layer_trigon_fill>, 6, 0),
+  JS_FN("polyline", canvas_write<geometry_layer_polyline>, 1, 0),
+  JS_FN("polygon", canvas_write<geometry_layer_polygon>, 1, 0),
+  JS_FN("polygon_fill", canvas_write<geometry_layer_polygon_fill>, 1, 0),
+  JS_FN("bezier", canvas_write<geometry_layer_bezier>, 2, 0),
   JS_FN("path", (js_method<geometry_layer_path, &geometry_layer_class>), 0, 0),
-  JS_FN("stroke", (js_method<geometry_layer_stroke, &geometry_layer_class>), 1, 0),
+  JS_FN("stroke", canvas_write<geometry_layer_stroke>, 1, 0),
+  JS_FN("draw", canvas_write<geometry_layer_draw>, 1, 0),
   JS_FS_END
 };
 
@@ -576,9 +621,9 @@ bool read_contour(JSContext *cx, JS::HandleValue points, uint32_t minimum,
 }
 
 bool contour_color(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
-                   unsigned index, GeoLayer &layer, uint32_t &color) {
+                   unsigned index, uint32_t default_ink, uint32_t &color) {
   if (argc <= index) {
-    color = layer.get_color();
+    color = default_ink;
     return true;
   }
   if (!argv[index].isNumber())
@@ -594,7 +639,7 @@ bool draw_contour(JSContext *cx, GeoLayer &layer, unsigned argc,
   Contour contour;
   uint32_t color;
   if (!read_contour(cx, argv[0], minimum, 0, contour) ||
-      !contour_color(cx, argc, argv, 1, layer, color))
+      !contour_color(cx, argc, argv, 1, layer.get_color(), color))
     return false;
   if ((layer.*draw)(contour.x.data(), contour.y.data(), int(contour.x.size()), color) < 0)
     JS_ERROR("could not draw contour");
@@ -738,14 +783,21 @@ JS(geometry_layer_path) {
   return true;
 }
 
-JS(geometry_layer_stroke) {
+struct Stroke {
+  const GeoPath *path;
+  double end = 1.0;
+  GeoPath::Point offset{};
+  std::optional<uint32_t> ink;
+};
+
+bool read_stroke(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
+                 Stroke &stroke) {
   JS_CHECK_ARGC(1);
-  const auto *path = argv[0].isObject() ? path_value(&argv[0].toObject()) : nullptr;
-  if (!path)
+  stroke.path = argv[0].isObject() ? path_value(&argv[0].toObject()) : nullptr;
+  if (!stroke.path)
     JS_ERROR("expected a GeometryLayer path");
 
   double progress = 1.0;
-  GeoPath::Point offset{0.0, 0.0};
   JS::RootedValue color(cx);
   if (argc > 1 && !argv[1].isUndefined()) {
     if (!argv[1].isObject())
@@ -755,17 +807,132 @@ JS(geometry_layer_stroke) {
     if (!JS_GetProperty(cx, options, "end", &end) ||
         (!end.isUndefined() && !js_get_double(cx, end, progress)) ||
         !JS_GetProperty(cx, options, "offset", &translation) ||
-        (!translation.isUndefined() && !read_path_offset(cx, translation, offset)) ||
+        (!translation.isUndefined() && !read_path_offset(cx, translation, stroke.offset)) ||
         !JS_GetProperty(cx, options, "color", &color))
       return false;
     if (!color.isUndefined() && !color.isNumber())
       JS_ERROR("expected a packed numeric color");
   }
 
+  stroke.end = std::clamp(progress, 0.0, 1.0);
+  if (!color.isUndefined())
+    stroke.ink = JS::ToUint32(color.toNumber());
+  return true;
+}
+
+JS(geometry_layer_stroke) {
   GET_LAYER(GeoLayer);
-  const uint32_t ink = color.isUndefined() ? lay->get_color() : JS::ToUint32(color.toNumber());
-  if (lay->stroke(*path, std::clamp(progress, 0.0, 1.0), offset, ink) < 0)
+  Stroke stroke;
+  if (!read_stroke(cx, argc, argv, stroke))
+    return false;
+  if (lay->stroke(*stroke.path, stroke.end, stroke.offset, stroke.ink.value_or(lay->get_color())) < 0)
     JS_ERROR("could not stroke path");
+  return true;
+}
+
+const JSClass target_class = {"GeometryDrawing", JSCLASS_HAS_RESERVED_SLOTS(1)};
+
+using Kind = GeoDrawing::Kind;
+template<Kind kind, unsigned coords>
+bool record_mark(JSContext *cx, DrawingScope &scope, unsigned argc, const JS::HandleValueArray &argv) {
+  if (argc < coords || argc > coords + 1 || (kind == Kind::clear && !argc))
+    JS_ERROR("invalid drawing argument count");
+  GeoDrawing::Mark mark{kind, scope.ink};
+  if (argc > coords) {
+    if (!argv[coords].isNumber())
+      JS_ERROR("expected a packed numeric color");
+    mark.color = JS::ToUint32(argv[coords].toNumber());
+  }
+  int16_t *fields[] = {&mark.x, &mark.y, &mark.x2, &mark.y2};
+  for (unsigned i = 0; i < coords; ++i) {
+    if (!integer_in_range(argv[i], kind == Kind::circle_fill && i == 2 ? 0 : -32768, 32767))
+      JS_ERROR("expected signed 16-bit pixel coordinates and a nonnegative radius");
+    *fields[i] = static_cast<int16_t>(argv[i].toNumber());
+  }
+  if (!scope.drawing.append(mark))
+    JS_ERROR("drawing exceeds the raster mark limit");
+  return true;
+}
+
+bool record_polyline(JSContext *cx, DrawingScope &scope, unsigned argc, const JS::HandleValueArray &argv) {
+  if (argc < 1 || argc > 2)
+    JS_ERROR("expected points and an optional color");
+  Contour contour;
+  uint32_t ink;
+  if (!read_contour(cx, argv[0], 2, 0, contour) ||
+      !contour_color(cx, argc, argv, 1, scope.ink, ink))
+    return false;
+  for (size_t i = 1; i < contour.x.size(); ++i) {
+    if (!scope.drawing.append({Kind::line, ink, contour.x[i - 1], contour.y[i - 1],
+                               contour.x[i], contour.y[i]}))
+      JS_ERROR("drawing exceeds the raster mark limit");
+  }
+  return true;
+}
+
+bool record_stroke(JSContext *cx, DrawingScope &scope, unsigned argc, const JS::HandleValueArray &argv) {
+  if (argc > 2)
+    JS_ERROR("expected path and optional stroke options");
+  Stroke stroke;
+  if (!read_stroke(cx, argc, argv, stroke))
+    return false;
+  if (!scope.drawing.stroke(*stroke.path, stroke.end, stroke.offset, stroke.ink.value_or(scope.ink)))
+    JS_ERROR("stroke exceeds the raster bounds or drawing mark limit");
+  return true;
+}
+
+template<auto record>
+JS(target_method) {
+  auto *scope = JS::GetClass(obj) == &target_class
+    ? JS::GetMaybePtrFromReservedSlot<DrawingScope>(obj, 0) : nullptr;
+  if (!scope)
+    JS_ERROR("drawing target is outside its callback");
+  try {
+    if (record(cx, *scope, argc, argv))
+      return true;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+  }
+  scope->failed = true;
+  return false;
+}
+
+const JSFunctionSpec target_methods[] = {
+  JS_FN("clear", (js_method<target_method<record_mark<Kind::clear, 0>>>), 1, 0),
+  JS_FN("pixel", (js_method<target_method<record_mark<Kind::pixel, 2>>>), 2, 0),
+  JS_FN("line", (js_method<target_method<record_mark<Kind::line, 4>>>), 4, 0),
+  JS_FN("circle_fill", (js_method<target_method<record_mark<Kind::circle_fill, 3>>>), 3, 0),
+  JS_FN("polyline", js_method<target_method<record_polyline>>, 1, 0),
+  JS_FN("stroke", js_method<target_method<record_stroke>>, 1, 0),
+  JS_FS_END
+};
+
+JS(geometry_layer_draw) {
+  if (argc != 1 || !argv[0].isObject() || !JS::IsCallable(&argv[0].toObject()))
+    JS_ERROR("draw requires one synchronous callback");
+  GET_LAYER(GeoLayer);
+  JS::RootedObject target(cx, JS_NewObject(cx, &target_class));
+  if (!target || !JS_DefineFunctions(cx, target, target_methods))
+    return false;
+  DrawingScope scope(*lay, target);
+  JS::RootedValue argument(cx, JS::ObjectValue(*target)), result(cx);
+  if (!JS::Call(cx, JS::UndefinedHandleValue, argv[0], JS::HandleValueArray(argument), &result))
+    return false;
+  scope.expire(); // A returned object's then getter may itself run script.
+  if (result.isObject()) {
+    JS::RootedObject object(cx, &result.toObject());
+    if (JS::IsPromiseObject(object))
+      JS_ERROR("draw callbacks must finish synchronously");
+    JS::RootedValue then(cx);
+    if (!JS_GetProperty(cx, object, "then", &then))
+      return false;
+    if (then.isObject() && JS::IsCallable(&then.toObject()))
+      JS_ERROR("draw callbacks must finish synchronously");
+  }
+  if (scope.failed)
+    JS_ERROR("drawing contains a rejected operation");
+  if (!lay->publish(scope.drawing))
+    JS_ERROR("could not publish drawing");
   return true;
 }
 
@@ -798,7 +965,7 @@ JS(geometry_layer_bezier) {
   Contour contour;
   uint32_t color;
   if (!read_contour(cx, argv[0], 3, steps, contour) ||
-      !contour_color(cx, argc, argv, 2, *lay, color))
+      !contour_color(cx, argc, argv, 2, lay->get_color(), color))
     return false;
   if (lay->bezier(contour.x.data(), contour.y.data(), int(contour.x.size()), steps, color) < 0)
     JS_ERROR("could not draw Bézier");

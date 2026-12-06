@@ -26,6 +26,7 @@
 #include <geo_layer.h>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <SDL_gfxPrimitives.h>
 #include "sdl_pixels.h"
 #include <jsparser_data.h>
@@ -45,17 +46,23 @@ GeoLayer::GeoLayer()
 
 GeoLayer::~GeoLayer() {
   stop();
+  SDL_DestroySurface(scratch_);
   if(surf) SDL_DestroySurface(surf);
 }
 
 bool GeoLayer::_init() {
 
-  surf = SDL_CreateSurface(geo.w, geo.h, freej_pixel_format());
-  if(!surf) {
+  std::lock_guard<std::mutex> lock(drawing_mutex_);
+  auto *canvas = SDL_CreateSurface(geo.w, geo.h, freej_pixel_format());
+  if(!canvas) {
     error("can't allocate GeoLayer memory surface");
     return(false);
   }
-  
+  SDL_DestroySurface(surf);
+  SDL_DestroySurface(scratch_);
+  surf = canvas;
+  scratch_ = nullptr;
+
   snapshot_.resize(geo.pixelsize);
   SDL_FillSurfaceRect(surf, nullptr, 0);
 
@@ -90,15 +97,61 @@ void *GeoLayer::feed() {
   return snapshot_.data();
 }
 
+static int fill_canvas(SDL_Surface *surface, uint32_t rgba) {
+  const auto pixel = SDL_MapSurfaceRGBA(surface, rgba >> 24, rgba >> 16, rgba >> 8, rgba);
+  return SDL_FillSurfaceRect(surface, nullptr, pixel) ? 0 : -1;
+}
+
+bool GeoDrawing::append(Mark mark) {
+  if (marks_.size() == max_marks)
+    return false;
+  marks_.push_back(mark);
+  return true;
+}
+
+static int paint_mark(SDL_Surface *surface, const GeoDrawing::Mark &mark) {
+  using Kind = GeoDrawing::Kind;
+  switch (mark.kind) {
+    case Kind::clear: return fill_canvas(surface, mark.color);
+    case Kind::pixel: return pixelColor(surface, mark.x, mark.y, mark.color);
+    case Kind::line: return lineColor(surface, mark.x, mark.y, mark.x2, mark.y2, mark.color);
+    case Kind::circle_fill: return filledCircleColor(surface, mark.x, mark.y, mark.x2, mark.color);
+  }
+  return -1;
+}
+
+bool GeoLayer::publish(const GeoDrawing &drawing) {
+  std::lock_guard<std::mutex> lock(drawing_mutex_);
+  if (!surf)
+    return false;
+  if (drawing.marks_.empty())
+    return true;
+  if (!scratch_) {
+    scratch_ = SDL_CreateSurface(surf->w, surf->h, surf->format);
+    if (!scratch_)
+      return false;
+  }
+  if (drawing.marks_.front().kind != GeoDrawing::Kind::clear) {
+    // An SDL blit could blend transparent pixels. Preserve their exact bytes.
+    for (int y = 0; y < surf->h; ++y)
+      std::memcpy(static_cast<uint8_t *>(scratch_->pixels) + std::size_t(y) * scratch_->pitch,
+                  static_cast<const uint8_t *>(surf->pixels) + std::size_t(y) * surf->pitch,
+                  std::size_t(surf->w) * sizeof(uint32_t));
+  }
+  for (const auto &mark : drawing.marks_)
+    if (paint_mark(scratch_, mark) < 0)
+      return false;
+  std::swap(surf, scratch_);
+  return true;
+}
+
 int GeoLayer::clear() {
   std::lock_guard<std::mutex> lock(drawing_mutex_);
   if(!surf) {
     error("%s can't run: layer not initialized", __PRETTY_FUNCTION__);
     return -1;
   }
-  const auto rgba = get_color();
-  const auto pixel = SDL_MapSurfaceRGBA(surf, rgba >> 24, rgba >> 16, rgba >> 8, rgba);
-  const int res = SDL_FillSurfaceRect(surf, nullptr, pixel) ? 0 : -1;
+  const int res = fill_canvas(surf, get_color());
   if(res<0) error("error in %s",__PRETTY_FUNCTION__);
   return(res);
 }
@@ -330,7 +383,9 @@ int GeoLayer::polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {
   return 0;
 }
 
-int GeoLayer::stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t col) {
+// Validate the full prefix before sending its raster lines to either sink.
+template<typename Line>
+static int visit_stroke(const GeoPath &path, double progress, GeoPath::Point offset, Line line) {
   if (!(progress >= 0.0 && progress <= 1.0))
     return -1;
   const auto &segments = path.segments();
@@ -350,19 +405,29 @@ int GeoLayer::stroke(const GeoPath &path, double progress, GeoPath::Point offset
       return -1;
   }
 
-  std::lock_guard<std::mutex> lock(drawing_mutex_);
-  if (!surf)
-    return -1;
   for (std::size_t i = 0; i <= tip.segment; ++i) {
     const auto from = segments[i].from;
     const auto to = end_at(i);
-    if (lineColor(surf, static_cast<int16_t>(std::lround(from.x + offset.x)),
-                  static_cast<int16_t>(std::lround(from.y + offset.y)),
-                  static_cast<int16_t>(std::lround(to.x + offset.x)),
-                  static_cast<int16_t>(std::lround(to.y + offset.y)), col) < 0)
+    if (!line(static_cast<int16_t>(std::lround(from.x + offset.x)),
+              static_cast<int16_t>(std::lround(from.y + offset.y)),
+              static_cast<int16_t>(std::lround(to.x + offset.x)),
+              static_cast<int16_t>(std::lround(to.y + offset.y))))
       return -1;
   }
   return 0;
+}
+
+bool GeoDrawing::stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t color) {
+  return visit_stroke(path, progress, offset, [&](int16_t x, int16_t y, int16_t x2, int16_t y2) {
+    return append({Kind::line, color, x, y, x2, y2});
+  }) == 0;
+}
+
+int GeoLayer::stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t col) {
+  std::lock_guard<std::mutex> lock(drawing_mutex_);
+  return visit_stroke(path, progress, offset, [&](int16_t x, int16_t y, int16_t x2, int16_t y2) {
+    return surf && lineColor(surf, x, y, x2, y2, col) >= 0;
+  });
 }
 
 int GeoLayer::polygon(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {

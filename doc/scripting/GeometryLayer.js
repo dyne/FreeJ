@@ -254,3 +254,14 @@ GeometryLayer.prototype.path = path;
     @throws {Error} invalid arguments or native drawing failure */
 function stroke(path, options) { };
 GeometryLayer.prototype.stroke = stroke;
+
+/** Publish a synchronous group of marks on this canvas. The target offers
+    clear(color), pixel(x,y[,color]), line(x1,y1,x2,y2[,color]),
+    circle_fill(x,y,radius[,color]), polyline(points[,color]) and
+    stroke(path[,options]). Colors are packed 0xRRGGBBAA; omitted colors
+    use the caller's ink. Omit clear to overlay the previous drawing.
+    The target records up to 65,536 raster marks and expires on callback exit.
+    @param {Function} callback synchronous function receiving the drawing target
+    @throws {Error} invalid drawing, async result or native publication failure */
+function draw(callback) { };
+GeometryLayer.prototype.draw = draw;

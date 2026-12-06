@@ -427,8 +427,30 @@ void large_contour_scene() {
         require((signed_edge & ~alpha_bitmask) == (pixel(64, 48, 32) & ~alpha_bitmask) &&
                 signed_edge == blend && next_pixel == 0,
                 "blended contour stroke reaches the maximum signed coordinate");
+
+        evaluate(context, wide ? R"JS(
+            canvas.draw(g => {
+                g.clear(0);
+                g.circle_fill(32767, 4, 1, 0x80604080);
+            });
+        )JS" : R"JS(
+            canvas.draw(g => {
+                g.clear(0);
+                g.circle_fill(4, 32767, 1, 0x80604080);
+            });
+        )JS");
+        pixels = static_cast<const uint32_t *>(layer->feed());
+        require(wide ? at(32768, 4) == blend && at(32768, 5) == 0
+                     : at(4, 32768) == blend && at(5, 32768) == 0,
+                "clipped circle blends its last pixel beyond the signed center range");
+        evaluate(context, "canvas.draw(g => { g.clear(0); g.circle_fill(0,0,32767); });");
+        pixels = static_cast<const uint32_t *>(layer->feed());
+        require(wide ? at(0, 0) == stroke && at(32767, 0) == stroke && at(32768, 0) == 0
+                     : at(0, 0) == stroke && at(0, 32767) == stroke && at(0, 32768) == 0,
+                "maximum radius reaches its axis endpoint after canvas clipping");
     }
     std::puts("PASS large contours: 32769-wide and 32769-tall canvases");
+    std::puts("PASS scoped circles: clipped alpha spans and maximum radius on both axes");
 }
 
 void path_scene() {
@@ -615,6 +637,97 @@ void path_scene() {
     evaluate(context, "drawing.stroke(elbow);", "valid stroke after rejected options");
     require(at(canvas(), 62, 14) == ink, "stroke recovers after validation errors");
     std::puts("PASS distance paths: neutral, elbow, gap, offsets, mutation, 11 cubic tips and validation");
+}
+
+void drawing_scene() {
+    Context context;
+    auto *screen = attach_screen(context);
+    evaluate(context, R"JS(
+        var canvas = new GeometryLayer(16, 8);
+        if (!add_layer(canvas)) throw Error("register drawing canvas");
+        canvas.color(18, 52, 86);
+        var route = canvas.path().moveTo(1, 0).lineTo(5, 0);
+        var other = new GeometryLayer(2, 2), saved, thrown = {};
+        function rejects(fn, expected) {
+            try { fn(); } catch (e) {
+                if (expected ? e === expected : e instanceof Error) return;
+                throw e;
+            }
+            throw Error("expected draw error");
+        }
+        canvas.draw(g => {
+            saved = g;
+            g.clear(0x10203000);
+            g.line(-3, 0, 3, 0);
+            g.pixel(1, 0, 0xff0000ff);
+            g.circle_fill(10, 4, 1, 0x00ff00ff);
+            const points = [[0, 2], [4, 2], [4, 3]];
+            g.polyline(points);
+            points[0][1] = 7;
+            const options = {offset:[1, 5], end:0.5};
+            g.stroke(route, options);
+            options.offset[1] = 7;
+            route.lineTo(15, 0);
+            other.draw(h => h.pixel(1, 1));
+        });
+    )JS", "record drawing and capture points, options and path");
+    auto *layer = dynamic_cast<GeoLayer *>(screen->layers.begin());
+    require(layer && screen->layers.len() == 1, "find the drawing canvas");
+    std::array<uint32_t, 16 * 8> expected;
+    expected.fill(pixel(16, 32, 48) & ~alpha_bitmask);
+    const uint32_t ink = pixel(18, 52, 86);
+    std::fill_n(expected.begin(), 4, ink);
+    expected[1] = pixel(255, 0, 0);
+    std::fill_n(expected.begin() + 2 * 16, 5, ink);
+    expected[3 * 16 + 4] = ink;
+    for (const int index : {3 * 16 + 10, 4 * 16 + 9, 4 * 16 + 10, 4 * 16 + 11, 5 * 16 + 10})
+        expected[index] = pixel(0, 255, 0);
+    std::fill_n(expected.begin() + 5 * 16 + 2, 3, ink);
+    auto check = [&](const char *name) {
+        const auto *pixels = static_cast<const uint32_t *>(layer->feed());
+        require(pixels && std::equal(expected.begin(), expected.end(), pixels), name);
+        require(layer->get_color() == 0x123456ff, name);
+    };
+    check("all six primitives and captured path match expected bytes");
+    evaluate(context, "canvas.draw(g => g.pixel(0, 7));");
+    expected[7 * 16] = ink;
+    check("overlay retains existing ink and transparent RGB bytes");
+
+    struct Failure { const char *name; const char *script; };
+    const Failure failures[] = {
+        {"escaped successful target", "rejects(() => saved.clear(0))"},
+        {"original callback exception", "rejects(() => canvas.draw(g => { saved=g; g.clear(0); throw thrown }), thrown)"},
+        {"escaped failed target", "rejects(() => saved.line(0,0,1,1))"},
+        {"invalid last coordinate", "rejects(() => canvas.draw(g => { g.clear(0); g.pixel(1,NaN) }))"},
+        {"caught invalid command", "rejects(() => canvas.draw(g => { g.clear(0); rejects(() => g.circle_fill(1,1,-1)) }))"},
+        {"missing clear color", "rejects(() => canvas.draw(g => { g.pixel(2,2); g.clear() }))"},
+        {"over-budget polyline sequence", "rejects(() => canvas.draw(g => { const p=Array(1024).fill([0,0]);"
+                                         " for (let i=0;i<65;++i) g.polyline(p) }))"},
+        {"nested drawing", "rejects(() => canvas.draw(g => { g.clear(0); canvas.draw(h => h.clear(0)) }))"},
+        {"direct canvas write", "rejects(() => canvas.draw(g => { g.clear(0); canvas.rectangle_fill(0,0,5,5) }))"},
+        {"direct ink write", "rejects(() => canvas.draw(g => { g.clear(0); canvas.color(255,0,0) }))"},
+        {"stroke option exception", "rejects(() => canvas.draw(g => { saved=g; g.clear(0);"
+                                    " g.stroke(route,{get color(){throw thrown}}) }), thrown); rejects(() => saved.clear(0))"},
+        {"async callback", "rejects(() => canvas.draw(async g => { saved=g; g.clear(0) })); rejects(() => saved.clear(0))"},
+        {"promise return", "rejects(() => canvas.draw(g => { g.clear(0); return Promise.resolve() }))"},
+        {"thenable return", "rejects(() => canvas.draw(g => { g.clear(0); return {then(){}} }))"},
+        {"target expired before then getter", "rejects(() => canvas.draw(g => { g.clear(0); return {get then(){"
+                                               " rejects(() => g.clear(0)); throw thrown }} }), thrown)"},
+    };
+    for (const auto &failure : failures) {
+        evaluate(context, failure.script, failure.name);
+        check(failure.name);
+        const bool red = expected[7 * 16 + 14] != pixel(255, 0, 0);
+        evaluate(context, red ? "canvas.draw(g => g.pixel(14,7,0xff0000ff));" :
+                                "canvas.draw(g => g.pixel(14,7));");
+        expected[7 * 16 + 14] = red ? pixel(255, 0, 0) : ink;
+        check("a fresh batch publishes after this rejection");
+    }
+    evaluate(context, "canvas.pixel(15,7);");
+    expected[7 * 16 + 15] = ink;
+    check("immediate drawing recovers with caller's ink");
+    std::printf("PASS scoped drawing: six primitives, overlays, %zu rollbacks and recovery\n",
+                std::size(failures));
 }
 
 #ifdef WITH_TEXTLAYER
@@ -1912,6 +2025,7 @@ int main(int argc, char **argv) {
             contour_scene();
             large_contour_scene();
             path_scene();
+            drawing_scene();
             return EXIT_SUCCESS;
         }
         if (argc == 3 && std::string(argv[1]) == "scroller")
