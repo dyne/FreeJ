@@ -247,6 +247,9 @@ void load_subtitle_style(const Project &p,SequenceLayout &layout,SequenceBox box
     auto &rasters=style.rasters.emplace_back();
     for (const auto &cue:attachment.srt.cues) {
       auto input=cue.json();
+      const auto edit=attachment.caption_overrides.find(cue.id);
+      if (edit!=attachment.caption_overrides.end() && edit->second.text)
+        std::get<Json::Object>(input.value)["text"]=*edit->second.text;
       std::get<Json::Object>(input.value)["role"]=role;
       auto resolved=resolve_title(design,input,canvas_format(layout),field);
       std::get<Json::Object>(resolved.value).try_emplace("anchor","top-center");
@@ -274,6 +277,7 @@ struct ActiveSubtitle {
   const SubtitleAttachment &attachment;
   const SequenceClip &clip;
   const SubtitleCue &cue;
+  const CaptionOverride *edit;
   Rational begin, end;
   const Title *raster;
   int x=0, y=0;
@@ -293,8 +297,11 @@ std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayo
       const auto &cue=subtitle->srt.cues[i];
       const auto begin=std::max(cue.begin,clip.begin),end=std::min(cue.end,clip.end);
       if (source_tick<begin || !(source_tick<end)) continue;
-      const Title *raster=layout.subtitles ? &layout.subtitles->rasters[subtitle-p.subtitles.begin()][i] : nullptr;
-      active.push_back({*subtitle,clip,cue,clip.at+(begin-clip.begin),clip.at+(end-clip.begin),raster});
+      const auto override=subtitle->caption_overrides.find(cue.id);
+      const auto *edit=override==subtitle->caption_overrides.end() ? nullptr : &override->second;
+      const Title *raster=layout.subtitles && !(edit && edit->hidden)
+          ? &layout.subtitles->rasters[subtitle-p.subtitles.begin()][i] : nullptr;
+      active.push_back({*subtitle,clip,cue,edit,clip.at+(begin-clip.begin),clip.at+(end-clip.begin),raster});
       if (raster) stack_height+=raster->height;
     }
   }
@@ -303,6 +310,7 @@ std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayo
   const auto safe_height=style.safe_area.bottom-style.safe_area.top;
   std::int64_t offset=0;
   for (auto &entry:active) {
+    if (!entry.raster) continue;
     const auto &raster=*entry.raster;
     // Anchor the entire active stack. Keep the role's authored offset.
     const auto individual_shift=(safe_height-raster.height)*raster.anchor_y/2;
@@ -389,10 +397,14 @@ Json subtitle_explain(const Project &p,const SequenceLayout &layout,Rational tic
   Json::Array entries;
   for (const auto &entry:active_subtitles(p,layout,tick)) {
     const auto box=layout.subtitles ? subtitle_style_report(layout).at("box") : Json();
-    entries.emplace_back(Json::Object{{"attachment",entry.attachment.id},{"clip",entry.clip.id},
+    const bool visible=layout.subtitles && !(entry.edit && entry.edit->hidden);
+    Json::Object report{{"attachment",entry.attachment.id},{"clip",entry.clip.id},
         {"source",entry.attachment.source_json()},{"cue",entry.cue.json()},
-        {"begin",entry.begin.json()},{"end",entry.end.json()},{"visible",bool(layout.subtitles)},{"box",box},
-        {"painted_bounds",layout.subtitles ? subtitle_ink(entry,layout.subtitles->safe_area) : Json()}});
+        {"begin",entry.begin.json()},{"end",entry.end.json()},{"visible",visible},{"box",box},
+        {"painted_bounds",visible ? subtitle_ink(entry,layout.subtitles->safe_area) : Json()}};
+    if (entry.edit)
+      report["caption"]=Json::Object{{"text",entry.edit->text.value_or(entry.cue.text)},{"hidden",entry.edit->hidden}};
+    entries.emplace_back(std::move(report));
   }
   return entries;
 }

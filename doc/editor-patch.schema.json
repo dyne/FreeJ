@@ -15,7 +15,15 @@
       {"type": "object", "additionalProperties": false, "required": ["op", "clip", "time", "new_clip"],
        "properties": {"op": {"const": "split"}, "clip": {"$ref": "#/$defs/id"}, "time": {"$ref": "#/$defs/time"}, "new_clip": {"$ref": "#/$defs/id"}}},
       {"type": "object", "additionalProperties": false, "required": ["op", "clip", "right", "original"],
-       "properties": {"op": {"const": "restore_split"}, "clip": {"$ref": "#/$defs/id"}, "right": {"$ref": "#/$defs/id"}, "original": {"$ref": "editor-sequence.schema.json#/properties/clips/items"}}}
+       "properties": {"op": {"const": "restore_split"}, "clip": {"$ref": "#/$defs/id"}, "right": {"$ref": "#/$defs/id"}, "original": {"$ref": "editor-sequence.schema.json#/properties/clips/items"}}},
+      {"type": "object", "additionalProperties": false, "required": ["op", "attachment", "sha256", "cue", "text", "hidden"],
+       "properties": {
+         "op": {"const": "set_caption"}, "attachment": {"$ref": "#/$defs/id"},
+         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Pinned digest of the original SRT."},
+         "cue": {"type": "string", "pattern": "^srt-[1-9][0-9]{0,8}$"},
+         "text": {"$ref": "editor-sequence.schema.json#/$defs/captionText"},
+         "hidden": {"type": "boolean"}
+       }}
     ]}}
   },
   "$defs": {
@@ -23,5 +31,5 @@
     "time": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
       "properties": {"num": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}, "den": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807}}}
   },
-  "$comment": "The CLI additionally validates revision, references, ranges, handles, geometry, fresh split IDs and generated inverse contiguity before replacing the project."
+  "$comment": "The CLI additionally validates revision, references, ranges, handles, geometry, fresh split IDs, generated inverse contiguity, and the pinned SRT identity before replacing the project."
 }

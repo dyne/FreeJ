@@ -76,11 +76,11 @@ Json read_project_document(const std::filesystem::path &path) {
   if (!input.eof()) invalid("/project","could not read complete project");
   return Json::parse(text);
 }
-Project load_project(const std::filesystem::path &path) {
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode) {
   Project p; p.document=read_project_document(path);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
-    return load_sequence(std::move(p.document),path);
+    return load_sequence(std::move(p.document),path,mode);
   p.project_path=std::filesystem::canonical(path);
   const auto &doc=p.document;
   object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
@@ -303,6 +303,7 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit schema [NAME] --json\n";
       std::cout<<"       freej edit layout SCENE [-o NEW.png] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
+      std::cout<<"       freej edit suggest-captions PROJECT --attachment ID --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
           "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
@@ -341,7 +342,7 @@ int cli(int argc,char **argv) {
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
-    std::string preset_option,target;
+    std::string preset_option,target,attachment_id;
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
     if (command=="verify") {
@@ -363,6 +364,9 @@ int cli(int argc,char **argv) {
       else if((command=="index-boundaries" || command=="suggest-cuts") && option=="--clip" && boundary_clip.empty() && i+1<argc) boundary_clip=argv[++i];
       else if((command=="index-boundaries" || command=="suggest-cuts") && option=="--words" && words.empty() && i+1<argc) words=argv[++i];
       else if(command=="suggest-cuts" && option=="--request" && request_file.empty() && i+1<argc) request_file=argv[++i];
+      else if(command=="suggest-captions" && option=="--attachment" && attachment_id.empty() && i+1<argc) {
+        attachment_id=argv[++i];if (attachment_id.empty()) invalid("/attachment","expected a subtitle attachment ID");
+      }
       else if(command=="preview" && option=="--proposal" && proposal.empty() && i+1<argc) proposal=argv[++i];
       else if(command=="index-boundaries" && option=="--map" && !map) map=true;
       else if(command=="analyze" && option=="--cache" && cache.empty() && i+1<argc) cache=argv[++i];
@@ -410,6 +414,10 @@ int cli(int argc,char **argv) {
       if (!output.empty()) save_layout(frame,output);
       result=std::move(frame.report);
     } else if (command=="import-srt") result=import_srt(argv[2]);
+    else if (command=="suggest-captions") {
+      if (attachment_id.empty()) invalid("/attachment","suggest-captions requires --attachment ID");
+      result=suggest_captions(load_project(argv[2],ProjectLoadMode::read_only),attachment_id);
+    }
     else if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
       result=probe(argv[2],stream,first,end);

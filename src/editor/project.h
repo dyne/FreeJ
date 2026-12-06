@@ -1,5 +1,6 @@
 #ifndef FREEJ_EDITOR_PROJECT_H
 #define FREEJ_EDITOR_PROJECT_H
+#include "caption_glossary.h"
 #include "media.h"
 #include "../engine/composition_tick.h"
 #include <optional>
@@ -51,10 +52,15 @@ struct SrtFile {
   std::string digest;
   std::vector<SubtitleCue> cues;
 };
+struct CaptionOverride {
+  std::optional<std::string> text;
+  bool hidden;
+};
 struct SubtitleAttachment {
   std::string id, path, asset, source_digest;
   int stream=0;
   SrtFile srt;
+  std::map<std::string,CaptionOverride> caption_overrides;
   Json source_json() const;
 };
 struct OutputFrame {
@@ -101,6 +107,7 @@ struct Project {
   int audio_channels=0;
   std::vector<SequenceClip> clips;
   std::vector<SubtitleAttachment> subtitles;
+  CaptionGlossary caption_glossary;
   std::vector<Effect> effects;
   std::vector<AudioTrack> audio_tracks;
   double master_gain=1;
@@ -121,9 +128,10 @@ struct Project {
   OutputFrame resolve(std::int64_t index) const;
   Json explain(std::int64_t index) const;
 };
-Project load_project(const std::filesystem::path &path);
+enum class ProjectLoadMode { regular, read_only };
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular);
 Json read_project_document(const std::filesystem::path &path);
-Project load_sequence(Json document,const std::filesystem::path &path);
+Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular);
 void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
     std::size_t &total_pixels);
 Json title_report(const SequenceLayout &layout);

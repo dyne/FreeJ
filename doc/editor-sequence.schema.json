@@ -21,6 +21,10 @@
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
     "subtitle_attachments": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/subtitleAttachment"}},
     "subtitle_style": {"$ref": "#/$defs/subtitleStyle"},
+    "caption_glossary": {
+      "type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/captionGlossaryRule"},
+      "description": "Optional terminology rules for read-only caption suggestions."
+    },
     "effects": {"type": "array", "maxItems": 64, "items": {
       "type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
       "properties": {"id": {"$ref": "#/$defs/id"}, "plugin": {"$ref": "#/$defs/id"}, "bypass": {"type": "boolean"},
@@ -88,7 +92,35 @@
         "stream": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Video stream index in the bound asset."},
         "path": {"$ref": "#/$defs/id", "description": "Project-relative SRT path."},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Digest of the original SRT bytes."},
-        "source_time_base": {"$ref": "#/$defs/time", "description": "SRT timestamps use a 1/1000-second source time base."}
+        "source_time_base": {"$ref": "#/$defs/time", "description": "SRT timestamps use a 1/1000-second source time base."},
+        "caption_overrides": {
+          "type": "object", "maxProperties": 256, "propertyNames": {"pattern": "^srt-[1-9][0-9]{0,8}$"},
+          "additionalProperties": {"$ref": "#/$defs/captionOverride"},
+          "description": "Caption changes keyed by stable cue ID within this attachment."
+        }
+      }
+    },
+    "captionText": {
+      "description": "Replacement text up to 16384 UTF-8 bytes, or null to use the SRT text.",
+      "anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 16384, "pattern": "^[^\\u0000]+$"}]
+    },
+    "captionOverride": {
+      "type": "object", "additionalProperties": false, "required": ["sha256", "text", "hidden"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Digest of the SRT that defined this cue ID."},
+        "text": {"$ref": "#/$defs/captionText"}, "hidden": {"type": "boolean"}
+      },
+      "not": {"properties": {"text": {"type": "null"}, "hidden": {"const": false}}}
+    },
+    "captionGlossaryPhrase": {
+      "type": "string", "minLength": 1, "maxLength": 80,
+      "pattern": "^[A-Za-z0-9]+(?:(?: +| *- *)[A-Za-z0-9]+){0,7}$"
+    },
+    "captionGlossaryRule": {
+      "type": "object", "additionalProperties": false, "required": ["replacement", "variants"],
+      "properties": {
+        "replacement": {"$ref": "#/$defs/captionGlossaryPhrase"},
+        "variants": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/captionGlossaryPhrase"}}
       }
     },
     "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
