@@ -1,4 +1,4 @@
-"""Exercise the published native recipe, embedded contracts and Python starter."""
+"""Exercise the shipped skill's editor and live drawing recipes."""
 import hashlib
 import json
 import os
@@ -18,7 +18,6 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(scripts))
 from freej_edit import EditError, edit
 from keynote_fixture import create
-
 
 def check_skill_tree(skill, allowed_root):
     entry = skill / "SKILL.md"
@@ -229,8 +228,61 @@ def check_python_starter(directory):
     assert edit("verify", project, output, "--target", "technical")["ok"]
 
 
+def check_drawing_recipes(cli, script_test, directory):
+    directory.mkdir()
+    # Launch the unmodified study through the public host from a directory
+    # with no skill assets. The native harness samples its SDL viewport.
+    hatch = scripts / "hatch-study.js"
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", HOME=directory)
+    live = subprocess.run(
+        [cli, "-c", "-D", "1", "-s", "320x180", "-j", hatch],
+        cwd=directory, env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, timeout=15,
+    )
+    assert live.returncode == 1, live.stdout
+    assert "Hatch study rendered 48 frames" in live.stdout.splitlines(), live.stdout
+
+    def sample(name, changes=()):
+        source = hatch.read_text()
+        for setting, initial, value in changes:
+            declaration = f"const {setting} = {initial};"
+            assert source.count(declaration) == 1, declaration
+            source = source.replace(declaration, f"const {setting} = {value};")
+        study = Path(directory) / f"{name}.js"
+        study.write_text(source)
+        frame = study.with_suffix(".pixels")
+        subprocess.run([script_test, "sample-frame", study, frame],
+                       cwd=directory, env=env, timeout=15, check=True)
+        data = frame.read_bytes()
+        assert len(data) == 320 * 180 * 4
+        return data
+
+    blank = sample("paper", [("lastFrame", 47, 4)])
+    dense = sample("dense")
+    sparse = sample("sparse", [("spacing", 4, 8)])
+    partial_settings = [("lastFrame", 47, 16)]
+    partial = sample("partial", partial_settings)
+    repeat = sample("repeat", partial_settings)
+    other_seed = sample("other-seed", partial_settings + [("seed", 1207, 42)])
+    paper = blank[:4]
+
+    def ink_pixels(frame):
+        return {offset for offset in range(0, len(frame), 4)
+                if frame[offset:offset + 4] != paper}
+
+    assert blank == paper * (320 * 180) and sum(paper) > 255
+    assert partial == repeat
+    assert partial != other_seed
+    dense_ink, sparse_ink, partial_ink = map(ink_pixels, [dense, sparse, partial])
+    assert partial_ink and partial_ink < dense_ink
+    assert sparse_ink and sparse_ink < dense_ink
+    print(f"Hatch study coverage: dense={len(dense_ink)}, sparse={len(sparse_ink)}, "
+          f"partial={len(partial_ink)}; repeated seed and frame matched")
+
+
 if __name__ == "__main__":
     cli = Path(sys.argv[1]).resolve()
+    script_test = Path(sys.argv[2]).resolve()
     os.environ["FREEJ_BIN"] = str(cli)
     guide = check_skill_tree(source_skill, repo)
     check_embedded_schemas()
@@ -238,3 +290,4 @@ if __name__ == "__main__":
         root = Path(directory)
         check_python_starter(root)
         check_native_recipe(cli, source_skill, guide, root)
+        check_drawing_recipes(cli, script_test, root / "Drawing recipes")

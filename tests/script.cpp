@@ -167,6 +167,38 @@ uint32_t pixel(unsigned r, unsigned g, unsigned b) {
         (green_bitmask / 255) * g | (blue_bitmask / 255) * b;
 }
 
+void sample_script_frame(char *script, const char *path) {
+    constexpr int width = 320, height = 180;
+    Context context;
+    auto *screen = context.script_screen("sdl");
+    require(screen && screen->init(width, height, 32) && context.add_screen(screen),
+            "open script sampling viewport");
+    require(context.open_script(script) == 1 && context.quit, "run startup script to quit");
+
+    // Let each worker finish any feed already in progress, then publish the
+    // final authored pixels. Sample the settled state at the requested frame.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    for (Layer *layer = screen->layers.begin(); layer; layer = static_cast<Layer *>(layer->next)) {
+        auto frame = freej_engine::FrameAccess::layer(*layer);
+        const auto generation = (frame ? frame->generation : 0) + 2;
+        while (!frame || frame->generation < generation) {
+            require(std::chrono::steady_clock::now() < deadline, "script layer did not publish its frame");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            frame = freej_engine::FrameAccess::layer(*layer);
+        }
+    }
+    context.cafudda(0);
+
+    std::ofstream output(path, std::ios::binary);
+    for (int y = 0; y < height; ++y) {
+        const auto *row = static_cast<const char *>(screen->coords(0, y));
+        require(row, "read the rendered viewport row");
+        output.write(row, width * sizeof(uint32_t));
+    }
+    output.close();
+    require(bool(output), "write the rendered script frame");
+}
+
 void scene() {
     FixtureDirectory directory;
     // Two opaque pixels, top-left TGA origin, physical BGRA bytes.
@@ -1512,6 +1544,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "scroller")
             return scroller(argv[2]);
+        if (argc == 4 && std::string(argv[1]) == "sample-frame") {
+            sample_script_frame(argv[2], argv[3]);
+            return EXIT_SUCCESS;
+        }
         require(argc == 1, "unknown script test arguments");
         Context context;
         require(context.js != nullptr, "initialize JavaScript interpreter");

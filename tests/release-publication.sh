@@ -46,10 +46,12 @@ diff -u - contents <<'CONTENTS'
 freej/.agents/skills/freej-edit/SKILL.md
 freej/.agents/skills/freej-edit/references/automation.md
 freej/.agents/skills/freej-edit/references/design.md
+freej/.agents/skills/freej-edit/references/drawing.md
 freej/.agents/skills/freej-edit/references/scripting.md
 freej/.agents/skills/freej-edit/references/timeline.md
 freej/.agents/skills/freej-edit/scripts/design_text.js
 freej/.agents/skills/freej-edit/scripts/freej_edit.py
+freej/.agents/skills/freej-edit/scripts/hatch-study.js
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
@@ -87,7 +89,7 @@ check_install() {
     [[ -d $runtime && ! -L $runtime ]]
     diff -r extracted/freej "$runtime"
     "$test_home/.local/bin/freej" -v
-    cmp extracted/freej/.agents/skills/freej-edit/SKILL.md "$test_home/.agents/skills/freej-edit/SKILL.md"
+    diff -r extracted/freej/.agents/skills/freej-edit "$test_home/.agents/skills/freej-edit"
 }
 install_fixture
 check_install
