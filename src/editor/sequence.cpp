@@ -503,7 +503,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
 
 Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
-      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache"});
+      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
@@ -638,11 +638,22 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     load_titles(p,p.layouts.front(),nullptr,"",title_pixels);
     load_layout_subtitles(p,p.layouts.front(),d,"",title_pixels);
   }
+  if (d.has("picture_fade_out")) {
+    p.picture_fade_out=time(d.at("picture_fade_out"),"/picture_fade_out");
+    if (p.picture_fade_out<Rational() || p.finish<p.picture_fade_out)
+      bad("/picture_fade_out","picture fade must fit inside the sequence duration");
+  }
   p.width=p.layout().width;
   p.height=p.layout().height;
   load_effects(p);
   load_reactions(p,mode);
   return p;
+}
+
+Rational Project::picture_gain(Rational at) const {
+  if (!picture_fade_out.num || !(finish-picture_fade_out<at)) return Rational(1);
+  if (!(at<finish)) return Rational();
+  return (finish-at)*Rational(picture_fade_out.den,picture_fade_out.num);
 }
 
 Json sequence_report(const Project &p) {
@@ -663,6 +674,9 @@ Json sequence_report(const Project &p) {
       {"sampling","picture interval hold; nearest pixel center by default, optional Lanczos; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
       {"audio_reactions",p.reactions},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}};
+  if (p.picture_fade_out.num)
+    resolved["picture_fade_out"]=Json::Object{{"start",(p.finish-p.picture_fade_out).json()},
+        {"end",p.finish.json()},{"end_gain",p.picture_gain(p.finish).json()}};
   if (!p.subtitles.empty()) {
     resolved["subtitle_attachments"]=subtitle_report(p);
     resolved["subtitle_style"]=subtitle_style_report(p.layout());
@@ -718,6 +732,7 @@ Json sequence_explain(const Project &p,std::int64_t index) {
       {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(layout,r.begin)},{"effects",effect_explain(p,r.begin)},
       {"audio_reactions",reaction_explain(p,r.begin)}};
   if (!p.subtitles.empty()) result["subtitles"]=subtitle_explain(p,layout,r.begin);
+  if (p.picture_fade_out.num) result["picture_gain"]=p.picture_gain(r.begin).json();
   if (!layout.id.empty()) result["layout"]=layout.id;
   return result;
 }

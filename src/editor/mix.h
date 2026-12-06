@@ -1,6 +1,7 @@
 #ifndef FREEJ_EDITOR_MIX_H
 #define FREEJ_EDITOR_MIX_H
 #include "project.h"
+#include "limiter.h"
 namespace freej_edit {
 void load_mix(Project &project);
 Json mix_report(const Project &project);
@@ -11,6 +12,9 @@ public:
   const std::vector<float> &tap(const std::string &name,const std::function<void()> &checkpoint={});
 private:
   friend class AudioWindow;
+  void source_pcm(const SequenceClip &clip, std::int64_t first, std::int64_t end,
+                  float *out, bool indexed, const std::function<void()> &checkpoint);
+  std::map<std::string,std::unique_ptr<DialogueLimiter>> limiters_;
   const Project &p_;
   std::map<std::string,std::vector<float>> cache_;
   std::size_t allocated_=0;

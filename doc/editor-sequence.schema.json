@@ -12,6 +12,7 @@
   },
   "else": {"required": ["canvas"], "not": {"required": ["default_layout"]}},
   "properties": {
+    "picture_fade_out": {"$ref": "#/$defs/nonnegativeTime", "description": "Sequence-wide linear fade to black over the final rational duration, after all picture layers and effects."},
     "design": {"$ref": "#/$defs/design"},
     "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at the sequence canvas size."},
     "layouts": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/layout"}},
@@ -175,7 +176,8 @@
         "anchor": {"$ref": "editor-title.schema.json#/properties/anchor"}
       }
     }},
-    "mix": {"type": "object", "additionalProperties": false, "properties": {
+    "mix": {"type": "object", "additionalProperties": false, "not": {"required": ["gain", "gain_db"]}, "properties": {
+      "gain_db": {"type": "number", "minimum": -120, "maximum": 24}, "limiter": {"type": "boolean"},
       "gain": {"type": "number", "minimum": 0, "maximum": 16}, "mute": {"type": "boolean"},
       "delay": {"$ref": "#/$defs/nonnegativeTime"}, "replace": {"$ref": "#/$defs/id"},
       "duck": {"type": "object", "additionalProperties": false, "required": ["tap", "threshold", "reduction", "attack", "release"],

@@ -198,6 +198,86 @@ def sustained(cli, fixture, work, display, name):
             "last_label": "00:30:02.560 | Slide source 02:05:59.560 | End"}
 
 
+def dialogue_playback(cli, fixture, work, display, name):
+    """Compare live seeked PCM with FFmpeg run continuously from the source trim."""
+    from test_dialogue import FILTER, RATE, dialogue_settings, f32
+    directory = work / "dialogue"
+    directory.mkdir()
+    project = json.loads((fixture / "long.json").read_text())
+    dialogue_settings(project)
+    for resource in ("long.mkv", "keynote.srt", "DejaVuSans.ttf", "portrait-layout"):
+        (directory / resource).symlink_to((fixture / resource).resolve())
+    path = directory / "project.json"
+    path.write_text(json.dumps(project))
+    validated = json.loads(subprocess.check_output([cli, "edit", "validate", path, "--json"]))["resolved"]
+    assert validated["output_sample_count"] == 86524800 and validated["output_frame_count"] == 45065
+
+    # Verify each 8 kHz cycle from the actual muxed fixture. Feed its 48 kHz
+    # linear interpolation into an independent, continuous FFmpeg graph. Keep
+    # only the final 10.6 seconds of output for the window comparison.
+    start = 1792
+    seek_sample = (start - 5) * RATE
+    reference_file = directory / "continuous-tail.raw"
+    oracle_env = dict(os.environ)
+    oracle_env.pop("LD_LIBRARY_PATH", None)
+    decode = ["ffmpeg", "-v", "error", "-i", str(fixture / "long.mkv"), "-map", "0:a", "-f", "f32le", "-"]
+    oracle = ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
+              "-af", f"{FILTER},atrim=start_sample={seek_sample}", "-f", "f32le", str(reference_file)]
+    with subprocess.Popen(decode, stdout=subprocess.PIPE, env=oracle_env) as source, \
+            subprocess.Popen(oracle, stdin=subprocess.PIPE, env=oracle_env) as processor:
+        cycle = source.stdout.read(12 * 8000 * 4)
+        src = array("f", cycle)
+        assert len(src) == 96000 and src[0] == .75
+        expanded = array("f", (current + (src[(i+1) % len(src)] - current) * phase / 6
+                               for i,current in enumerate(src) for phase in range(6)))
+        for iteration in range(149):
+            if iteration:
+                assert source.stdout.read(len(cycle)) == cycle
+            processor.stdin.write(expanded)
+        tail = source.stdout.read()
+        assert len(tail) == 76800 * 4 and tail == cycle[:len(tail)]
+        last = expanded[:76800*6]
+        last[-6:] = array("f", [src[76799]]) * 6
+        processor.stdin.write(last)
+        processor.stdin.close()
+        assert source.wait(timeout=10) == processor.wait(timeout=20) == 0
+    expected = array("f", reference_file.read_bytes())
+    assert len(expected) == 508800
+    for i in range(len(expected)-24000, len(expected)):
+        expected[i] *= f32((len(expected)-i)/24000)
+
+    pcm = directory / "device.raw"
+    env = playback_environment(name, pcm)
+    env["PATH"] = "/no-runtime-tools"
+    command = [str(cli), "edit", "play", str(path), "--layout", "Landscape", "--start", clock(start), "--timings"]
+    with (directory / "player.log").open("wb") as stream, subprocess.Popen(
+            command, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT) as player:
+        try:
+            win = await_title(display, player, "Landscape | Sequence 00:29:53.", timeout=20)
+            key(display, win, ord("l"))
+            await_title(display, player, "Portrait | Sequence 00:29:54.", timeout=10)
+            await_title(display, player, "00:30:02.560 | Slide source 02:05:59.560 | End", timeout=20)
+            key(display, win, ord("q"))
+            assert player.wait(timeout=5) == 0
+        finally:
+            if player.poll() is None:
+                player.kill()
+    captured = array("f", pcm.read_bytes())
+    assert captured[::2] == captured[1::2]
+    heard = captured[::2]
+    marker = next(i for i in range(47000, 64000)
+                  if abs(heard[i]-.79) < 1e-6 and heard[i+6] == 0 and
+                  abs(heard[i-1]-expected[47999]) < 1e-6)
+    origin = marker - RATE
+    assert 0 <= origin < 12000 and len(heard) >= origin+len(expected)
+    worst = max(abs(a-b) for a,b in zip(heard[origin:origin+len(expected)],expected))
+    assert worst < 2e-6, (origin, worst)
+    return {"command":command,"reference_command":oracle,"decode_command":decode,"device_origin_sample":origin,
+            "sequence_samples":validated["output_sample_count"],"sequence_frames":validated["output_frame_count"],
+            "continuous_reference_input_samples":149*12*RATE+len(last),"compared_tail_frames":len(expected),
+            "worst_absolute_error":worst,"peak":max(map(abs,expected)),"layout_switch":"Landscape to Portrait"}
+
+
 def check_finished_clips(cli, fixture, work, display, name):
     # Each cut refers to the same recording. Only the displayed clip needs a
     # live decoder, even after traversing many source handles in one process.
@@ -240,6 +320,11 @@ def profile(args, work):
         display = xlib["Display"](name)
         try:
             env = playback_environment(name, os.devnull)
+            if args.dialogue_only:
+                result["dialogue"] = dialogue_playback(args.cli, fixture, work, display, name)
+                (work / "profile.json").write_text(json.dumps(result, indent=2) + "\n")
+                print(json.dumps(result["dialogue"]))
+                return
             for start, paused in [(3, False), (13, False), (1802, False), (3, True),
                                   (13, True), (8, True), (1802, True)]:
                 group = []
@@ -254,6 +339,7 @@ def profile(args, work):
             if not args.baseline:
                 result["duration_scaling"] = check_duration_scaling(args.cli, fixture, work, display, env)
                 result["sustained"] = sustained(args.cli, fixture, work, display, name)
+                result["dialogue"] = dialogue_playback(args.cli, fixture, work, display, name)
                 result["cut_resources"] = check_finished_clips(args.cli, fixture, work, display, name)
         finally:
             display.x.XCloseDisplay(display.ptr)
@@ -266,6 +352,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--dialogue-only", action="store_true", help="compare seeked dialogue with the continuous reference")
     parser.add_argument("--baseline", action="store_true", help="accept the prior binary's timing fields")
     parser.add_argument("--repeats", type=int, choices=range(1, 11), default=1)
     args = parser.parse_args()

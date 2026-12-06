@@ -53,10 +53,19 @@ def await_title(display, process, *parts, timeout=15):
     deadline = time.monotonic() + timeout
     title = ""
     while time.monotonic() < deadline and process.poll() is None:
-        for win in display.windows():
-            title = display.window_title(win)
-            if all(part in title for part in parts):
-                return win
+        # SDL can destroy a transient window between XQueryTree and the next
+        # attribute or title query. Read one consistent snapshot, then release
+        # the server before waiting for the player to update its title.
+        ptr = C.c_void_p(display.ptr)
+        display.x.XGrabServer(ptr)
+        try:
+            for win in display.windows():
+                title = display.window_title(win)
+                if all(part in title for part in parts):
+                    return win
+        finally:
+            display.x.XUngrabServer(ptr)
+            display.x.XFlush(ptr)
         time.sleep(0.01)
     raise AssertionError(f"waiting for {parts}, last title {title!r}, exit {process.poll()}")
 

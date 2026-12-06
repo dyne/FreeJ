@@ -153,10 +153,11 @@ Both profiles use [FFmpeg 7.1.5](https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz
 for movie decoding. The [movie SDK lock](../tests/movie-linux-sdk.lock)
 pins the release source and the recipe builds the decoder and native
 demuxer libraries, plus FFV1/float32 PCM encoders and Matroska muxing for
-[headless reference extraction](editor.md). Programs and avfilter remain
-disabled. The compatibility recipe also builds WebM muxing and links pinned
+[headless reference extraction](editor.md). Both profiles include libavfilter's
+channel-linked audio limiter and sample converter. The SDK builds libraries only.
+The compatibility recipe also builds WebM muxing and links pinned
 libvpx 1.17.0 and libopus 1.6.1 into libavcodec using the
-[WebM SDK lock](../tests/webm-linux-sdk.lock). It stages the five FFmpeg
+[WebM SDK lock](../tests/webm-linux-sdk.lock). It stages the six FFmpeg
 runtime libraries beside libfreej along with the source locks and notices
 under `share/doc/freej/movie-runtime/`. The static preset reports reference
 delivery only. Use `freej edit capabilities --json` for the actual editor

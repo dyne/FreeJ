@@ -39,7 +39,7 @@ pkg_get_variable(movie_libdir libavformat libdir)
 pkg_get_variable(pipewire_libdir libpipewire-0.3 libdir)
 set(sdk_libdir "${FREEJ_NATIVE_SDK}/lib")
 freej_require_archives(FREEJ_STATIC_ARCHIVES "${sdl_libdir}" SDL3 SDL3_image SDL3_ttf)
-freej_require_archives(FREEJ_STATIC_ARCHIVES "${movie_libdir}" avcodec avformat avutil swscale swresample)
+freej_require_archives(FREEJ_STATIC_ARCHIVES "${movie_libdir}" avcodec avformat avutil swscale swresample avfilter)
 freej_require_archives(FREEJ_STATIC_ARCHIVES "${pipewire_libdir}" pipewire-0.3)
 execute_process(COMMAND "${CMAKE_NM}" "${pipewire_libdir}/libpipewire-0.3.a"
     OUTPUT_VARIABLE pipewire_symbols ERROR_QUIET RESULT_VARIABLE nm_result)

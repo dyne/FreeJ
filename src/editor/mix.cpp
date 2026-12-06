@@ -61,8 +61,18 @@ void load_mix(Project &p) {
     if(std::get<std::string>(v.at("kind").value)!="audio") {if(v.has("mix")) bad(f,"only audio tracks have mix controls");continue;}
     AudioTrack t;t.id=std::get<std::string>(v.at("id").value);
     if(v.has("mix")) {
-      auto &m=v.at("mix");fields(m,f,{"gain","mute","delay","replace","duck"});
+      auto &m=v.at("mix");fields(m,f,{"gain","gain_db","limiter","mute","delay","replace","duck"});
       if(m.has("gain")) t.gain=number(m.at("gain"),f+"/gain",0,16);
+      if(m.has("gain_db")) {
+        if (m.has("gain")) bad(f+"/gain_db","choose one gain unit");
+        t.gain_db=number(m.at("gain_db"),f+"/gain_db",-120,24);
+        t.input_gain=std::pow(10.0,*t.gain_db/20.0);
+      }
+      if(m.has("limiter")) {
+        auto enabled=std::get_if<bool>(&m.at("limiter").value);
+        if (!enabled) bad(f+"/limiter","expected boolean");
+        t.limiter=*enabled;
+      }
       if(m.has("mute")) {auto b=std::get_if<bool>(&m.at("mute").value);if(!b) bad(f+"/mute","expected boolean");t.mute=*b;}
       if(m.has("delay")) t.delay=time(m.at("delay"),f+"/delay");
       if(m.has("replace")) t.replace=string(m.at("replace"),f+"/replace");
@@ -96,6 +106,49 @@ void load_mix(Project &p) {
   for(auto &c:p.clips) if(c.kind=="audio") p.finish=std::max(p.finish,c.at+track(p,c.track).delay+c.end-c.begin);
 }
 
+void AudioMix::source_pcm(const SequenceClip &c, std::int64_t first, std::int64_t end,
+                          float *out, bool indexed, const std::function<void()> &checkpoint) {
+  auto &t=track(p_,c.track);
+  // One source-sample preroll permits interpolation across the trim edge.
+  auto rate=int(std::get<std::int64_t>(c.source.streams[c.stream].at("sample_rate").value));
+  const auto at=c.at+t.delay;
+  AudioData data;
+  auto preroll=Rational(1,rate);
+  if (indexed) {
+    auto source=c.begin-at;
+    auto margin=Rational(1,c.audio_index.minimum_sample_rate);
+    auto &reader=readers_[c.id];
+    if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.path,c.stream,c.audio_index);
+    data.blocks=reader->read(std::max(c.begin-preroll,source+Rational(first,p_.sample_rate)-margin),
+                             std::min(c.end+preroll,source+Rational(end,p_.sample_rate)+margin),checkpoint);
+  } else data=read_audio(c.source.path,c.stream,c.begin-preroll,c.end+preroll);
+  std::size_t b=0;
+  for(auto i=first;i<end;++i) {
+    if(checkpoint && i%4096==0) checkpoint();
+    auto source=c.begin+Rational(i,p_.sample_rate)-at;
+    while(b<data.blocks.size() && !(source<data.blocks[b].begin+Rational(data.blocks[b].count(),data.blocks[b].sample_rate))) ++b;
+    if(b==data.blocks.size() || source<data.blocks[b].begin) continue;
+    auto &block=data.blocks[b]; auto pos=(source-block.begin)*Rational(block.sample_rate);
+    auto sample=pos.num/pos.den;
+    // Preserve v2's accepted fractional-trim hold when no rate conversion is needed.
+    auto fraction=block.sample_rate==p_.sample_rate ? 0.0:real(pos-Rational(sample));
+    auto read=[&](int ch) {
+      float a=block.samples[std::size_t(sample)*block.channels+ch],z=a;
+      if(sample+1<block.count()) z=block.samples[std::size_t(sample+1)*block.channels+ch];
+      else if(b+1<data.blocks.size() && data.blocks[b+1].begin==block.begin+Rational(block.count(),block.sample_rate)) z=data.blocks[b+1].samples[ch];
+      return float(a+(z-a)*fraction);
+    };
+    for(int ch=0;ch<p_.audio_channels;++ch) {
+      float value=0;
+      if(block.channels==p_.audio_channels) value=read(ch);
+      else if(block.channels==1) value=read(0);
+      else if(p_.audio_channels==1) {for(int k=0;k<block.channels;++k) value+=read(k)/block.channels;}
+      else if(ch<block.channels) value=read(ch);
+      out[std::size_t(i-first)*p_.audio_channels+ch]=value;
+    }
+  }
+}
+
 const std::vector<float> &AudioMix::tap(const std::string &name,const std::function<void()> &checkpoint) {
   if(auto i=cache_.find(name);i!=cache_.end()) return i->second;
   auto deps=dependencies(p_,name);
@@ -119,60 +172,52 @@ const std::vector<float> &AudioMix::tap(const std::string &name,const std::funct
   if(name.starts_with("source:")) {
     auto &c=*std::find_if(p_.clips.begin(),p_.clips.end(),[&](auto &c){return c.id==name.substr(7);});
     auto &t=track(p_,c.track);
-    // One source-sample preroll permits interpolation across the trim edge.
-    auto rate=int(std::get<std::int64_t>(c.source.streams[c.stream].at("sample_rate").value));
-    const auto at=c.at+t.delay,finish=at+c.end-c.begin;
-    auto first=std::max(first_,ceiling(at*Rational(p_.sample_rate)));
-    auto end=std::min(end_sample,ceiling(finish*Rational(p_.sample_rate)));
-    AudioData data;
-    if (first<end) {
-      auto preroll=Rational(1,rate);
-      if (window) {
-        auto source=c.begin-at;
-        auto margin=Rational(1,c.audio_index.minimum_sample_rate);
-        auto &reader=readers_[name];
-        if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.path,c.stream,c.audio_index);
-        data.blocks=reader->read(std::max(c.begin-preroll,source+Rational(first,p_.sample_rate)-margin),
-                                 std::min(c.end+preroll,source+Rational(end,p_.sample_rate)+margin),checkpoint);
-      } else data=read_audio(c.source.path,c.stream,c.begin-preroll,c.end+preroll);
-    } else if (window) readers_.erase(name);
-    std::size_t b=0;
-    for(auto i=first;i<end;++i) {
-      if(checkpoint && i%4096==0) checkpoint();
-      auto source=c.begin+Rational(i,p_.sample_rate)-at;
-      while(b<data.blocks.size() && !(source<data.blocks[b].begin+Rational(data.blocks[b].count(),data.blocks[b].sample_rate))) ++b;
-      if(b==data.blocks.size() || source<data.blocks[b].begin) continue;
-      auto &block=data.blocks[b]; auto pos=(source-block.begin)*Rational(block.sample_rate);
-      auto sample=pos.num/pos.den;
-      // Preserve v2's accepted fractional-trim hold when no rate conversion is needed.
-      auto fraction=block.sample_rate==p_.sample_rate ? 0.0:real(pos-Rational(sample));
-      auto read=[&](int ch) {
-        float a=block.samples[std::size_t(sample)*block.channels+ch],z=a;
-        if(sample+1<block.count()) z=block.samples[std::size_t(sample+1)*block.channels+ch];
-        else if(b+1<data.blocks.size() && data.blocks[b+1].begin==block.begin+Rational(block.count(),block.sample_rate)) z=data.blocks[b+1].samples[ch];
-        return float(a+(z-a)*fraction);
-      };
-      for(int ch=0;ch<p_.audio_channels;++ch) {
-        float value=0;
-        if(block.channels==p_.audio_channels) value=read(ch);
-        else if(block.channels==1) value=read(0);
-        else if(p_.audio_channels==1) {for(int k=0;k<block.channels;++k) value+=read(k)/block.channels;}
-        else if(ch<block.channels) value=read(ch);
-        out[std::size_t(i-first_)*p_.audio_channels+ch]=value;
-      }
-    }
+    const auto at=c.at+t.delay;
+    const auto first=std::max(first_,ceiling(at*Rational(p_.sample_rate)));
+    const auto end=std::min(end_sample,ceiling((at+c.end-c.begin)*Rational(p_.sample_rate)));
+    if (first<end) source_pcm(c,first,end,out.data()+(first-first_)*p_.audio_channels,window,checkpoint);
+    else readers_.erase(c.id);
   } else if(name.starts_with("pre:")) {
     for(auto &dep:deps) {
-      auto &pcm=tap(dep,checkpoint);auto &c=*std::find_if(p_.clips.begin(),p_.clips.end(),[&](auto &c){return "source:"+c.id==dep;});
+      auto &c=*std::find_if(p_.clips.begin(),p_.clips.end(),[&](auto &c){return "source:"+c.id==dep;});
       auto &t=track(p_,c.track);
-      for(std::int64_t i=0;i<frames;++i) {
+      const auto at=c.at+t.delay, duration=c.end-c.begin;
+      const auto clip_first=ceiling(at*Rational(p_.sample_rate));
+      const auto clip_end=ceiling((at+duration)*Rational(p_.sample_rate));
+      const auto first=std::max(first_,clip_first),end=std::min(end_sample,clip_end);
+      if (first>=end) { limiters_.erase(c.id); readers_.erase(c.id); continue; }
+      const auto offset=std::size_t(first-first_)*p_.audio_channels;
+      std::vector<float> processed;
+      const float *pcm;
+      if (t.limiter) {
+        const auto size=std::size_t(end-first)*p_.audio_channels;
+        if (size>limit-allocated_)
+          throw Error("unavailable_capability","/audio","dialogue buffer exceeds 256 MiB mix budget");
+        if (auto *profile=PlayProfile::active)
+          profile->mix_peak_bytes=std::max<std::uint64_t>(profile->mix_peak_bytes,(allocated_+size)*sizeof(float));
+        processed.resize(size);
+        auto read=[&](auto begin,auto stop,float *samples) { source_pcm(c,begin,stop,samples,true,checkpoint); };
+        auto &limiter=limiters_[c.id];
+        if (!limiter || limiter->output_position()!=first) {
+          auto start=DialogueLimiter::seek_start(first,clip_first,p_.sample_rate,p_.audio_channels,t.input_gain,read);
+          limiter=std::make_unique<DialogueLimiter>(p_.sample_rate,p_.audio_channels,start);
+        }
+        limiter->read(first,end,clip_end,t.input_gain,read,processed.data());
+        if (end==clip_end) { limiters_.erase(c.id); readers_.erase(c.id); }
+        pcm=processed.data();
+      } else pcm=tap(dep,checkpoint).data()+offset;
+      for(auto i=first;i<end;++i) {
         if(checkpoint && i%4096==0) checkpoint();
-        auto elapsed=Rational(first_+i,p_.sample_rate)-c.at-t.delay,remain=c.end-c.begin-elapsed;
-        double gain=1;
-        if(elapsed<Rational() || !(Rational()<remain)) continue;
-        if(Rational()<c.fade_in) gain=std::min(gain,real(elapsed*Rational(c.fade_in.den,c.fade_in.num)));
-        if(Rational()<c.fade_out) gain=std::min(gain,real(remain*Rational(c.fade_out.den,c.fade_out.num)));
-        for(int ch=0;ch<p_.audio_channels;++ch) {auto at=std::size_t(i)*p_.audio_channels+ch;out[at]+=pcm[at]*float(gain);}
+        auto elapsed=Rational(i,p_.sample_rate)-at,remain=duration-elapsed;
+        double fade=1;
+        if(Rational()<c.fade_in) fade=std::min(fade,real(elapsed*Rational(c.fade_in.den,c.fade_in.num)));
+        if(Rational()<c.fade_out) fade=std::min(fade,real(remain*Rational(c.fade_out.den,c.fade_out.num)));
+        auto sample=std::size_t(i-first)*p_.audio_channels;
+        for(int ch=0;ch<p_.audio_channels;++ch) {
+          float value=pcm[sample+ch];
+          if (t.gain_db && !t.limiter) value=float(value*t.input_gain);
+          out[offset+sample+ch]+=value*float(fade);
+        }
       }
     }
   } else if(name.starts_with("post:")) {
@@ -216,6 +261,7 @@ std::vector<float> AudioWindow::read(const std::string &name,std::int64_t first,
     const auto target=first-first%block_size;
     if (block_.end_<0 || name!=tap_ || target<block_.first_) {
       block_.envelopes_.clear();
+      block_.limiters_.clear();
       block_.readers_.clear();
       block_.end_=stateful_ ? 0 : target;
       block_.first_=-1;
@@ -244,23 +290,26 @@ std::vector<float> AudioWindow::read(const std::string &name,std::int64_t first,
 }
 
 Json mix_report(const Project &p) {
-  Json::Array taps;
+  Json::Array taps; Json::Object dialogue;
   for(auto &c:p.clips) if(c.kind=="audio") taps.emplace_back("source:"+c.id);
+  for(auto &t:p.audio_tracks) if (t.gain_db || t.limiter)
+    dialogue[t.id]=Json::Object{{"gain_db",t.gain_db.value_or(0)},{"amplitude",t.input_gain},{"limiter",t.limiter},
+        {"sample_peak_ceiling",t.limiter ? Json(.79) : Json()},{"compensated_lookahead_samples",t.limiter ? p.sample_rate*5/1000-1 : 0}};
   for(auto &t:p.audio_tracks) {taps.emplace_back("pre:"+t.id);taps.emplace_back("post:"+t.id);}
   taps.emplace_back("master");
-  return Json::Object{{"taps",taps},{"master_gain",p.master_gain},{"resampling","linear for differing rates; equal-rate interval hold; zero algorithmic latency; source timestamps preserved"},
+  return Json::Object{{"taps",taps},{"dialogue",std::move(dialogue)},{"master_gain",p.master_gain},{"resampling","linear for differing rates; equal-rate interval hold; zero algorithmic latency; source timestamps preserved"},
     {"channels","identity; mono duplicate; multichannel to mono arithmetic mean; otherwise indexed channels with zero padding"},
-    {"headroom","float sum, no limiter or normalization; master_gain is explicit"},{"delay","nonnegative intentional track delay; no hidden processing delay"}};
+    {"headroom","float sum; optional per-clip dialogue limiting before fades; explicit master_gain"},{"delay","nonnegative intentional track delay; no hidden processing delay"}};
 }
 Json audio_tap(const Project &p,const std::string &name,std::int64_t frame) {
   if(!p.sequence) throw Error("unavailable_capability","/audio","named taps require a version 2 sequence");
-  auto r=p.request(frame);AudioMix mix(p);auto &pcm=mix.tap(name);Json::Array channels;
+  auto r=p.request(frame);AudioWindow mix(p);auto pcm=mix.read(name,r.first_sample,r.end_sample);Json::Array channels;
   for(int ch=0;ch<p.audio_channels;++ch) {
-    double sum=0,peak=0;for(auto i=r.first_sample;i<r.end_sample;++i) {auto v=pcm[std::size_t(i)*p.audio_channels+ch];sum+=double(v)*v;peak=std::max(peak,std::abs(double(v)));}
+    double sum=0,peak=0;for(auto i=r.first_sample;i<r.end_sample;++i) {auto v=pcm[std::size_t(i-r.first_sample)*p.audio_channels+ch];sum+=double(v)*v;peak=std::max(peak,std::abs(double(v)));}
     channels.emplace_back(Json::Object{{"rms",r.first_sample==r.end_sample ? 0.0:std::sqrt(sum/(r.end_sample-r.first_sample))},{"peak",peak}});
   }
-  auto start=std::size_t(r.first_sample)*p.audio_channels,count=std::size_t(r.end_sample-r.first_sample)*p.audio_channels;
+  auto count=std::size_t(r.end_sample-r.first_sample)*p.audio_channels;
   return Json::Object{{"ok",true},{"tap",name},{"frame",frame},{"first_sample",r.first_sample},{"end_sample",r.end_sample},{"channels",channels},
-    {"pcm_f32le_sha256",digest_pcm(count ? pcm.data()+start:nullptr,count)},{"mix",mix_report(p)}};
+    {"pcm_f32le_sha256",digest_pcm(count ? pcm.data():nullptr,count)},{"mix",mix_report(p)}};
 }
 }

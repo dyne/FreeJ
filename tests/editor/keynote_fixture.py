@@ -74,6 +74,25 @@ def create_long(directory):
         clip.update(asset="recording")
         clip["range"]["end"] = {"num": 37798, "den": 5}
     (directory / "long.json").write_text(json.dumps(project, indent=2) + "\n")
+    finish_keynote(directory, project)
+
+
+def finish_keynote(directory, original):
+    project = copy.deepcopy(original)
+    project["picture_fade_out"] = {"num": 1, "den": 2}
+    for track in project["tracks"]:
+        if track["kind"] == "audio":
+            track["mix"] = {"gain_db": 11, "limiter": True}
+    for clip in project["clips"]:
+        if clip["transform"] is None:
+            clip.update(fade_in={"num": 2, "den": 25}, fade_out={"num": 1, "den": 2})
+    attachment, = project["subtitle_attachments"]
+    subtitle = directory / "finished.srt"
+    existing = (directory / attachment["path"]).read_text()
+    subtitle.write_text(existing.rstrip()+"\n\n3\n02:05:58,900 --> 02:05:59,600\nThe closing slide.\n")
+    attachment.update(path=subtitle.name, sha256=hashlib.sha256(subtitle.read_bytes()).hexdigest())
+    (directory / "finished.json").write_text(json.dumps(project, indent=2) + "\n")
+    return project
 
 
 class Raster:

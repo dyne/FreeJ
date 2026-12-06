@@ -130,6 +130,14 @@ def main():
         for p in swatch.iterdir():shutil.copyfile(p,evidence/p.name)
         call('swatch','--frame',3,'-o',swatch,error='invalid_request')
         passed('chosen-frame-before-after-swatch-uses-normal-timeline-and-preserves-existing-destination')
+        doc["picture_fade_out"]=q(F(4,25))
+        with_fade=render()
+        for n,pixels in enumerate(expected):
+            weight=min(F(1),F(5-n,4))
+            oracle=bytes(int(v*weight+F(1,2)) for v in pixels)
+            assert with_fade[n*len(pixels):(n+1)*len(pixels)]==oracle
+        del doc["picture_fade_out"]
+        passed("fade follows the complete ordered brightness and invert chain")
         doc['effects'].reverse()
         assert render()==b''.join(bytes(min(255,255-p+((1+p)*n*64)//256) for p in picture) for n,picture in enumerate(pictures))
         doc['effects']=[effect('bright',brightness,{'p1':numeric},True),effect('invert',invert)]

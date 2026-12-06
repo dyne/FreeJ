@@ -9,6 +9,8 @@ Inspect `schema sequence --json` under `freej edit` when authoring a project. As
 | Reframe or animate | Set crop in source pixels, fit/fill and quarter-turn rotation. Use transform controls for opacity, x, y or scale. Check the composed frame with explain and swatch. |
 | Make a J or L cut | Use independent picture and dialogue clips. Trim or move one while maintaining the other's source handles. Audio range units are time. |
 | Mix dialogue and music | Add separate audio tracks. Control gain, mute, delay and master gain. For ducking, attach a duck object on music with tap pre:dialogue, threshold, reduction and rational attack/release. |
+| Finish keynote speech | Set the speech track's `mix` to `{"gain_db":11,"limiter":true}`, the clip's `at` to five seconds, `fade_in` to 2/25 and `fade_out` to 1/2 in rational seconds. The linked 0.79 peak ceiling precedes the clip fades. Inspect the result with `edit audio-tap PROJECT --tap master --frame FRAME --json` and listen with `edit play`. |
+| Fade the finished picture | Set the sequence's `picture_fade_out` to `{"num":1,"den":2}`. Inspect `picture_gain` with `edit explain` and review either layout in `edit play`. The artwork, slide and captions fade together. |
 | Replace production audio | Set the replacement track's mix.replace to the old track ID. This changes routing for the entire project. For a local replacement, edit clip ranges and fades. |
 
 ## Inspect and audition a decision
