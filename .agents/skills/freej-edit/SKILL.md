@@ -9,8 +9,9 @@ description: Edit and watch saved FreeJ sequences, review layouts and captions, 
 - Make a file for an interval or a bundle around a join with `freej edit preview`. For a delivery file, use `freej edit render` and `freej edit verify`.
 - Use the [JavaScript host](references/scripting.md#drive-a-live-show-with-javascript) for a live performance with layers, controllers or capture inputs.
 
-For hatching, two-ink prints, and drawing cues in a live show, start with the
-[drawing guide](references/drawing.md).
+The [drawing guide](references/drawing.md) covers mark-making and live cues.
+Run the [seeded hatch study](references/drawing.md#run-the-installed-hatch-study)
+or [play the two-ink fingerprint](references/drawing.md#play-the-installed-fingerprint-show).
 
 ## Start from the media
 

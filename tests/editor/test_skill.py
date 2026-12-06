@@ -242,8 +242,7 @@ def check_drawing_recipes(cli, script_test, directory):
     assert live.returncode == 1, live.stdout
     assert "Hatch study rendered 48 frames" in live.stdout.splitlines(), live.stdout
 
-    def sample(name, changes=()):
-        source = hatch.read_text()
+    def sample_script(name, source, changes=()):
         for setting, initial, value in changes:
             declaration = f"const {setting} = {initial};"
             assert source.count(declaration) == 1, declaration
@@ -256,6 +255,9 @@ def check_drawing_recipes(cli, script_test, directory):
         data = frame.read_bytes()
         assert len(data) == 320 * 180 * 4
         return data
+
+    def sample(name, changes=()):
+        return sample_script(name, hatch.read_text(), changes)
 
     blank = sample("paper", [("lastFrame", 47, 4)])
     dense = sample("dense")
@@ -278,6 +280,51 @@ def check_drawing_recipes(cli, script_test, directory):
     assert sparse_ink and sparse_ink < dense_ink
     print(f"Hatch study coverage: dense={len(dense_ink)}, sparse={len(sparse_ink)}, "
           f"partial={len(partial_ink)}; repeated seed and frame matched")
+
+    skill = scripts.parent
+    handbook = (skill / "SKILL.md").read_text()
+    assert "references/drawing.md#run-the-installed-hatch-study" in handbook
+    assert "references/drawing.md#play-the-installed-fingerprint-show" in handbook
+    fingerprint = scripts / "fingerprint-show.js"
+    show = subprocess.run(
+        [cli, "-c", "-D", "1", "-s", "640x360", "-j", fingerprint],
+        cwd=directory, env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, timeout=15,
+    )
+    assert show.returncode == 1, show.stdout
+    assert "Fingerprint show rendered 80 frames" in show.stdout.splitlines(), show.stdout
+
+    source = fingerprint.read_text()
+
+    def pose(name, frame, changes=()):
+        return sample_script(name, source, [("scoreFrames", 80, frame + 1), *changes])
+
+    def ink_mask(frame, rgb):
+        # The SDL sampling viewport stores BGRA, with alpha owned by the mixer.
+        bgr = bytes.fromhex(rgb)[::-1]
+        return {offset for offset in range(0, len(frame), 4) if frame[offset:offset + 3] == bgr}
+
+    opening = pose("fingerprint-opening", 0)
+    half = pose("fingerprint-half", 22)
+    peak = pose("fingerprint-peak", 50)
+    rest = pose("fingerprint-rest", 68)
+    quiet = pose("fingerprint-quiet", 50, [("accentPixels", 9, 3)])
+    reduced = [("reducedMotion", "false", "true")]
+    still_open = pose("fingerprint-still-opening", 0, reduced)
+    still_peak = pose("fingerprint-still-peak", 50, reduced)
+
+    key, rust, tip = "182b31", "bc4628", "fbb550"
+    assert not any(ink_mask(opening, color) for color in (key, rust, tip))
+    assert ink_mask(half, tip) and not ink_mask(peak, tip) and not ink_mask(rest, tip)
+    assert 0 < len(ink_mask(half, key)) < len(ink_mask(rest, key))
+    assert ink_mask(peak, key) == ink_mask(quiet, key) == ink_mask(rest, key)
+    rest_rust, quiet_rust, peak_rust = (ink_mask(frame, rust) for frame in (rest, quiet, peak))
+    assert rest_rust and quiet_rust and peak_rust
+    assert max(offset // 4 % 320 for offset in peak_rust) > max(offset // 4 % 320 for offset in quiet_rust)
+    assert still_open == still_peak
+    for color in (key, rust, tip):
+        assert ink_mask(still_peak, color) == ink_mask(rest, color)
+    print("Fingerprint show: opening, tip, both plate roles, quieter beat and reduced motion passed")
 
 
 if __name__ == "__main__":
