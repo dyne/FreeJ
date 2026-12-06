@@ -401,10 +401,10 @@ JS(geometry_layer_pie_fill);
 JS(geometry_layer_trigon);
 JS(geometry_layer_aatrigon);
 JS(geometry_layer_trigon_fill);
-//JS(geometry_layer_polygon);
-//JS(geometry_layer_aapolygon);
-//JS(geometry_layer_polygon_fill);
-//JS(geometry_layer_bezier);
+JS(geometry_layer_polyline);
+JS(geometry_layer_polygon);
+JS(geometry_layer_polygon_fill);
+JS(geometry_layer_bezier);
 
 ////////////////////////////////
 // Vector layer methods

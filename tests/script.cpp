@@ -4,6 +4,7 @@
 #endif
 #include <controller.h>
 #include <generator_layer.h>
+#include <geo_layer.h>
 #include <jsparser.h>
 #include <image_layer.h>
 #include <osc_ctrl.h>
@@ -246,6 +247,188 @@ void scene() {
     }, [] { return timeval{1, 0}; }});
     require(presentations == 1, "exactly one scripted frame presentation");
     std::puts("PASS scene: dimensions=2x1 position=1,2 effect=Script green pixels=20 presentations=1");
+}
+
+void contour_scene() {
+    Context context;
+    auto *screen = attach_screen(context);
+    evaluate(context, R"JS(
+        var contour = new GeometryLayer(8, 8);
+        if (!add_layer(contour)) throw Error("register contour canvas");
+        function resetContour() {
+            contour.color(0, 0, 0, 0);
+            contour.clear();
+            contour.color(18, 52, 86);
+        }
+        resetContour();
+        contour.polyline([[-3, 1], [6, 1], [6, 6]]);
+    )JS");
+    auto *layer = dynamic_cast<GeoLayer *>(screen->layers.begin());
+    require(layer && screen->layers.len() == 1, "find the JS contour canvas");
+    auto at = [](const void *canvas, int x, int y) {
+        return static_cast<const uint32_t *>(canvas)[8 * y + x];
+    };
+    const void *canvas = layer->feed();
+    const auto default_color = pixel(18, 52, 86);
+    require(at(canvas, 0, 1) == default_color && at(canvas, 6, 6) == default_color &&
+            at(canvas, 3, 3) == 0 && at(canvas, 0, 0) == 0,
+            "open stroke clips the first segment and has no closing diagonal");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.polyline([[-32768, -32768], [32767, 32767]]);
+    )JS");
+    canvas = layer->feed();
+    require(at(canvas, 0, 0) == default_color && at(canvas, 7, 7) == default_color &&
+            at(canvas, 0, 1) == 0, "open diagonal clips over the full signed coordinate range");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.polygon([[1, 1], [6, 1], [6, 6]], 0xe23344ff);
+    )JS");
+    canvas = layer->feed();
+    require(at(canvas, 3, 3) == pixel(0xe2, 0x33, 0x44) && at(canvas, 4, 2) == 0,
+            "closed outline draws its closing diagonal and leaves the interior empty");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.polygon_fill([[1, 1], [6, 1], [6, 6]]);
+    )JS");
+    canvas = layer->feed();
+    require(at(canvas, 4, 2) == default_color && at(canvas, 2, 4) == 0,
+            "filled polygon covers only the interior and its boundary");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.polygon_fill([[-32768, -32768], [32767, 32767], [32767, -32768]]);
+    )JS");
+    canvas = layer->feed();
+    require(at(canvas, 0, 0) == default_color && at(canvas, 1, 1) == default_color &&
+            at(canvas, 0, 1) == 0, "filled diagonal clips over the full signed coordinate range");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.polygon_fill([[-32768, 0], [32767, 0], [32767, 2], [1, 2],
+                              [1, 1], [-1, 1], [-1, 2], [-32768, 2]]);
+    )JS");
+    canvas = layer->feed();
+    require(at(canvas, 0, 0) == default_color && at(canvas, 0, 2) == 0 &&
+            at(canvas, 1, 2) == default_color && at(canvas, 7, 2) == default_color,
+            "filled scanlines sort intersections across the full signed coordinate range");
+
+    evaluate(context, R"JS(
+        resetContour();
+        contour.bezier([[1, 6], [4, 0], [7, 6]], 2, 0x398af1ff);
+    )JS");
+    canvas = layer->feed();
+    const auto curve_color = pixel(0x39, 0x8a, 0xf1);
+    require(at(canvas, 1, 6) == curve_color && at(canvas, 4, 3) == curve_color &&
+            at(canvas, 7, 6) == curve_color && at(canvas, 4, 6) == 0,
+            "the sampled Bézier reaches its endpoints and curves away from the chord");
+    std::puts("PASS contour scene: exact clipped, closed, filled and curved pixels");
+
+    struct ErrorCase {
+        const char *name;
+        const char *call;
+        const char *recovery;
+    };
+    const char *stroke = "contour.polyline([[1, 1], [6, 1]])";
+    const char *outline = "contour.polygon([[1, 1], [6, 1], [6, 6]])";
+    const char *fill = "contour.polygon_fill([[1, 1], [6, 1], [6, 6]])";
+    const char *curve = "contour.bezier([[1, 1], [4, 6], [6, 1]], 2)";
+    const ErrorCase cases[] = {
+        {"sparse point list", "contour.polyline([[1,1], , [6,1]])", stroke},
+        {"sparse point pair", "contour.polygon([[1,1], [6,1], [6, ,]])", outline},
+        {"malformed final pair", "contour.polygon_fill([[1,1], [6,1], [6,6,6]])", fill},
+        {"non-array point list", "contour.polyline({0:[1,1], 1:[6,1], length:2})", stroke},
+        {"accessor coordinate", "contour.polyline([[1,1], "
+                                "Object.defineProperty([6,1], 1, {get: () => 1})])", stroke},
+        {"infinite coordinate", "contour.bezier([[1,1], [4,6], [6,Infinity]], 2)", curve},
+        {"NaN coordinate", "contour.polyline([[1,1], [NaN,1]])", stroke},
+        {"fractional coordinate", "contour.polyline([[1,1], [6.5,1]])", stroke},
+        {"high coordinate", "contour.polygon([[1,1], [6,1], [32768,6]])", outline},
+        {"low coordinate", "contour.polygon_fill([[1,1], [6,1], [-32769,6]])", fill},
+        {"short polyline", "contour.polyline([[1,1]])", stroke},
+        {"short polygon", "contour.polygon([[1,1], [6,1]])", outline},
+        {"short filled polygon", "contour.polygon_fill([[1,1], [6,1]])", fill},
+        {"short Bézier", "contour.bezier([[1,1], [6,1]], 2)", curve},
+        {"excess contour points", "contour.polyline(Array(1025).fill([1,1]))", stroke},
+        {"excess Bézier points", "contour.bezier(Array(17).fill([1,1]), 2)", curve},
+        {"missing steps", "contour.bezier([[1,1], [4,6], [6,1]])", curve},
+        {"too few steps", "contour.bezier([[1,1], [4,6], [6,1]], 1)", curve},
+        {"fractional steps", "contour.bezier([[1,1], [4,6], [6,1]], 2.5)", curve},
+        {"non-finite steps", "contour.bezier([[1,1], [4,6], [6,1]], Infinity)", curve},
+        {"excess steps", "contour.bezier([[1,1], [4,6], [6,1]], 4097)", curve},
+        {"over-budget Bézier", "contour.bezier(Array(16).fill([1,1]), 256)", curve},
+        {"invalid packed color", "contour.polygon([[1,1], [6,1], [6,6]], 'red')", outline},
+    };
+    for (const auto &test : cases) {
+        evaluate(context, "resetContour(); contour.pixel(7, 7);");
+        const auto *pixels = static_cast<const uint32_t *>(layer->feed());
+        std::array<uint32_t, 64> before;
+        std::copy_n(pixels, before.size(), before.begin());
+        evaluate(context, std::string("{ let caught = false; try { ") + test.call +
+                          "; } catch (error) { caught = error instanceof Error; }"
+                          " if (!caught) throw Error('expected a catchable contour error'); }",
+                 test.name);
+        pixels = static_cast<const uint32_t *>(layer->feed());
+        require(std::equal(before.begin(), before.end(), pixels), test.name);
+        evaluate(context, test.recovery, test.name);
+        canvas = layer->feed();
+        require(at(canvas, 1, 1) == default_color && at(canvas, 7, 7) == default_color,
+                test.name);
+    }
+    std::printf("PASS contour errors: %zu rejected calls preserved the canvas and recovered\n",
+                std::size(cases));
+}
+
+void large_contour_scene() {
+    constexpr int extent = 32769;
+    for (bool wide : {true, false}) {
+        const int width = wide ? extent : 8;
+        const int height = wide ? 8 : extent;
+        Context context;
+        auto *screen = attach_screen(context);
+        evaluate(context, "var canvas = new GeometryLayer(" + std::to_string(width) +
+                          ", " + std::to_string(height) + ");");
+        evaluate(context, R"JS(
+            if (!add_layer(canvas)) throw Error("register large contour canvas");
+            canvas.color(226, 51, 68);
+            canvas.polyline([[-2, 1], [6, 1], [6, 6]]);
+            canvas.polygon_fill([[1, 3], [4, 3], [4, 6], [1, 6]], 0x318bd0ff);
+        )JS");
+        evaluate(context, wide ? "canvas.polyline([[32766, 0], [32767, 0]]);"
+                               : "canvas.polyline([[0, 32766], [0, 32767]]);");
+        evaluate(context, wide ? R"JS(
+            canvas.polyline([[1, 2], [2, 2]], 0x80604080);
+            canvas.polyline([[32766, 2], [32767, 2]], 0x80604080);
+        )JS" : R"JS(
+            canvas.polyline([[1, 6], [1, 7]], 0x80604080);
+            canvas.polyline([[1, 32766], [1, 32767]], 0x80604080);
+        )JS");
+        auto *layer = dynamic_cast<GeoLayer *>(screen->layers.begin());
+        require(layer && screen->layers.len() == 1, "find the large JS contour canvas");
+        auto *pixels = static_cast<const uint32_t *>(layer->feed());
+        auto at = [&](int x, int y) { return pixels[y * width + x]; };
+        const auto stroke = pixel(226, 51, 68);
+        const auto fill = pixel(49, 139, 208);
+        require(at(0, 1) == stroke && at(6, 6) == stroke && at(0, 0) == 0,
+                wide ? "clipped contour stroke on a wide canvas"
+                     : "clipped contour stroke on a tall canvas");
+        require(at(2, 4) == fill && at(5, 4) == 0,
+                wide ? "filled contour on a wide canvas"
+                     : "filled contour on a tall canvas");
+        require(wide ? at(32767, 0) == stroke && at(32768, 0) == 0
+                     : at(0, 32767) == stroke && at(0, 32768) == 0,
+                "contour drawing reaches the maximum signed coordinate");
+        const auto blend = wide ? at(2, 2) : at(1, 7);
+        const auto signed_edge = wide ? at(32767, 2) : at(1, 32767);
+        const auto next_pixel = wide ? at(32768, 2) : at(1, 32768);
+        require((signed_edge & ~alpha_bitmask) == (pixel(64, 48, 32) & ~alpha_bitmask) &&
+                signed_edge == blend && next_pixel == 0,
+                "blended contour stroke reaches the maximum signed coordinate");
+    }
+    std::puts("PASS large contours: 32769-wide and 32769-tall canvases");
 }
 
 #ifdef WITH_TEXTLAYER
@@ -1540,6 +1723,8 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && std::string(argv[1]) == "scene") {
             scene();
+            contour_scene();
+            large_contour_scene();
             return EXIT_SUCCESS;
         }
         if (argc == 3 && std::string(argv[1]) == "scroller")

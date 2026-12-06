@@ -314,6 +314,21 @@ int GeoLayer::trigon_fill(int16_t x1, int16_t y1,
 
 ////
 
+int GeoLayer::polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {
+  std::lock_guard<std::mutex> lock(drawing_mutex_);
+  if (!surf || num_vertex < 2) {
+    error("error in %s", __PRETTY_FUNCTION__);
+    return -1;
+  }
+  for (int i = 1; i < num_vertex; ++i) {
+    if (lineColor(surf, vx[i - 1], vy[i - 1], vx[i], vy[i], col) < 0) {
+      error("error in %s", __PRETTY_FUNCTION__);
+      return -1;
+    }
+  }
+  return 0;
+}
+
 int GeoLayer::polygon(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {
   std::lock_guard<std::mutex> lock(drawing_mutex_);
   if(!surf) {

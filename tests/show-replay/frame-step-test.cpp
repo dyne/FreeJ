@@ -488,6 +488,39 @@ void check_clipping(Context &context, ViewPort &screen, bool native) {
   screen.rem_layer(&layer);
 }
 
+void contour_frame() {
+  Context context;
+  auto screen = std::make_unique<SoftScreen>();
+  require(screen->init(5, 4, 32) && context.add_screen(screen.get()), "attach contour viewport");
+  auto *view = screen.release();
+  require(context.parse_js_cmd(R"JS(
+    var drawing = new GeometryLayer(5, 4);
+    drawing.color(18, 52, 86);
+    drawing.polygon_fill([[-2, 1], [2, 1], [2, 2], [-2, 2]]);
+    drawing.polyline([[4, 0], [4, 3], [3, 3]], 0x91a2b3ff);
+    if (!add_layer(drawing)) throw Error("register contour layer");
+  )JS") == 1, "draw a frame using the public contour methods");
+  auto *layer = dynamic_cast<GeoLayer *>(view->layers.begin());
+  require(layer && view->layers.len() == 1, "find the scripted contour layer");
+  layer->buffer = layer->feed();
+  const auto fill = expected_pixel(18, 52, 86);
+  const auto stroke = expected_pixel(0x91, 0xa2, 0xb3);
+  const std::array<uint32_t, 20> expected{
+    0, 0, 0, 0, stroke,
+    fill, fill, fill, 0, stroke,
+    fill, fill, fill, 0, stroke,
+    0, 0, 0, stroke, stroke
+  };
+  int presentations = 0;
+  freej_engine::step_frame(context, {{}, [&](ViewPort &presented) {
+    const auto *pixels = static_cast<const uint32_t *>(presented.get_surface());
+    require(std::equal(expected.begin(), expected.end(), pixels),
+            "scripted contour frame differs at a clipped fill or open stroke pixel");
+    ++presentations;
+  }, [] { return timeval{1, 0}; }});
+  require(presentations == 1, "present one scripted contour frame");
+}
+
 void drawing_frames() {
   require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE), "select SDL dummy video");
   for (bool native : {false, true}) {
@@ -612,6 +645,8 @@ int main(int argc, char **argv) {
       std::puts("PASS native wrapper");
       drawing_frames();
       std::puts("PASS drawing bounds and snapshots");
+      contour_frame();
+      std::puts("PASS scripted contour frame");
     }
   } catch (const std::exception &error) {
     std::fprintf(stderr, "FAIL %s: %s\n", test.c_str(), error.what());

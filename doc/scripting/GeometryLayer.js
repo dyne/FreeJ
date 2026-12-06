@@ -198,3 +198,37 @@ GeometryLayer.prototype.aatrigon = aatrigon;
 function trigon_fill() { };
 GeometryLayer.prototype.trigon_fill = trigon_fill;
 
+/** Draw consecutive segments of an open contour. Coordinates are integers
+    from -32768 to 32767 in layer-local pixels. Drawing clips to the layer.
+    The contour methods require own data entries in the point and pair
+    arrays. Argument errors leave the pixels unchanged.
+    @param {Array} points 2 to 1024 dense [x, y] pairs
+    @param {number} [color] packed 0xRRGGBBAA, defaults to the current color
+    @throws {Error} invalid arguments or native drawing failure */
+function polyline(points, color) { };
+GeometryLayer.prototype.polyline = polyline;
+
+/** Draw an outline with a closing segment from the last point to the first.
+    Coordinates and clipping follow polyline.
+    @param {Array} points 3 to 1024 dense [x, y] pairs
+    @param {number} [color] packed 0xRRGGBBAA, defaults to the current color
+    @throws {Error} invalid arguments or native drawing failure */
+function polygon(points, color) { };
+GeometryLayer.prototype.polygon = polygon;
+
+/** Fill a closed polygon. Coordinates and clipping follow polyline.
+    @param {Array} points 3 to 1024 dense [x, y] pairs
+    @param {number} [color] packed 0xRRGGBBAA, defaults to the current color
+    @throws {Error} invalid arguments or native drawing failure */
+function polygon_fill(points, color) { };
+GeometryLayer.prototype.polygon_fill = polygon_fill;
+
+/** Draw an open sampled Bézier curve from the first point to the last.
+    Coordinates and clipping follow polyline. With n points, the work limit is
+    (n * steps + 1) * n * n <= 1048576.
+    @param {Array} points 3 to 16 dense [x, y] pairs
+    @param {number} steps integer sampling parameter from 2 to 4096
+    @param {number} [color] packed 0xRRGGBBAA, defaults to the current color
+    @throws {Error} invalid arguments or native drawing failure */
+function bezier(points, steps, color) { };
+GeometryLayer.prototype.bezier = bezier;
