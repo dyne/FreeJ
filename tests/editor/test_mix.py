@@ -150,6 +150,21 @@ def main():
         assert max(abs(a-f32(ducked[n//2]*0.5)) for n,a in enumerate(actual))<1e-7
         assert call('audio-tap','--tap','pre:dialogue','--frame','5')['channels'][0]['peak']>0.1
         passed('external-file-replaces-embedded-master-route-retains-sidechain')
+        driver=Path(sys.argv[2]) if len(sys.argv)>2 else build/'tests/editor-mix-window-test'
+        for channels in (1,2):
+            doc['audio']['channels']=channels
+            doc['clips'][2]['range']['start']=q(F(1,64000))
+            project.write_text(json.dumps(doc))
+            subprocess.run([driver,project],check=True,env=env,timeout=60)
+        passed('irregular-and-seeked-window-bit-parity-all-taps-mono-stereo-fractional-trim-replacement-and-sidechain')
+        for name, options in [
+                ('gap.mkv', ['-af', "aselect=not(between(t\\,0.25\\,0.45))", '-c:a', 'pcm_s16le']),
+                ('primed.m4a', ['-c:a', 'aac'])]:
+            run([ffmpeg,'-v','error','-i',m,*options,root/name])
+            doc['assets'][1]['path']=name
+            project.write_text(json.dumps(doc))
+            subprocess.run([driver,project],check=True,env=env,timeout=60)
+        passed('timestamp-gap-and-primed-AAC-window-parity-through-seeks')
         doc=copy.deepcopy(original)
         for tap in ['post:music','master','pre:missing','source:missing']:
             doc['tracks'][2]['mix']['duck']['tap']=tap
