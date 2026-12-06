@@ -36,6 +36,7 @@ struct Title {
   std::string id,text,font,digest;
   Rational begin,end;
   int x=0,y=0,width=0,height=0;
+  int anchor_x=0,anchor_y=0; // 0=start, 1=center, 2=end along the safe area
   std::vector<std::uint32_t> pixels;
   Json metadata;
   std::map<std::string,Automation> controls;

@@ -23,12 +23,12 @@ mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/demo" "$d
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
 cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
-cp "$skill"/scripts/*.py "$docs/skills/freej-edit/scripts/"
+cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$docs/skills/freej-edit/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej-edit/references/"
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
     "$docs/COPYING" "$docs/spidermonkey/"{LICENSE,engine.lock} \
     "$docs/scripts/javascript/examples/modern-show.js" "$docs/scripts/javascript/lib/param.js" \
-    "$docs/scripts/javascript/tests/image.js" "$docs/editor/demo/interview.py"
+    "$docs/scripts/javascript/tests/image.js" "$docs/editor/demo/"{design_study,interview}.py
 cat > stage/bin/freej <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == -v ]] || exit 1
@@ -44,12 +44,15 @@ tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
 diff -u - contents <<'CONTENTS'
 freej/.agents/skills/freej-edit/SKILL.md
 freej/.agents/skills/freej-edit/references/automation.md
+freej/.agents/skills/freej-edit/references/design.md
 freej/.agents/skills/freej-edit/references/scripting.md
 freej/.agents/skills/freej-edit/references/timeline.md
+freej/.agents/skills/freej-edit/scripts/design_text.js
 freej/.agents/skills/freej-edit/scripts/freej_edit.py
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
+freej/examples/interview/design_study.py
 freej/examples/interview/interview.py
 freej/examples/javascript/modern-show.js
 freej/examples/lib/param.js

@@ -10,7 +10,7 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     editor-suggestions.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
-install(FILES editor-demo/interview.py editor-demo/interview.mov editor-demo/river-bed.wav editor-demo/README.md
+install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/interview.mov editor-demo/river-bed.wav editor-demo/README.md
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
     DESTINATION "${freej_editor_demo}")
@@ -33,4 +33,4 @@ endif()
 
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/skills"
-    FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+    FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js" PATTERN "__pycache__" EXCLUDE)

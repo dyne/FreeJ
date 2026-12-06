@@ -13,7 +13,7 @@ foreach(name IN ITEMS project sequence patch title control analysis react bounda
 endforeach()
 file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/editor-schemas.inc" CONTENT "@editor_schema_entries@" @ONLY)
 
-add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
+add_library(freej_editor OBJECT editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/title_design.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp)
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(freej_editor PRIVATE "${PROJECT_BINARY_DIR}" include)
 target_link_libraries(freej_editor PRIVATE freej_dependencies)

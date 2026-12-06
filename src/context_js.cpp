@@ -19,6 +19,8 @@
  */
 
 #include "script_thread.h"
+#include "editor/title_design.h"
+#include <js/JSON.h>
 #include <dirent.h>
 #include <cmath>
 
@@ -59,6 +61,7 @@ JSFunctionSpec global_functions[] = {
     JS_FN("strstr", js_method<freej_strstr>, 2, 0),
     //    JS_FN("stream_start", js_method<stream_start>, 0, 0),
     //    JS_FN("stream_stop", js_method<stream_stop>, 0, 0),
+    JS_FN("resolve_title_style", js_method<resolve_title_style>, 3, 0),
     JS_FN("read_file", js_method<read_file>, 1, 0),
     JS_FN("file_to_strings", js_method<file_to_strings>, 1, 0),
     JS_FN("register_controller", js_method<register_controller>, 1, 0),
@@ -386,11 +389,39 @@ JS(freej_strstr) {
     return true;
 }
   
+// Serialized inputs use the same JSON parser and precedence rules as a saved edit.
+JS(resolve_title_style) {
+  JS_CHECK_ARGC(3);
+  std::string design_json, cue_json, format;
+  if (!js_get_string(cx, argv[0], design_json) || !js_get_string(cx, argv[1], cue_json) ||
+      !js_get_string(cx, argv[2], format)) return false;
+  try {
+    if (format != "portrait" && format != "landscape" && format != "square")
+      throw freej_edit::Error("invalid_request", "/format", "unknown canvas format");
+    auto design = freej_edit::Json::parse(design_json);
+    freej_edit::validate_design(design);
+    auto resolved = freej_edit::resolve_title(design, freej_edit::Json::parse(cue_json), format, "/cue").dump();
+    JS::RootedString json(cx, js_new_utf8_string(cx, resolved.data(), resolved.size()));
+    return json && JS_ParseJSON(cx, json, rval);
+  } catch (const freej_edit::Error &e) {
+    JS_ReportErrorUTF8(cx, "%s: %s", e.field.c_str(), e.message.c_str());
+    return false;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+}
+
 JS(read_file) {
   JS_CHECK_ARGC(1);
   std::string file;
   if (!js_get_string(cx, argv[0], file))
     return false;
+  std::string encoding;
+  if (argc > 1 && (!js_get_string(cx, argv[1], encoding) || encoding != "utf-8")) {
+    if (!JS_IsExceptionPending(cx)) JS_ReportErrorASCII(cx, "expected utf-8 encoding");
+    return false;
+  }
   FILE *fd = fopen(file.c_str(), "rb");
   if (!fd) {
     error("read_file failed for %s: %s", file.c_str(), strerror(errno));
@@ -413,7 +444,8 @@ JS(read_file) {
   const size_t count = fread(bytes, 1, length, fd);
   const bool failed = ferror(fd);
   fclose(fd);
-  JSString *text = failed ? nullptr : JS_NewStringCopyN(cx, bytes, count);
+  JSString *text = nullptr;
+  if (!failed) text = encoding.empty() ? JS_NewStringCopyN(cx, bytes, count) : js_new_utf8_string(cx, bytes, count);
   free(bytes);
   if (failed)
     JS_ReportErrorUTF8(cx, "could not read file %s", file.c_str());

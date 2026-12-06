@@ -262,6 +262,7 @@ JS(freej_echo);
 JS(freej_echo_func);
 JS(freej_strstr);
 JS(read_file);
+JS(resolve_title_style);
 JS(file_to_strings);
 JS(register_controller);
 JS(rem_controller);

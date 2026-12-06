@@ -1,6 +1,6 @@
 ---
 name: freej-edit
-description: Use FreeJ to edit local video and audio, compose timelines, title and subtitle footage, audition cuts, automate filters from FFT bands or onsets, script live shows, and render and verify deliveries.
+description: Use FreeJ to edit local video and audio, compose timelines, title and subtitle footage, audition cuts, typeset and adapt a design across aspect ratios, automate filters from FFT bands or onsets, script live shows, and render and verify deliveries.
 ---
 
 # Edit with FreeJ
@@ -25,6 +25,8 @@ freej edit explain rough.json --frame 12 --json
 The starter takes the requested duration from the start of each selected stream and places both at project time zero. Supply just one input for picture-only or audio-only sequences. With audio alone, FreeJ renders a black canvas that can carry titles and effects. Use a new project filename beside the desired output assets. Source paths are stored relative to that project. A duration beyond the source handles fails validation.
 
 ## Make the edit
+
+- For an Impeccable brief, named type roles, safe-area anchors, motion, portrait adaptation or a visual critique, use the [design workflow and two-format interview](references/design.md).
 
 - For rough cuts, J/L cuts, transforms, dissolves, dialogue replacement or ducking, use the [timeline and cut guide](references/timeline.md).
 - For captions, fonts, keyframes, filters or music-driven animation, use the [titles, effects and FFT recipe](references/automation.md). It builds on the starter above.

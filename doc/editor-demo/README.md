@@ -80,3 +80,13 @@ The demonstration pictures, written dialogue and music are available under CC0 1
 `tests/editor/generate_demo_fixtures.py` reproduces the media with Flite,
 pycairo and FFmpeg. These are fixture-generation tools. The installed
 font and compatibility effect include their respective notices.
+
+
+## Landscape and portrait design study
+
+Run `python3 examples/interview/design_study.py --freej ./bin/freej --output river-design`
+from the extracted runtime. This second edit keeps the field recordist's
+words prominent and moves the picture with the music. Both formats share a
+palette and two type roles. The portrait reframes the speaker and wraps the
+quotes to a shorter measure. Each delivery has a review report naming the
+longest quote, busiest sampled background and strongest bass accent.
