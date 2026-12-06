@@ -389,6 +389,7 @@ JS(layer_place) {
   JS_CHECK_ARGC(1);
   std::optional<SDL_Rect> box;
   LayoutFit fit = LayoutFit::contain;
+  double opacity = 1.0;
   if (!argv[0].isNull()) {
     if (!argv[0].isObject()) JS_ERROR("expected a layout box or null");
     JS::RootedObject object(cx, &argv[0].toObject());
@@ -400,6 +401,10 @@ JS(layer_place) {
     if (!read("x", x) || !read("y", y) || !read("width", w) || !read("height", h)) return false;
     if (std::abs(x) > 16777216 || std::abs(y) > 16777216 || w < 0 || h < 0 || w > 4096 || h > 4096)
       JS_ERROR("layout box is outside supported pixel bounds");
+    JS::RootedValue alpha(cx);
+    if (!JS_GetProperty(cx, object, "opacity", &alpha)) return false;
+    if (!alpha.isUndefined() && !js_get_double(cx, alpha, opacity)) return false;
+    if (opacity < 0 || opacity > 1) JS_ERROR("opacity must be between 0 and 1");
     const int left = std::lround(x), top = std::lround(y);
     box = SDL_Rect{left, top, int(std::lround(x+w))-left, int(std::lround(y+h))-top};
     if (argc > 1) {
@@ -413,7 +418,7 @@ JS(layer_place) {
   GET_LAYER(Layer);
   std::lock_guard<Layer> lock(*lay);
   if (!lay->blitter) JS_ERROR("attach the layer to a screen before placing it");
-  lay->blitter->set_placement(box, fit);
+  lay->blitter->set_placement(box, fit, Uint8(std::lround(opacity * 255)));
   lay->need_crop = true;
   return true;
 }

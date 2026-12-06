@@ -35,6 +35,7 @@ def pixels(path):
 
 def test(directory):
     js = "include(" + json.dumps(str(repo / "doc/editor-demo/layouts/layouts.js")) + ");\n"
+    js += "include(" + json.dumps(str(repo / "doc/editor-demo/layouts/motion.js")) + ");\n"
     js += "const moviePath = " + json.dumps(str(repo / "doc/editor-demo/interview.mov")) + ";\n"
     js += "const assets = " + json.dumps(assets) + ";\n"
     js += """
@@ -61,6 +62,32 @@ add_layer(movie);
 add_layer(drawing);
 const slots = measure_layout({width:640,height:360,root:{id:"stage",direction:"row",children:[
     {id:"picture",height:"grow"}, {id:"scope",width:160,height:"grow"}]}}).boxes;
+const view = {width:640,height:360};
+const box = {x:20,y:10,width:100,height:40};
+const cue = {at:3, enter:{frames:4,edge:"left",ease:"linear",fade:true},
+             hold:2, exit:{frames:4,edge:"bottom",ease:"linear",fade:true}};
+const sample = layoutTransition(view,box,cue);
+for (const [frame,x,y,alpha] of [[13,20,360,0],[3,-100,10,0],[5,-40,10,.5],
+                                 [7,20,10,1],[9,20,10,1],[11,20,185,.5],[1,-100,10,0]]) {
+    const b = sample(frame);
+    if (b.x !== x || b.y !== y || b.opacity !== alpha) throw new Error("cue sample " + frame);
+    movie.place(b, "cover");
+}
+const mid = interpolateLayoutBox(box,{x:0,y:0,width:640,height:360,opacity:0},.5);
+if (mid.x!==10 || mid.y!==5 || mid.width!==370 || mid.height!==200 || mid.opacity!==.5)
+    throw new Error("slot interpolation");
+const quiet = layoutTransition(view,box,{...cue,reducedMotion:true})(5);
+if (quiet.x!==20 || quiet.y!==10 || quiet.opacity!==.5) throw new Error("reduced motion");
+try { movie.place({...box,opacity:1.5}); throw new Error("accepted bad alpha"); }
+catch (e) { if (!String(e).includes("opacity")) throw e; }
+// 25x15 gives a 20x10 outline. Halfway around is the opposite corner.
+const drawn = [], tips = [];
+const pen = {w:25,h:15,color(){},clear(){},circle_fill(){},
+             line(...args){drawn.push(args)},pixel(...args){tips.push(args)}};
+traceLayoutBorder(pen,.5);
+if (JSON.stringify(drawn)!=="[[2,2,22,2],[22,2,22,12]]" ||
+    JSON.stringify(tips)!=="[[22,12]]") throw new Error("border path or spark position");
+traceLayoutBorder(drawing,.625);
 movie.place(slots.picture, "cover");
 drawing.place(slots.scope);
 movie.start();

@@ -379,6 +379,17 @@ void check_clipping(Context &context, ViewPort &screen, bool native) {
   draw();
   require(pixel(2, 2) == (red & rgb) && pixel(3, 2) == (background & rgb),
           "stretched frame clips at the viewport edge");
+  layer.blitter->set_placement(SDL_Rect{0, 0, 3, 2}, LayoutFit::contain, 128);
+  draw();
+  const auto half = expected_pixel(128, 22, 22);
+  for (auto mask : {red_bitmask, green_bitmask, blue_bitmask}) {
+    const auto unit = mask / 255;
+    require(std::abs(int((pixel(0,0) & mask) / unit) - int((half & mask) / unit)) <= 2,
+            "half-opacity placement mixes with the existing picture");
+  }
+  layer.blitter->set_placement(SDL_Rect{0, 0, 3, 2}, LayoutFit::contain, 0);
+  draw();
+  require(pixel(0,0) == (background & rgb), "invisible placement preserves the underlying picture");
   layer.blitter->set_placement(SDL_Rect{0, 0, 0, 1});
   draw();
   require(std::all_of(screen_pixels, screen_pixels + screen.geo.w * screen.geo.h,
@@ -465,6 +476,13 @@ void check_clipping(Context &context, ViewPort &screen, bool native) {
     require(SDL_ReadSurfacePixel(surface, 0, 0, &r, &g, &b, nullptr) &&
             std::abs(int(r) - 108) <= 1 && std::abs(int(g) - 63) <= 1 &&
             std::abs(int(b) - 43) <= 1, "half-alpha drawing blends with the viewport");
+    layer.blitter->set_placement(SDL_Rect{0, 0, 3, 2}, LayoutFit::contain, 128);
+    std::fill_n(pixels, 35, background);
+    screen.blit_layers();
+    require(SDL_ReadSurfacePixel(surface, 0, 0, &r, &g, &b, nullptr) &&
+            std::abs(int(r) - 61) <= 2 && std::abs(int(g) - 44) <= 2 &&
+            std::abs(int(b) - 39) <= 2, "placement fade multiplies the source pixel alpha");
+    layer.blitter->set_placement(std::nullopt);
     check_rendering_diagnostics(static_cast<SdlScreen &>(screen), layer);
   }
   screen.rem_layer(&layer);

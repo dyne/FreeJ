@@ -167,19 +167,9 @@ void SdlScreen::blit(Layer *layer) {
     return;
 
   if (blit->type == Blit::LINEAR && blit->fun) {
-    auto *out = static_cast<uint32_t *>(get_surface()) + blit->scr_offset;
-    auto *in = static_cast<uint32_t *>(pixels) + blit->lay_offset;
-    for (int row = 0; row < blit->lay_height; ++row) {
-      blit->fun(in, out, blit->lay_bytepitch, &blit->parameters);
-      if (row + 1 < blit->lay_height) {
-        out += blit->scr_stride;
-        in += blit->lay_stride;
-      }
-    }
+    layer->blitter->draw_linear(*blit, pixels, get_surface());
   } else if (blit->type == Blit::SDL && blit->sdl_fun) {
-    SDL_Rect src = blit->sdl_rect, dst = blit->sdl_destination;
-    if (const char *operation =
-            blit->sdl_fun(pixels, &src, sdl_screen, &dst, layer->blitter->geo, &blit->parameters)) {
+    if (const char *operation = layer->blitter->draw_sdl(*blit, pixels, sdl_screen)) {
       report(operation);
       return;
     }
