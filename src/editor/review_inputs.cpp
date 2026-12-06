@@ -78,9 +78,8 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
   for (const auto &title:layout.titles) titles.emplace(title.id,title.digest);
   for (const auto &attachment:p.subtitles) subtitles.emplace(attachment.id,attachment.srt.digest);
   if (layout.subtitles) {
-    for (const auto &attachment:layout.subtitles->rasters) {
-      if (!attachment.empty()) captions.emplace_back(attachment.front().digest);
-    }
+    // Keep the ordered per-attachment representation used by existing approvals.
+    captions.assign(p.subtitles.size(),layout.subtitles->font_digest);
   }
   for (const auto &effect:p.effects) if (!effect.bypass) {
     const auto &provider=effect.descriptor.at("provider_id");

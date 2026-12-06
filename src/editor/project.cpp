@@ -456,6 +456,7 @@ int cli(int argc,char **argv) {
       result=audio_tap(load_project(argv[2]),tap,frame);
     } else if (command=="validate") {
       auto project=load_project(argv[2]);
+      validate_subtitle_rasters(project);
       if (!preset_option.empty()) validate_delivery(project,preset);
       result=project.report();
       if (!preset_option.empty()) std::get<Json::Object>(result.value)["preset"]=delivery_name(preset);

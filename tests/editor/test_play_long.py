@@ -2,6 +2,7 @@
 import argparse
 from array import array
 import copy
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 from keynote_fixture import create
-from test_play import await_title, key, playback_environment, run, x11, xlib
+from test_play import await_title, capture_window, key, playback_environment, run, x11, xlib
 from native_profile_services import utc
 
 
@@ -311,6 +312,90 @@ def check_finished_clips(cli, fixture, work, display, name):
             "open_recording_handles": len(handles)}
 
 
+def check_caption_capacity(cli, fixture, work, display, name):
+    directory = work / "transcript"
+    directory.mkdir()
+    project = json.loads((fixture / "long.json").read_text())
+    for resource in ("long.mkv", "portrait-layout"):
+        (directory / resource).symlink_to((fixture / resource).resolve())
+    font = directory / "DejaVuSans.ttf"
+    shutil.copyfile(fixture / font.name, font)
+    original_font = font.read_bytes()
+    srt = directory / "captions.srt"
+    cue_count = 450
+    data = "\n\n".join(
+        f"{i+1}\n{clock(5762+i*4)},000 --> {clock(5762+(i+1)*4)},000\n"
+        f"Keynote caption {i+1:03d} describes the slide.\n"
+        "Check each label before the next change."
+        for i in range(cue_count)
+    ).encode() + b"\n"
+    srt.write_bytes(data)
+    imported = json.loads(run([cli, "edit", "import-srt", srt, "--json"]).stdout)
+    assert len(imported["cues"]) == cue_count
+    assert imported["source_sha256"] == hashlib.sha256(data).hexdigest()
+    attachment, = project["subtitle_attachments"]
+    attachment.update(path=srt.name, sha256=imported["source_sha256"])
+    corrected = "Read the final slide before the cut."
+    attachment["caption_overrides"] = {"srt-450": {"text": corrected, "hidden": False,
+                                                   "sha256": attachment["sha256"]}}
+    project["default_layout"] = "Portrait"
+    path = directory / "project.json"
+    path.write_text(json.dumps(project))
+    validated = json.loads(run([cli, "edit", "validate", path, "--json"]).stdout)["resolved"]
+    assert validated["output_frame_count"] == 45065
+    assert validated["subtitle_attachments"][0]["cues"] == imported["cues"]
+    explained = json.loads(run([cli, "edit", "explain", path, "--frame", 45064, "--json"]).stdout)
+    cue, = explained["subtitles"]
+    assert cue["visible"] and cue["cue"] == imported["cues"][-1]
+    assert cue["caption"]["text"] == corrected and cue["end"] == {"num":9013,"den":5}
+    ink = cue["painted_bounds"]
+    assert 64 <= ink["x"] < ink["x"] + ink["width"] <= 1016
+    assert 1450 <= ink["y"] < ink["y"] + ink["height"] <= 1824
+
+    log = directory / "player.log"
+    command = [str(cli), "edit", "play", str(path), "--layout", "Landscape",
+               "--start", "00:30:02", "--pause-at", "00:30:02", "--timings"]
+    env = playback_environment(name, os.devnull)
+    env["PATH"] = "/no-runtime-tools"
+    seeks = list(range(1797, 1741, -5))
+    with log.open("wb") as stream, subprocess.Popen(command, cwd=directory, env=env,
+            stdout=stream, stderr=subprocess.STDOUT) as player:
+        try:
+            win = await_title(display, player, label(1802).replace("Portrait", "Landscape"))
+            # The late caption must still use the watched font bytes when first
+            # rasterized after the layout switch. A path reread would fail.
+            font.write_bytes(b"font path changed after opening the project")
+            key(display, win, ord("l"))
+            assert await_title(display, player, label(1802)) == win
+            # Use the host tools only to capture evidence of the FreeJ window.
+            capture_window(display, win, directory / "late-portrait.png")
+            for target in seeks:
+                key(display, win, 0xff51)
+                assert await_title(display, player, label(target)) == win
+            key(display, win, ord("a"))
+            await_title(display, player, "Confirm approval")
+            key(display, win, 0xff0d)
+            await_title(display, player, "Approved Portrait")
+            key(display, win, ord("q"))
+            assert player.wait(timeout=5) == 0
+        finally:
+            font.write_bytes(original_font)
+            if player.poll() is None:
+                player.kill()
+
+    status = json.loads(run([cli, "edit", "review-status", path, "--json"]).stdout)
+    assert {view["layout"]:view["status"] for view in status["layouts"]} == {
+        "Landscape": "pending", "Portrait": "approved",
+    }
+    counters = dict(re.findall(r"(caption_\w+)=(\d+)", log.read_text()))
+    assert int(counters["caption_rasterizations"]) == 1 + len(seeks), counters
+    assert 0 < int(counters["caption_raster_peak_bytes"]) <= 1024*1024, counters
+    print(f"PASS {cue_count} imported cues, late layout switch and {len(seeks)} seeks; "
+          f"peak retained caption rasters {counters['caption_raster_peak_bytes']} bytes")
+    return {"command": command, "cue_count": cue_count, "last_cue": cue, "seeks": seeks,
+            "counters": counters, "status": status}
+
+
 def profile(args, work):
     fixture = args.fixture or work / "fixture"
     if not args.fixture:
@@ -341,6 +426,7 @@ def profile(args, work):
                 result["sustained"] = sustained(args.cli, fixture, work, display, name)
                 result["dialogue"] = dialogue_playback(args.cli, fixture, work, display, name)
                 result["cut_resources"] = check_finished_clips(args.cli, fixture, work, display, name)
+                result["caption_capacity"] = check_caption_capacity(args.cli, fixture, work, display, name)
         finally:
             display.x.XCloseDisplay(display.ptr)
     (work / "profile.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -53,6 +53,7 @@ struct SubtitleCue {
   Json json() const;
 };
 inline const Rational srt_time_base{1,1000};
+inline constexpr std::size_t srt_cue_limit=4096;
 struct SrtFile {
   std::string digest;
   std::vector<SubtitleCue> cues;
@@ -88,9 +89,11 @@ struct Title {
 struct SubtitleStyle {
   SequenceBox box;
   TextBounds safe_area;
-  int x, y;
+  int x, y, width, height;
   std::string role;
-  std::vector<std::vector<Title>> rasters; // One raster per attachment and source cue.
+  std::string field, font, font_digest;
+  std::shared_ptr<const std::vector<std::uint8_t>> font_bytes;
+  Json style, metadata;
 };
 struct VideoPlacement {
   std::optional<SequenceBox> box;
@@ -146,7 +149,8 @@ void load_titles(const Project &project,SequenceLayout &layout,const Json *place
 Json title_report(const SequenceLayout &layout);
 Json title_explain(const SequenceLayout &layout,Rational time);
 void load_subtitle_style(const Project &project,SequenceLayout &layout,SequenceBox box,const std::string &role,
-    const std::string &field,std::size_t &total_pixels);
+    const std::string &field);
+void validate_subtitle_rasters(const Project &project);
 Json subtitle_style_report(const SequenceLayout &layout);
 Json subtitle_explain(const Project &project,const SequenceLayout &layout,Rational tick);
 SrtFile read_srt(const std::filesystem::path &path,const std::string &field);

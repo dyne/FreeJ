@@ -881,6 +881,10 @@ that clip's sequence placement. Both ranges begin inclusively and end
 exclusively. For example, source time 01:36:10 becomes sequence 00:00:13
 when the clip starts at source 01:36:02 after a five-second title.
 
+An SRT can contain up to 4,096 cues and 4 MiB of UTF-8 input. Each cue can
+contain up to 16,384 UTF-8 bytes. The same file can cover the entire recording,
+including material outside the selected source range.
+
 `validate --json` reports the pinned digest and all imported cues under
 `resolved.subtitle_attachments`. `explain --frame N --json` reports active
 occurrences under `subtitles`. Each occurrence identifies the attachment,
@@ -904,6 +908,10 @@ against the layout canvas. The role's `safe` margins are measured inward
 from the named box. Its default anchor is `top-center`. Concurrent captions
 stack vertically in clip and SRT order, anchored as a group. Paint is
 clipped to the safe rectangle when the stack exceeds its space.
+Playback and render retain rasterized pixels for the active captions in the
+displayed layout, up to 32 megapixels, and release them as their intervals end.
+`validate` checks each caption individually. During playback, caption text uses
+the pinned font bytes loaded when the layout was opened.
 
 The generated Portrait example uses licensed DejaVu Sans at 54 px.
 Its `caption-region` box begins at y=1400 with 64 px side margins, 50 px
