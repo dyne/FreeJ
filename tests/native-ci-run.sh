@@ -195,7 +195,7 @@ if "edit-verify" not in names or ("edit-demo" in names) != (sys.argv[2] == "full
     raise SystemExit(f"Unexpected editor tests for the {sys.argv[2]} CTest suite")
 playback = {"edit-play", "edit-play-portrait", "edit-play-layouts", "edit-play-notes",
             "edit-play-note-return", "edit-play-approval", "edit-review-identity",
-            "edit-play-long", "edit-composite-fade", "edit-dialogue"}
+            "edit-play-long", "edit-composite-fade", "edit-dialogue", "edit-keynote-handoff"}
 if sys.argv[2] == "full" and playback - names:
     raise SystemExit(f"Full CTest suite requires {', '.join(sorted(playback - names))} (Xvfb and libXtst)")
 for test in tests:

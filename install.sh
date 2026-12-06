@@ -41,6 +41,13 @@ if [[ ! -f freej/$skill/SKILL.md ]]; then
     echo "Release $version predates the skill. Using the copy beside this installer."
     mkdir -p freej/.agents/skills
     cp -R -- "$checkout/$skill" "freej/$skill"
+    if [[ -L freej/$skill/guide ]]; then
+        # Materialize the guide and templates reached through the checkout's doc link.
+        rm -- "freej/$skill/guide"
+        mkdir -p "freej/$skill/guide/editor-demo"
+        cp -- "$checkout/$skill/guide/editor.md" "freej/$skill/guide/"
+        cp -R -- "$checkout/$skill/guide/editor-demo/keynote" "freej/$skill/guide/editor-demo/"
+    fi
 fi
 
 # Serialize publication after the complete replacement is ready on the same filesystem.

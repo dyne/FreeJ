@@ -1,18 +1,20 @@
 ---
 name: freej-edit
-description: Use FreeJ to edit local video and audio, compose timelines, title and subtitle footage, audition cuts, typeset and adapt a design across aspect ratios, automate filters from FFT bands or onsets, script live shows, and render and verify deliveries.
+description: Edit and watch saved FreeJ sequences, review layouts and captions, audition cuts, automate effects, script live shows, and verify deliveries.
 ---
 
 # Edit with FreeJ
 
-For a file deliverable, use the headless `freej edit` commands and save the timeline as JSON. For an interactive performance with controllers, a screen or PipeWire input, use FreeJ's JavaScript host. A Python script can author a timeline and drive the editor's JSON commands. [Scripting guide](references/scripting.md)
+- Watch a saved sequence in its local review window with `freej edit play PROJECT`. Follow the [keynote walkthrough](guide/editor.md#assemble-and-revise-the-keynote) with its [editable project and layout files](guide/editor-demo/keynote).
+- Make a file for an interval or a bundle around a join with `freej edit preview`. For a delivery file, use `freej edit render` and `freej edit verify`.
+- Use the [JavaScript host](references/scripting.md#drive-a-live-show-with-javascript) for a live performance with layers, controllers or capture inputs.
 
 ## Start from the media
 
-1. Locate the user's FreeJ executable. In a static release it is `bin/freej` relative to the extracted root. Run `freej edit --help` and `freej edit capabilities --json`. Use the reported delivery presets, effect IDs and parameter domains for this binary.
+1. Locate the user's FreeJ executable. In a static release it is `bin/freej` relative to the extracted root. Run `freej edit --help` to check the commands and flags shipped by that binary. If a command or option is absent, use a build with the feature. Run `freej edit capabilities --json` for available presets, effect IDs and parameter domains.
 2. Run `freej edit probe FILE --json` on each input. Select streams by absolute container index. Inspect rotation, sample aspect, channel count, codec availability and start time. For variable-frame-rate footage request actual presentation intervals with `--video-stream I --frames START:END`.
 3. Use a version-2 sequence for multiple clips, audio, text or controls. To extract one range from a single asset, the version-1 project also supports an embedded audio stream. Run `freej edit schema --json` to list contracts and `freej edit schema sequence --json` to read one under the response's `schema` key. Older installations provide schemas in the SDK's `share/doc/freej/editor` directory.
-4. To start a new sequence, set `SKILL` to the directory containing this file. For the shell commands below, add the directory containing the chosen executable to PATH. The Python helpers also accept an absolute executable path via `FREEJ_BIN`. Supply the intended excerpt length, canvas and cadence. With picture and sound from the same file, pass that path twice. For separate dialogue and music, start with one and add the other as an independent asset, track and clip.
+4. Edit the keynote template as JSON or use the optional Python starter below. Set `SKILL` to the directory containing this file and put the chosen executable on PATH. The Python helpers accept an absolute executable path via `FREEJ_BIN`. Supply the intended excerpt length, canvas and cadence. With picture and sound from the same file, pass that path twice. For separate dialogue and music, start with one and add the other as an independent asset, track and clip.
 
 ```sh
 python3 "$SKILL/scripts/start_sequence.py" rough.json \
@@ -36,22 +38,24 @@ Keep rational times as integer numerator/denominator pairs. A frame number refer
 
 ## Review a saved sequence
 
-Open the version-2 project with FreeJ and its local source assets. Use
-`--start` to open at a chosen sequence time and `--pause-at` to stop at a
-specific time on the first pass.
+Open the version-2 project with FreeJ and its local source assets. Launch
+`play` directly. The `scripts/freej_edit.py` helper expects a JSON response.
+Use `--start` to open at a chosen Sequence time and `--pause-at` to stop at
+a specific time on the first pass.
 
 ```sh
-freej edit play rough.json --start 00:00:03 --pause-at 00:00:13
+freej edit play rough.json --start 00:00:00 --pause-at 00:00:02
 ```
 
 For a shared edit with named layouts, open the desired view with
-`freej edit play rough.json --layout Portrait`. Press L or focus **Switch
+`freej edit play PROJECT --layout Portrait`. Press L or focus **Switch
 layout** with Tab and activate it with Enter. Compare the layout name,
 Sequence and Source in the footer. The switch preserves the paused frame
 and keeps the master mix playing during review.
 
-Read the project name, Sequence and Source below the picture. Source shows `--` on a title
-without video. Press Space to pause or resume, Left to go back five seconds,
+The footer shows the project context and both clocks. Sequence measures
+elapsed time in the edit. Source gives the active video's original media
+time and shows `--` on a title without video. Press Space to pause or resume, Left to go back five seconds,
 Right to advance one frame while paused, or Q to close. Reopen the project
 after saving a revision to review the new edit.
 
@@ -73,11 +77,12 @@ project with `freej edit review-status PROJECT --json`. A layout is approved
 only for matching watched inputs. Earlier approvals remain in the shared
 `PROJECT.notes.json` review history when the edit or its assets change. Reopen
 the project if the player reports that it cannot verify an input.
+See the [keynote handoff example](guide/editor.md#hand-off-a-reviewed-revision)
+for the note, revised edit and approval history together.
 
-For a long talk, use `freej edit play rough.json --layout Portrait --start
-00:29:52 --timings` to review the closing seconds. The player reads the
-needed audio range. The timing report includes source validation, first
-display, five-second backward seeks and peak mixer PCM.
+For long sequences use `--timings` to inspect source validation, first
+display, five-second backward seeks and peak mixer PCM. The player reads
+the needed audio range.
 
 ## Deliver
 
@@ -92,4 +97,17 @@ freej edit verify rough.json delivery.mkv --target technical --json
 
 Use a fresh destination for a preview bundle. Give the user the playable output, project, and the result of verification. The reference preset carries FFV1 picture and float PCM in Matroska. When capabilities advertise `webm-sdr`, validate its geometry, cadence and audio requirements and render to a .webm file. For web loudness and peak checks select the web target. A successful decode or matching duration alone cannot establish that the exported content matches the edit.
 
-Editor commands with `--json` return one JSON object on stdout and diagnostics on stderr. On failure inspect `error.code`, `error.field` and `error.message`. For an unavailable preset or filter, consult capabilities before changing the requested delivery. For a stale revision, read the current project and recompute the patch.
+## JSON results and patch recovery
+
+`probe`, `validate`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
+`suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
+`capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
+`patch` require `--json`. `preview` and `render` accept it as an option.
+Use `play` for the interactive window without `--json`.
+
+Commands run with `--json` return one object on stdout and diagnostics on
+stderr. Inspect `error.code`, `error.field` and `error.message` on failure.
+If `patch` returns `stale_revision`, the saved project and source files
+retain their bytes. Run `validate PROJECT --json` again, reread the cut or
+cue and rebuild the patch against the current revision. Dry-run it before
+applying. Check `capabilities` when a preset or effect is unavailable.

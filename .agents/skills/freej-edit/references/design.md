@@ -155,16 +155,17 @@ slide visible and `transform.sampling: "lanczos"` to resize it with Lanczos.
 Inspect `video[].destination` with `freej edit explain`, then play across the
 title-to-slide cut. The scene's artwork appears during the bound clip.
 
-From a source checkout, the keynote fixture generator described in
-`doc/editor.md` creates a Portrait example with a named `stage` box. Keep the
-whole slide in view and check that the lower space stays clear at the pause.
+The [keynote walkthrough](../guide/editor.md#assemble-and-revise-the-keynote)
+uses its own scene with a named `stage` box. Check all four slide corners
+and compare the space below the slide at the pause.
 
 For Landscape and Portrait in one sequence, declare each view under
 `layouts` and choose its ID in `default_layout`. Adapt the slide in the
 Portrait entry with `clip_placements` referencing the stable video clip ID,
 `box: "stage"` and `sampling: "lanczos"`. Keep the Landscape destination at
 the full canvas. Use `title_placements` to set layout-specific x and y offsets
-for one timed title. Inspect `resolved.layouts` with `freej edit validate`.
+for one timed title. Inspect `resolved.layouts` with
+`freej edit validate PROJECT --json`.
 Open the sequence with `freej edit play PROJECT --layout Landscape` and
 activate **Switch layout** at the same paused time to compare the framing.
 
@@ -182,10 +183,10 @@ In a visible layout set `visible: true`, `box` to a named box in
 `layout_scene`, and `role` to a title role in `design.roles`. Use the role's
 `wrap_width`, font pin, palette, anchor and four `safe` margins to typeset the
 caption. Margins are relative to the named box. Compare `painted_bounds` and
-the slide destination at the same frame in both layouts. The
-`subtitle-layouts.json` fixture uses 54 px DejaVu Sans, a top-center anchor
-and 64 px side margins below the Portrait slide. A project can pin a local
-Liberation Sans file in its role.
+the slide destination at the same frame in both layouts. The keynote uses
+54 px DejaVu Sans, a top-center anchor and 64 px side margins. Move the
+`caption-region` box below the Portrait slide in the scene JSON and
+reopen the project. A project can pin a local Liberation Sans file in its role.
 
 Use `edit validate PROJECT --json` to read the saved revision, subtitle
 attachment ID, SRT digest and source cue ID. To edit one cue, save a
@@ -207,8 +208,8 @@ matching whole words and phrases. FreeJ folds ASCII case, accepts spaces or
 a single hyphen between words and considers the longest match first. Copy
 the chosen cue `operation` objects into a patch with the report's
 `expected_revision`. Apply via `edit patch`. Leave out any cue to keep its
-current wording. The generated `glossary-layouts.json` example includes
-ambiguous matches so an editor can review each cue.
+current wording. The keynote's glossary includes an ambiguous “Shrink the
+diagram.” suggestion. Review its meaning before applying a correction.
 
 ### Place live layers in Clay boxes
 

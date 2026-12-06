@@ -1,6 +1,6 @@
 # Title an edit and drive a filter from the soundtrack
 
-Start with the three-second, 640×360 sequence in the skill walkthrough. Place a font file named DejaVuSans.ttf beside rough.json. The interview example includes this font and its notice. For other footage adjust the title interval and styling to the canvas. Set PYTHONPATH to the skill's scripts directory when importing freej_edit.
+Start with the three-second, 640×360 sequence from the skill's Python starter. Place a font file named DejaVuSans.ttf beside rough.json. The interview example includes this font and its notice. For other footage adjust the title interval and styling to the canvas. Set PYTHONPATH to the skill's scripts directory when importing freej_edit.
 
 The following Python recipe adds a timed title and a bass-driven grade. It resolves the installed Brightness filter and its numeric control by descriptor, pins the font bytes, and saves a distinct project in the same directory.
 
@@ -51,4 +51,4 @@ If several filters share a display name, select by the provider and build identi
 
 ## Subtitle an interview
 
-Run `freej edit import-srt subtitles.srt --json`. Its cues contain ID, begin, end and text. Merge those four fields into a styled title object per cue, give each a unique ID, and keep it inside the timeline. Validate the font hash, glyph coverage, safe area and wrap width. Use `explain` on the first frame and at the exclusive end of a cue to check placement and disappearance. The title schema also defines padding, outline, foreground/background colors and quarter-turn rotation.
+Attach a source-timed SRT to a video stream and use revision-checked patches to correct cues. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for the attachment and glossary fields. If the cues already describe Sequence time, `freej edit import-srt subtitles.srt --json` can supply ID, begin, end and text for styled title objects instead. Give each title a unique ID and keep it inside the timeline. Validate the font hash, glyph coverage, safe area and wrap width. Use `explain PROJECT --frame N --json` at the first frame and exclusive end of a cue to check placement and disappearance.

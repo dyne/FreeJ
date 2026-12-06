@@ -1,6 +1,6 @@
 # Build and revise a timeline
 
-Inspect `schema sequence --json` under `freej edit` when authoring a project. Assets identify local files, tracks identify roles, and each clip selects exactly one track and one stream. Give each entity a globally unique ID. Reuse an asset across clips of either kind. Source time is in the original stream clock. Project placement is the rational `at` value. Ranges include their start and exclude their end.
+Inspect `freej edit schema sequence --json` when authoring a project. Assets identify local files, tracks identify roles, and each clip selects exactly one track and one absolute container stream index from `probe --json`. Give each entity a globally unique ID. Reuse an asset across clips of either kind. Sequence is the elapsed time in the edit and the rational `at` places the clip on that clock. Source is the original stream clock and a trim selects an interval on it. Ranges include their start and exclude their end.
 
 | Desired edit | How to express it |
 |---|---|
@@ -15,7 +15,9 @@ Inspect `schema sequence --json` under `freej edit` when authoring a project. As
 
 ## Inspect and audition a decision
 
-Use these commands with the matching IDs from the project. Each accepts `--json`.
+Use these commands with the matching IDs from the project. `preview` accepts
+`--json` and the other commands in the table require it. Open the saved
+sequence with `freej edit play PROJECT` to watch through an edit in a window.
 
 | Command after `freej edit` | What to inspect |
 |---|---|
@@ -36,4 +38,4 @@ freej edit preview rough.json --around-end video-1 --proposal choice.json -o alt
 freej edit patch rough.json --patch choice.json --json > applied.json
 ```
 
-Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split, restore_split and set_caption. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for cue edits. To change titles, routing or effects with a script, write a new project variant beside the original, keep its asset paths resolvable and validate it before rendering. Inspect affected cuts when composing several changes.
+Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split, restore_split and set_caption. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for cue edits. After `stale_revision`, rerun `validate` and reconsider the operations against the current saved revision before dry-running an updated patch. For manual title or routing changes, edit the project JSON, increment `revision`, validate and reopen the saved edit. A script can also write a new variant beside the original to preserve relative asset paths.

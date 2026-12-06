@@ -1,0 +1,98 @@
+{
+  "format": "freej-edit",
+  "version": 2,
+  "revision": 1,
+  "id": "Keynote",
+  "assets": [
+    {"id": "recording", "path": "source/keynote.mkv"},
+    {"id": "slide", "path": "source/slide.mkv"}
+  ],
+  "tracks": [
+    {"id": "picture", "kind": "video"},
+    {"id": "sound", "kind": "audio", "mix": {"gain_db": 11, "limiter": true}}
+  ],
+  "clips": [
+    {
+      "id": "Slide", "asset": "slide", "stream": 0, "track": "picture",
+      "at": {"num": 5, "den": 1},
+      "range": {"unit": "time", "start": {"num": 5762, "den": 1}, "end": {"num": 5774, "den": 1}},
+      "fade_in": {"num": 0, "den": 1}, "fade_out": {"num": 0, "den": 1},
+      "transform": {"fit": "fit", "rotation": 0, "crop": null}
+    },
+    {
+      "id": "Speech", "asset": "recording", "stream": 1, "track": "sound",
+      "at": {"num": 5, "den": 1},
+      "range": {"unit": "time", "start": {"num": 5762, "den": 1}, "end": {"num": 5774, "den": 1}},
+      "fade_in": {"num": 2, "den": 25}, "fade_out": {"num": 1, "den": 2},
+      "transform": null
+    }
+  ],
+  "cadence": {"num": 25, "den": 1},
+  "audio": {"sample_rate": 48000, "channels": 1},
+  "picture_fade_out": {"num": 1, "den": 2},
+  "titles": [
+    {
+      "id": "opening", "text": "Keynote",
+      "begin": {"num": 0, "den": 1}, "end": {"num": 5, "den": 1},
+      "font": {
+        "path": "source/DejaVuSans.ttf",
+        "sha256": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e"
+      },
+      "size": 126, "wrap_width": 930, "align": "left", "padding": 0,
+      "foreground": "#ffffffff", "background": "#00000000",
+      "outline": {"width": 0, "color": "#00000000"},
+      "safe": {"left": 0, "right": 0, "top": 0, "bottom": 0},
+      "transform": {"x": 60, "y": 135, "scale": {"num": 1, "den": 1}, "rotation": 0}
+    }
+  ],
+  "default_layout": "Landscape",
+  "layouts": [
+    {
+      "id": "Landscape",
+      "canvas": {"width": 1920, "height": 1080},
+      "subtitle_style": {"visible": false}
+    },
+    {
+      "id": "Portrait",
+      "canvas": {"width": 1080, "height": 1920},
+      "layout_scene": "portrait.json",
+      "clip_placements": [{"clip": "Slide", "box": "stage", "sampling": "lanczos"}],
+      "title_placements": [{"title": "opening", "x": 60, "y": 135}],
+      "subtitle_style": {"visible": true, "role": "caption", "box": "caption-region"}
+    }
+  ],
+  "subtitle_attachments": [
+    {
+      "id": "keynote-captions", "asset": "slide", "stream": 0,
+      "path": "source/glossary.srt",
+      "sha256": "d35b06424e8bcebd12e8ad92dec7eb09155fccd1e16d368fdd19403ffc59e589",
+      "source_time_base": {"num": 1, "den": 1000}
+    }
+  ],
+  "design": {
+    "colors": {"caption-ink": "#ffffffff", "caption-plate": "#172532df", "clear": "#00000000"},
+    "roles": {
+      "caption": {
+        "font": {
+          "path": "source/DejaVuSans.ttf",
+          "sha256": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e"
+        },
+        "size": 54, "wrap_width": 912, "align": "center", "padding": 8,
+        "foreground": "$caption-ink", "background": "$caption-plate",
+        "outline": {"width": 0, "color": "$clear"},
+        "anchor": "top-center",
+        "safe": {"left": 64, "right": 64, "top": 50, "bottom": 96},
+        "transform": {"x": 0, "y": 0, "scale": {"num": 1, "den": 1}, "rotation": 0}
+      }
+    }
+  },
+  "caption_glossary": [
+    {"replacement": "BIP SHRINCS", "variants": ["bib shrink", "bib shrinks", "lip shrink",
+      "lip shrinks", "kip shrink", "kip shrinks", "nip shrink", "nip shrinks"]},
+    {"replacement": "SHRINCS", "variants": ["shrink", "shrinks"]},
+    {"replacement": "ECDSA", "variants": ["ECBSA"]},
+    {"replacement": "SHA-256", "variants": ["shard 56"]},
+    {"replacement": "Blockstream Research", "variants": ["Bloxham Research"]},
+    {"replacement": "SLH-DSA", "variants": ["SLH DSA", "SLHDSA"]}
+  ]
+}
