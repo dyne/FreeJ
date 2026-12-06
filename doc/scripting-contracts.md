@@ -113,6 +113,56 @@ layer.stroke(route, {end: 0.5});
 const tip = route.pointAt(0.5); // [30, 10]
 ```
 
+### GeometryLayer drawing transactions
+
+`layer.draw(g => { ... })` publishes a group of marks together. Use an
+explicit clear for a replacement drawing. Omit it to paint over the
+existing pixels, including their alpha. Each mark keeps the ink,
+coordinates and path prefix supplied when you call its method.
+
+```javascript
+const stem = layer.path().moveTo(3, 10).lineTo(18, 3);
+layer.draw(g => {
+    g.clear(0);                         // transparent black
+    g.stroke(stem, {color: 0x224466ff});
+    g.circle_fill(18, 3, 2, 0xffaa44ff);
+});
+```
+
+| Target method | Arguments |
+| --- | --- |
+| `g.clear(color)` | Replace every pixel with this packed color, including alpha. |
+| `g.pixel(x, y[, color])` | Mark one pixel. |
+| `g.line(x1, y1, x2, y2[, color])` | Draw a clipped line between the endpoints. |
+| `g.circle_fill(x, y, radius[, color])` | Fill a circle centered at `[x, y]` with a nonnegative integer radius up to 32767. |
+| `g.polyline(points[, color])` | Draw an open contour of 2 to 1024 dense coordinate pairs. |
+| `g.stroke(path[, options])` | Draw a measured prefix using the distance-path rules for `end`, `offset` and `color`. |
+
+Pixel coordinates are signed 16-bit integers. Colors use the contours'
+numeric `0xRRGGBBAA` convention. An omitted color uses the layer ink at
+entry. The callback leaves that ink intact. One drawing holds up to
+65,536 raster marks. A clear, pixel, line or circle uses one mark. A
+polyline or path prefix uses one per painted segment. The layer lazily
+allocates and reuses a second canvas of the same size for publication.
+
+The target expires when the callback returns or throws. Use it only
+synchronously. Returning a Promise (including from an async function) or
+an object with a callable `then` raises an error and discards the drawing.
+A thrown callback or property-access exception propagates to the caller.
+Invalid target commands, a nested `draw` on this layer, and direct calls
+to its ink or drawing methods reject the entire batch, even when the
+callback catches the command error. A native raster failure also leaves
+the previous pixels intact. The next batch or immediate drawing call can
+proceed normally. The transaction covers this canvas and its drawing
+ink. Scripts retain ownership of other effects, including path edits,
+layer placement and drawings on other layers.
+
+`draw()` makes the completed canvas available to the layer worker. The
+worker samples it at the layer's frame rate and the mixer presents its
+latest frame on a host tick. Multiple successful draws between samples
+can appear as one frame. Use the show's frame callback to advance a
+reveal and call `draw()` there to group that frame's marks.
+
 ### Promise checkpoints
 
 FreeJ takes a checkpoint after the outer script evaluation and on frame

@@ -84,25 +84,26 @@ catch (e) { if (!String(e).includes("opacity")) throw e; }
 // real GeometryLayer paths. Record the painted colors and spark geometry.
 function borderPanel(w, h) {
     const surface = new GeometryLayer(32, 20);
+    const rgba = ink => [ink >>> 24, (ink >>> 16) & 255, (ink >>> 8) & 255, ink & 255];
     return {
-        w, h,
-        color(...rgba) { this.ink = rgba; surface.color(...rgba); },
-        clear() {
-            this.paint = {background:this.ink, stroke:null, halo:null, tip:null};
-            surface.clear();
-        },
+        w, h, batches:0,
         path() { return surface.path(); },
-        stroke(path, options) {
-            this.paint.stroke = {path, end:options.end ?? 1, ink:this.ink};
-            surface.stroke(path, options);
-        },
-        circle_fill(...circle) {
-            this.paint.halo = [...circle, ...this.ink];
-            surface.circle_fill(...circle);
-        },
-        pixel(...point) {
-            this.paint.tip = [...point, ...this.ink];
-            surface.pixel(...point);
+        draw(callback) {
+            const paint = {background:null, stroke:null, halo:null, tip:null};
+            surface.draw(g => callback({
+                clear(ink) { paint.background = rgba(ink); g.clear(ink); },
+                stroke(path, options) {
+                    paint.stroke = {path, end:options.end ?? 1, ink:rgba(options.color)};
+                    g.stroke(path, options);
+                },
+                circle_fill(x, y, radius, ink) {
+                    paint.halo = [x, y, radius, ...rgba(ink)];
+                    g.circle_fill(x, y, radius, ink);
+                },
+                pixel(x, y, ink) { paint.tip = [x, y, ...rgba(ink)]; g.pixel(x, y, ink); }
+            }));
+            ++this.batches;
+            this.paint = paint;
         }
     };
 }
@@ -111,7 +112,9 @@ function sameBorderValue(actual, expected, check) {
         throw new Error(check + ": expected " + expected + ", got " + actual);
 }
 function checkBorder(pen, progress, expectedTip, options, bright = false) {
+    const before = pen.batches;
     traceLayoutBorder(pen, progress, options);
+    sameBorderValue(pen.batches, before + 1, "one border publication");
     const {background, stroke, halo, tip} = pen.paint;
     const color = options?.color ?? [193, 224, 120];
     sameBorderValue(background, [0,0,0,0], "transparent border clear");

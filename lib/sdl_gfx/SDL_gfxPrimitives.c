@@ -361,7 +361,7 @@ int pixelColorNolock(SDL_Surface * dst, Sint16 x, Sint16 y, Uint32 color)
 
 /* Filled rectangle with alpha blending, color in destination format */
 
-int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y2, Uint32 color, Uint8 alpha)
+static int filledRectAlphaPixels(SDL_Surface * surface, int x1, int y1, int x2, int y2, Uint32 color, Uint8 alpha)
 {
     Uint32 Rmask = SDL_GetPixelFormatDetails(surface->format)->Rmask, Gmask =
 	SDL_GetPixelFormatDetails(surface->format)->Gmask, Bmask = SDL_GetPixelFormatDetails(surface->format)->Bmask, Amask = SDL_GetPixelFormatDetails(surface->format)->Amask;
@@ -378,7 +378,7 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
       Uint8 sB = SDL_GetSurfacePalette(surface)->colors[color].b;
       
       for (y = y1; y <= y2; y++) {
-	row = (Uint8 *) surface->pixels + y * surface->pitch;
+	row = (Uint8 *) surface->pixels + (size_t)y * surface->pitch;
 	for (x = x1; x <= x2; x++) {
 	  pixel = row + x;
 	  
@@ -398,7 +398,7 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
       Uint32 dR = (color & Rmask), dG = (color & Gmask), dB = (color & Bmask), dA = (color & Amask);
       
       for (y = y1; y <= y2; y++) {
-	row = (Uint16 *) surface->pixels + y * surface->pitch / 2;
+	row = (Uint16 *) surface->pixels + (size_t)y * surface->pitch / 2;
 	for (x = x1; x <= x2; x++) {
 	  pixel = row + x;
 	  
@@ -425,7 +425,7 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
       Uint8 sA = (color >> SDL_GetPixelFormatDetails(surface->format)->Ashift) & 0xff;
       
       for (y = y1; y <= y2; y++) {
-	row = (Uint8 *) surface->pixels + y * surface->pitch;
+	row = (Uint8 *) surface->pixels + (size_t)y * surface->pitch;
 	for (x = x1; x <= x2; x++) {
 	  pix = row + x * 3;
 	  
@@ -451,7 +451,7 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
       Uint32 dR = (color & Rmask), dG = (color & Gmask), dB = (color & Bmask), dA = (color & Amask);
       
       for (y = y1; y <= y2; y++) {
-	row = (Uint32 *) surface->pixels + y * surface->pitch / 4;
+	row = (Uint32 *) surface->pixels + (size_t)y * surface->pitch / 4;
 	for (x = x1; x <= x2; x++) {
 	  pixel = row + x;
 	  
@@ -470,9 +470,14 @@ int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sin
     return (0);
 }
 
+int _filledRectAlpha(SDL_Surface * surface, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y2, Uint32 color, Uint8 alpha)
+{
+    return filledRectAlphaPixels(surface, x1, y1, x2, y2, color, alpha);
+}
+
 /* Draw rectangle with alpha enabled from RGBA color. */
 
-int filledRectAlpha(SDL_Surface * dst, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y2, Uint32 color)
+static int filledRectAlphaInt(SDL_Surface * dst, int x1, int y1, int x2, int y2, Uint32 color)
 {
     Uint8 alpha;
     Uint32 mcolor;
@@ -498,7 +503,7 @@ int filledRectAlpha(SDL_Surface * dst, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y
     /*
      * Draw 
      */
-    result = _filledRectAlpha(dst, x1, y1, x2, y2, mcolor, alpha);
+    result = filledRectAlphaPixels(dst, x1, y1, x2, y2, mcolor, alpha);
 
     /*
      * Unlock the surface 
@@ -508,6 +513,11 @@ int filledRectAlpha(SDL_Surface * dst, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y
     }
 
     return (result);
+}
+
+int filledRectAlpha(SDL_Surface * dst, Sint16 x1, Sint16 y1, Sint16 x2, Sint16 y2, Uint32 color)
+{
+    return filledRectAlphaInt(dst, x1, y1, x2, y2, color);
 }
 
 /* Draw horizontal line with alpha enabled from RGBA color */
@@ -730,14 +740,14 @@ int hlineRGBAStore(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint8 r, U
     return (hlineColorStore(dst, x1, x2, y, ((Uint32) r << 24) | ((Uint32) g << 16) | ((Uint32) b << 8) | (Uint32) a));
 }
 
-int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
+static int hlineColorInt(SDL_Surface * dst, int x1, int x2, int y, Uint32 color)
 {
     int left, right, top, bottom;
     Uint8 *pixel, *pixellast;
     int dx;
     int pixx, pixy;
-    Sint16 w;
-    Sint16 xtmp;
+    int w;
+    int xtmp;
     int result = -1;
     Uint8 *colorptr;
 
@@ -823,7 +833,7 @@ int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
 	dx = w;
 	pixx = SDL_GetPixelFormatDetails(dst->format)->bytes_per_pixel;
 	pixy = dst->pitch;
-	pixel = ((Uint8 *) dst->pixels) + pixx * (int) x1 + pixy * (int) y;
+	pixel = ((Uint8 *) dst->pixels) + pixx * (int) x1 + (size_t)pixy * y;
 
 	/*
 	 * Draw 
@@ -877,11 +887,16 @@ int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
 	 * Alpha blending blit 
 	 */
 
-	result = HLineAlpha(dst, x1, x1 + w, y, color);
+	result = filledRectAlphaInt(dst, x1, y, x2, y, color);
 
     }
 
     return (result);
+}
+
+int hlineColor(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint32 color)
+{
+    return hlineColorInt(dst, x1, x2, y, color);
 }
 
 int hlineRGBA(SDL_Surface * dst, Sint16 x1, Sint16 x2, Sint16 y, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
@@ -2112,18 +2127,20 @@ int aacircleRGBA(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 rad, Uint8 r, Uin
 
 int filledCircleColor(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 r, Uint32 color)
 {
-    Sint16 left, right, top, bottom;
+    /* A center and radius fit Sint16 individually; their sum and the circle
+     * decision variables need more range. Keep scanlines wide through clipping. */
+    int left, right, top, bottom;
     int result;
-    Sint16 x1, y1, x2, y2;
-    Sint16 cx = 0;
-    Sint16 cy = r;
-    Sint16 ocx = (Sint16) 0xffff;
-    Sint16 ocy = (Sint16) 0xffff;
-    Sint16 df = 1 - r;
-    Sint16 d_e = 3;
-    Sint16 d_se = -2 * r + 5;
-    Sint16 xpcx, xmcx, xpcy, xmcy;
-    Sint16 ypcy, ymcy, ypcx, ymcx;
+    int x1, y1, x2, y2;
+    int cx = 0;
+    int cy = r;
+    int ocx = -1;
+    int ocy = -1;
+    int df = 1 - r;
+    int d_e = 3;
+    int d_se = -2 * r + 5;
+    int xpcx, xmcx, xpcy, xmcy;
+    int ypcy, ymcy, ypcx, ymcx;
 
     /*
      * Sanity check radius 
@@ -2180,10 +2197,10 @@ int filledCircleColor(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 r, Uint32 co
 	    if (cy > 0) {
 		ypcy = y + cy;
 		ymcy = y - cy;
-		result |= hlineColor(dst, xmcx, xpcx, ypcy, color);
-		result |= hlineColor(dst, xmcx, xpcx, ymcy, color);
+		result |= hlineColorInt(dst, xmcx, xpcx, ypcy, color);
+		result |= hlineColorInt(dst, xmcx, xpcx, ymcy, color);
 	    } else {
-		result |= hlineColor(dst, xmcx, xpcx, y, color);
+		result |= hlineColorInt(dst, xmcx, xpcx, y, color);
 	    }
 	    ocy = cy;
 	}
@@ -2192,10 +2209,10 @@ int filledCircleColor(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 r, Uint32 co
 		if (cx > 0) {
 		    ypcx = y + cx;
 		    ymcx = y - cx;
-		    result |= hlineColor(dst, xmcy, xpcy, ymcx, color);
-		    result |= hlineColor(dst, xmcy, xpcy, ypcx, color);
+		    result |= hlineColorInt(dst, xmcy, xpcy, ymcx, color);
+		    result |= hlineColorInt(dst, xmcy, xpcy, ypcx, color);
 		} else {
-		    result |= hlineColor(dst, xmcy, xpcy, y, color);
+		    result |= hlineColorInt(dst, xmcy, xpcy, y, color);
 		}
 	    }
 	    ocx = cx;

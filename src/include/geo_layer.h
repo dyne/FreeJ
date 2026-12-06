@@ -31,6 +31,24 @@
 
 #include <factory.h>
 
+// A recording owns raster coordinates and ink. It can outlive every JS
+// argument used to build it and can be replayed without entering the VM.
+class GeoDrawing {
+ public:
+  enum class Kind { clear, pixel, line, circle_fill };
+  struct Mark {
+    Kind kind;
+    uint32_t color;
+    int16_t x{}, y{}, x2{}, y2{};
+  };
+  static constexpr std::size_t max_marks = 65536;
+  bool append(Mark mark);
+  bool stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t color);
+ private:
+  friend class GeoLayer;
+  std::vector<Mark> marks_;
+};
+
 class GeoLayer: public Layer {
   
  public:
@@ -51,6 +69,7 @@ class GeoLayer: public Layer {
 
   // drawing functions
   int clear();
+  bool publish(const GeoDrawing &drawing);
   
   int pixel(int16_t x, int16_t y, uint32_t col);
   int pixel(int16_t x, int16_t y) { return pixel(x, y, color); }
@@ -144,6 +163,7 @@ class GeoLayer: public Layer {
 
  private:
   std::mutex drawing_mutex_;
+  SDL_Surface *scratch_ = nullptr;
   std::vector<uint32_t> snapshot_;
   std::atomic<uint32_t> color;
 
