@@ -27,6 +27,8 @@ struct SequenceClip {
   Rational available_begin, available_end;
   std::vector<FrameStamp> frames;
   std::map<std::string,Automation> controls;
+  Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
+  bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
 };
 struct OutputFrame {
   std::int64_t index=0, source_index=0, first_sample=0, end_sample=0;

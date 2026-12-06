@@ -5,7 +5,7 @@ description: Use FreeJ to edit local video and audio, compose timelines, title a
 
 # Edit with FreeJ
 
-For a file deliverable, use the headless `freej edit` commands and save the timeline as JSON. For an interactive performance with controllers, a screen or PipeWire input, use FreeJ's JavaScript host. A Python script can author a timeline and drive every editor command. [Scripting guide](references/scripting.md)
+For a file deliverable, use the headless `freej edit` commands and save the timeline as JSON. For an interactive performance with controllers, a screen or PipeWire input, use FreeJ's JavaScript host. A Python script can author a timeline and drive the editor's JSON commands. [Scripting guide](references/scripting.md)
 
 ## Start from the media
 
@@ -34,6 +34,21 @@ The starter takes the requested duration from the start of each selected stream 
 
 Keep rational times as integer numerator/denominator pairs. A frame number refers to the project cadence in `explain` and to source presentation order in a video clip's source frame range. Look at the frames just before, at and after a cut. Listen to both sides when sound is part of the edit.
 
+## Review a saved sequence
+
+Open the version-2 project with FreeJ and its local source assets. Use
+`--start` to open at a chosen sequence time and `--pause-at` to stop at a
+specific time on the first pass.
+
+```sh
+freej edit play rough.json --start 00:00:03 --pause-at 00:00:13
+```
+
+Read Sequence and Source below the picture. Source shows `--` on a title
+without video. Press Space to pause or resume, Left to go back five seconds,
+Right to advance one frame while paused, or Q to close. Reopen the project
+after saving a revision to review the new edit.
+
 ## Deliver
 
 Run `validate` against the requested preset, preview the selected interval or join, then render the complete saved revision and verify that file against the same project.
@@ -47,4 +62,4 @@ freej edit verify rough.json delivery.mkv --target technical --json
 
 Use a fresh destination for a preview bundle. Give the user the playable output, project, and the result of verification. The reference preset carries FFV1 picture and float PCM in Matroska. When capabilities advertise `webm-sdr`, validate its geometry, cadence and audio requirements and render to a .webm file. For web loudness and peak checks select the web target. A successful decode or matching duration alone cannot establish that the exported content matches the edit.
 
-Editor commands return one JSON object on stdout and diagnostics on stderr. On failure inspect `error.code`, `error.field` and `error.message`. For an unavailable preset or filter, consult capabilities before changing the requested delivery. For a stale revision, read the current project and recompute the patch.
+Editor commands with `--json` return one JSON object on stdout and diagnostics on stderr. On failure inspect `error.code`, `error.field` and `error.message`. For an unavailable preset or filter, consult capabilities before changing the requested delivery. For a stale revision, read the current project and recompute the patch.

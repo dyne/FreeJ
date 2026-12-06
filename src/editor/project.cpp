@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "play.h"
 #include "project.h"
 #include "render.h"
 #include "mix.h"
@@ -305,7 +306,8 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
           "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
-      std::cout<<"       freej edit preview PROJECT -o FILE [--json]\n"
+      std::cout<<"       freej edit play PROJECT [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
+          "       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
@@ -334,6 +336,7 @@ int cli(int argc,char **argv) {
     if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {
       std::cout<<edit_capabilities().dump()<<'\n';return 0;
     }
+    if (std::string(argv[1])=="play") { play_command(argc,argv); return 0; }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
