@@ -222,7 +222,7 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir, bool
   for (int i=0;i<commands.length;++i) {
     auto &cmd=*Clay_RenderCommandArray_Get(&commands,i);
     auto b=cmd.boundingBox;
-    SDL_Rect box{int(std::round(b.x)),int(std::round(b.y)),int(std::round(b.x+b.width)-std::round(b.x)),int(std::round(b.y+b.height)-std::round(b.y))};
+    SDL_Rect box=round_layout_edges(b.x,b.y,b.width,b.height);
     if (box.w<=0 || box.h<=0) continue;
     if (cmd.commandType==CLAY_RENDER_COMMAND_TYPE_TEXT) ++static_cast<Node *>(cmd.userData)->lines;
     if (!render_pixels) continue;
@@ -248,7 +248,10 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir, bool
     auto b=data.boundingBox;
     boxes[id]=Json::Object{{"x",b.x},{"y",b.y},{"width",b.width},{"height",b.height},{"lines",node.lines}};
   }
-  return {std::move(pixels),Json::Object{{"ok",true},{"width",w},{"height",h},{"boxes",std::move(boxes)}}};
+  std::vector<std::filesystem::path> assets;
+  if (!state.fonts.empty()) assets.push_back(dir/state.font_path);
+  for (const auto &[file,image]:state.images) assets.push_back(dir/file);
+  return {std::move(pixels),Json::Object{{"ok",true},{"width",w},{"height",h},{"boxes",std::move(boxes)}},std::move(assets)};
 }
 
 void save_layout(const LayoutFrame &frame, const std::string &path) {

@@ -45,10 +45,12 @@ struct Devices {
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
   Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
   std::string sequence_line,source_line;
+  const std::string name_line;
   const int width,height;
-  static constexpr int footer=28;
+  static constexpr int footer=40;
 
-  explicit Devices(const Project &p):width(p.width),height(p.height) {
+  explicit Devices(const Project &p)
+    :name_line(std::get<std::string>(p.document.at("id").value)),width(p.width),height(p.height) {
     SDL_Rect desktop{};
     check(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&desktop),"get desktop dimensions");
     const double scale=std::min({1.,desktop.w*0.9/p.width,(desktop.h*0.9-footer)/p.height});
@@ -81,7 +83,9 @@ struct Devices {
     SDL_FRect image{(w-width*scale)/2,(area-height*scale)/2,width*scale,height*scale};
     check(SDL_SetRenderDrawColor(r,0,0,0,255) && SDL_RenderClear(r) && SDL_RenderTexture(r,texture.get(),nullptr,&image)
           && SDL_SetRenderDrawColor(r,255,255,255,255)
-          && SDL_RenderDebugText(r,5,area+3,sequence_line.c_str()) && SDL_RenderDebugText(r,5,area+15,source_line.c_str())
+          && SDL_RenderDebugText(r,5,area+3,name_line.c_str())
+          && SDL_RenderDebugText(r,5,area+15,sequence_line.c_str())
+          && SDL_RenderDebugText(r,5,area+27,source_line.c_str())
           && SDL_RenderPresent(r),"present composite");
   }
 };

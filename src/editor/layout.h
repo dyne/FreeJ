@@ -9,6 +9,7 @@ using LayoutSurface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)
 struct LayoutFrame {
   LayoutSurface surface;
   Json report;
+  std::vector<std::filesystem::path> assets;
 };
 LayoutFrame shape_layout(const Json &scene, const std::filesystem::path &asset_dir, bool render_pixels = true);
 void save_layout(const LayoutFrame &frame, const std::string &path);

@@ -146,6 +146,19 @@ width, height, x, y and rendered line count under `boxes[id]`. Compare both
 formats at delivery size. Check faces after a cover crop, the longest label
 at the narrowest measure, and lower-third contrast over actual footage.
 
+### Adapt a saved sequence to a named box
+
+Set `layout_scene` to the project-relative Clay scene and set the video
+clip's `transform.box` to a named box in that scene. Keep the scene the same
+size as the sequence canvas. Use `transform.fit: "fit"` to keep the entire
+slide visible and `transform.sampling: "lanczos"` to resize it with Lanczos.
+Inspect `video[].destination` with `freej edit explain`, then play across the
+title-to-slide cut. The scene's artwork appears during the bound clip.
+
+From a source checkout, the keynote fixture generator described in
+`doc/editor.md` creates a Portrait example with a named `stage` box. Keep the
+whole slide in view and check that the lower space stays clear at the pause.
+
 ### Place live layers in Clay boxes
 
 Use `measure_layout(scene).boxes` when you only need positions and sizes.
