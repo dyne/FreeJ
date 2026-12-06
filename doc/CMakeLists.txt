@@ -7,9 +7,15 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     editor-patch.schema.json editor-title.schema.json editor-control.schema.json
     editor-analysis.schema.json editor-react.schema.json
     editor-boundaries.schema.json editor-words.schema.json
-    editor-suggestions.schema.json
+    editor-layout.schema.json editor-suggestions.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
+install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
+install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js editor-demo/layouts/README.md
+    images/freej-at-piksel2005.jpg images/dyne-at-wintercamp.jpg
+    "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
+    "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor/layouts")
 install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/interview.mov editor-demo/river-bed.wav editor-demo/README.md
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"

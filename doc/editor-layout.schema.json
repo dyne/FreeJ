@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-layout.schema.json",
+  "title": "FreeJ image-layer layout",
+  "type": "object", "additionalProperties": false,
+  "required": ["width", "height", "root"],
+  "properties": {
+    "width": {"type": "integer", "minimum": 1, "maximum": 4096},
+    "height": {"type": "integer", "minimum": 1, "maximum": 4096},
+    "font": {"type": "string", "minLength": 1},
+    "design": {"$ref": "editor-sequence.schema.json#/$defs/design"},
+    "root": {"$ref": "#/$defs/node", "not": {"required": ["overlay"]}}
+  },
+  "$defs": {
+    "pixels": {"type": "integer", "minimum": 0, "maximum": 4096},
+    "axis": {"oneOf": [{"$ref": "#/$defs/pixels"}, {"enum": ["grow", "fit"]}]},
+    "offset": {"type": "integer", "minimum": -4096, "maximum": 4096},
+    "color": {"type": "string", "pattern": "^(#[0-9a-fA-F]{8}|[$].+)$"},
+    "node": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "not": {"anyOf": [{"required": ["text", "image"]}, {"required": ["text", "children"]}, {"required": ["image", "children"]}]},
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "width": {"$ref": "#/$defs/axis"}, "height": {"$ref": "#/$defs/axis"},
+        "direction": {"enum": ["row", "column"]},
+        "padding": {"$ref": "#/$defs/pixels"}, "gap": {"$ref": "#/$defs/pixels"},
+        "align": {"enum": ["left", "center", "right"]}, "vertical": {"enum": ["top", "center", "bottom"]},
+        "background": {"$ref": "#/$defs/color"}, "foreground": {"$ref": "#/$defs/color"},
+        "text": {"type": "string", "$comment": "At most 16384 UTF-8 bytes per text node."}, "size": {"type": "integer", "minimum": 1, "maximum": 512},
+        "role": {"type": "string", "minLength": 1},
+        "image": {"type": "string", "minLength": 1}, "imageFit": {"enum": ["cover", "contain"]},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "overlay": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "anchor": {"enum": ["top-left", "top-center", "top-right", "center-left", "center", "center-right", "bottom-left", "bottom-center", "bottom-right"]},
+            "x": {"$ref": "#/$defs/offset"}, "y": {"$ref": "#/$defs/offset"},
+            "z": {"type": "integer", "minimum": 1, "maximum": 32767}
+          }
+        }
+      }
+    }
+  }
+}

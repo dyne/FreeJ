@@ -87,3 +87,61 @@ for alpha, wrapping, alignment, padding, outline, background, or transforms
 the live text layer renders differently. Check live output at its actual
 screen size. A paused or reduced-motion design variant can omit the picture's
 audio reaction while keeping the same text roles.
+
+## Shape a text and image composition
+
+Use a layout when the relationship between elements matters. Put a photo and a
+story in a row for a landscape split. Adapt that row to a column for portrait.
+Float a credit over the picture when it belongs to the footage. FreeJ measures
+the type with SDL_ttf and uses Clay to resolve the same scene in a live layer
+and a headless PNG. [Clay v0.14](https://github.com/nicbarker/clay/tree/v0.14)
+
+Start from a working composition in `layouts.js` in the installed `editor/layouts` directory
+(`examples/layouts` in a release). Call `archiveLayout(name, width, height,
+assets)` with `split`, `cover`, `contact-sheet` or `lower-third`. Pass local
+paths for `assets.font`, `assets.piksel` and `assets.wintercamp`. Each template
+returns editable JSON. For instance, from the installed demo directory:
+
+```javascript
+include("layouts.js");
+const assets = {font: "DejaVuSans.ttf", piksel: "freej-at-piksel2005.jpg",
+                wintercamp: "dyne-at-wintercamp.jpg"};
+const panel = new ImageLayer();
+const scene = archiveLayout("cover", get_width(), get_height(), assets);
+const report = panel.layout(scene, "cover-proof.png");
+echo(JSON.stringify(report.boxes.plate));
+add_layer(panel);
+panel.start();
+run();
+```
+
+Give each node a stable `id`. A container has `children` and flows them in a
+`row` or `column`. An image leaf takes `image` and `imageFit` (`cover` crops
+from the center, `contain` preserves the full frame). A text leaf takes `text`.
+Set `width` and `height` in pixels, to `"fit"` for content or to `"grow"` for
+available space. Width grows by default. Height fits except at the root where
+it grows. Give photo slots a height. Use `gap` between siblings and `padding`
+inside a box. Align children with `align` and `vertical`.
+
+Typeset with the scene's font file, named `design.roles` and `design.colors`.
+The layout reads size, foreground, background, padding and alignment from a
+role, applies the matching portrait/landscape/square override, then the node's
+own settings. Clay wraps text to the available width. Keep timed-title font
+pins, outlines, safe areas and transforms in the timeline. For a live overlay,
+attach the layer over the footage and call `set_blit("SRCALPHA")` on it. The
+root defaults to transparent. A child's `overlay` object accepts a parent
+`anchor`, signed pixel offsets `x` and `y`, and positive stacking order `z`.
+Update the layout when the content or format changes. Move or filter the
+resulting layer between updates.
+
+For critique, save the scene beside its assets and run:
+
+```sh
+freej edit schema layout --json
+freej edit layout scene.json -o proof.png --json
+```
+
+Use a new PNG filename. Omit `-o` for the geometry report alone. Inspect the
+width, height, x, y and rendered line count under `boxes[id]`. Compare both
+formats at delivery size. Check faces after a cover crop, the longest label
+at the narrowest measure, and lower-third contrast over actual footage.

@@ -32,6 +32,7 @@ class ImageLayer: public Layer {
 	~ImageLayer();
 	
 	bool open(const char *file);
+	bool set_surface(SDL_Surface *source, const char *name);
 	void *feed();
 
 	void close();

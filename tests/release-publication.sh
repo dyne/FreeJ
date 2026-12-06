@@ -19,16 +19,17 @@ printf 'profile=compatibility\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
 tar -C stage -czf packages/freej-2.0.1-linux-amd64-shared.tar.gz .
 
 docs=stage/share/doc/freej
-mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/demo" "$docs/spidermonkey"
+mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/"{demo,layouts} "$docs/spidermonkey" "$docs/clay"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
 cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
 cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$docs/skills/freej-edit/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej-edit/references/"
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
-    "$docs/COPYING" "$docs/spidermonkey/"{LICENSE,engine.lock} \
+    "$docs/COPYING" "$docs/clay/LICENSE.md" "$docs/spidermonkey/"{LICENSE,engine.lock} \
     "$docs/scripts/javascript/examples/modern-show.js" "$docs/scripts/javascript/lib/param.js" \
     "$docs/scripts/javascript/tests/image.js" "$docs/editor/demo/"{design_study,interview}.py
+touch "$docs/editor/demo/DejaVuSans.ttf" "$docs/editor/layouts/"{layouts.js,layout-show.js,DejaVuSans.ttf}
 cat > stage/bin/freej <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == -v ]] || exit 1
@@ -52,11 +53,16 @@ freej/.agents/skills/freej-edit/scripts/freej_edit.py
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
+freej/examples/interview/DejaVuSans.ttf
 freej/examples/interview/design_study.py
 freej/examples/interview/interview.py
 freej/examples/javascript/modern-show.js
+freej/examples/layouts/DejaVuSans.ttf
+freej/examples/layouts/layout-show.js
+freej/examples/layouts/layouts.js
 freej/examples/lib/param.js
 freej/licenses/COPYING
+freej/licenses/clay/LICENSE.md
 freej/licenses/spidermonkey/LICENSE
 CONTENTS
 mkdir extracted

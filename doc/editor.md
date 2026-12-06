@@ -845,3 +845,20 @@ keep absolute placement. Numeric clip and effect controls also accept
 
 The [two-format interview](editor-demo/design_study.py) renders, verifies and
 samples landscape and portrait deliveries from the same roles and audio signal.
+
+## Composing text and images with Clay
+
+A layout is a single RGBA image layer. Use `ImageLayer.layout(scene)` in a
+show, or `freej edit layout scene.json -o new.png --json` to produce the same
+image without a screen. Both return bounding boxes keyed by node ID. Rendering
+happens when the script updates the scene. The layer can then be moved, blended
+or filtered independently. The native adapter uses the pinned
+[Clay v0.14 header](https://github.com/nicbarker/clay/tree/b25a31c1a152915cd7dd6796e6592273e5a10aac)
+for layout, SDL_ttf for glyph measurement and rasterization, and SDL_image for
+source images. The zlib license is distributed with FreeJ.
+
+Use `freej edit schema layout --json` for the node contract. Text and image
+paths in a saved scene resolve beside the JSON. In a live script they resolve
+against the working directory. For complete portrait and landscape scripts,
+see the [archive layout templates](editor-demo/layouts/README.md). In a release,
+run the show from `examples/layouts`.
