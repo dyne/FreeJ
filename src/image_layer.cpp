@@ -65,7 +65,12 @@ bool ImageLayer::open(const char *file) {
     return false;
   }
 
-  Surface converted(SDL_ConvertSurface(input.get(), freej_pixel_format()), SDL_DestroySurface);
+  return set_surface(input.get(), file);
+}
+
+bool ImageLayer::set_surface(SDL_Surface *source, const char *file) {
+  using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+  Surface converted(SDL_ConvertSurface(source, freej_pixel_format()), SDL_DestroySurface);
   if (!converted) {
     error("ImageLayer::open() could not convert %s: %s", file, SDL_GetError());
     return false;
@@ -79,7 +84,6 @@ bool ImageLayer::open(const char *file) {
   const bool restart = is_running();
   close();
   std::lock_guard<Layer> lock(*this);
-  image = input.release();
   surf = converted.release();
   black_image = black.release();
   geo.init(layout.w, layout.h, 32);

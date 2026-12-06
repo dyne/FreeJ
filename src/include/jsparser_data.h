@@ -371,6 +371,7 @@ JSP(layer_list_parameters);
 ////////////////////////////////
 // Image Layer methods
 JS(image_layer_open);
+JS(image_layer_layout);
 
 ////////////////////////////////
 // Flash Layer methods

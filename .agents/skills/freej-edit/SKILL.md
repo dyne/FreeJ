@@ -26,7 +26,7 @@ The starter takes the requested duration from the start of each selected stream 
 
 ## Make the edit
 
-- For an Impeccable brief, named type roles, safe-area anchors, motion, portrait adaptation or a visual critique, use the [design workflow and two-format interview](references/design.md).
+- For an Impeccable brief, named type roles, safe-area anchors, Clay text and image layouts, overlays, portrait adaptation or a visual critique, use the [design workflow and two-format interview](references/design.md).
 
 - For rough cuts, J/L cuts, transforms, dissolves, dialogue replacement or ducking, use the [timeline and cut guide](references/timeline.md).
 - For captions, fonts, keyframes, filters or music-driven animation, use the [titles, effects and FFT recipe](references/automation.md). It builds on the starter above.

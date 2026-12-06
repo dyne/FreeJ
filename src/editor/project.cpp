@@ -1,3 +1,4 @@
+#include "layout.h"
 #include "project.h"
 #include "render.h"
 #include "mix.h"
@@ -299,6 +300,7 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json\n";
       std::cout<<"       freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json\n";
       std::cout<<"       freej edit schema [NAME] --json\n";
+      std::cout<<"       freej edit layout SCENE [-o NEW.png] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
@@ -378,7 +380,7 @@ int cli(int argc,char **argv) {
         scheduler=argv[++i];
         if (scheduler!="live" && scheduler!="timeline") invalid("/scheduler","expected live or timeline scheduler");
       }
-      else if ((command=="render" || command=="preview" || command=="swatch") && option=="-o" && output.empty() && i+1<argc)
+      else if ((command=="render" || command=="preview" || command=="swatch" || command=="layout") && option=="-o" && output.empty() && i+1<argc)
         output=argv[++i];
       else if ((command=="explain" || command=="swatch" || command=="audio-tap") && option=="--frame" && frame<0 && i+1<argc)
         frame=argument(argv[++i],"/frame");
@@ -400,7 +402,11 @@ int cli(int argc,char **argv) {
     Json result;
     const auto preset=delivery_preset(preset_option);
     if (!preset_option.empty()) require_delivery(preset);
-    if (command=="import-srt") result=import_srt(argv[2]);
+    if (command=="layout") {
+      auto frame=shape_layout(read_project_document(argv[2]),std::filesystem::path(argv[2]).parent_path());
+      if (!output.empty()) save_layout(frame,output);
+      result=std::move(frame.report);
+    } else if (command=="import-srt") result=import_srt(argv[2]);
     else if (command=="probe") {
       if (stream>=0 && first<0) invalid("/video_stream","stream selection requires --frames");
       result=probe(argv[2],stream,first,end);
