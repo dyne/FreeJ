@@ -81,11 +81,7 @@ void SoftScreen::blit(Layer *src) {
   if (!b->lay_height)
     return;
 
-  auto *out = static_cast<uint32_t *>(get_surface()) + b->scr_offset;
-  auto *in = static_cast<uint32_t *>(pixels) + b->lay_offset;
-  for (int row = 0; row < b->lay_height; ++row)
-    b->fun(in + row * b->lay_stride, out + row * b->scr_stride,
-           b->lay_bytepitch, &b->parameters);
+  src->blitter->draw_linear(*b, pixels, get_surface());
 
 }
 

@@ -170,3 +170,30 @@ Add layers in back-to-front order for overlays. Clay chooses the rectangles,
 and the screen's layer stack determines which live source is on top. Recompute
 and reapply the boxes when the viewport or design changes. Call
 `layer.place(null)` to return to its ordinary positioning.
+
+### Choreograph an entrance, hold and exit
+
+For a live show, include `motion.js` from the installed layouts directory.
+Measure the resting slots once. Describe each cue in frames at the show cadence.
+For example, at 25 fps this caption takes 12 frames to enter, stays for two
+seconds, then takes ten frames to leave.
+
+```javascript
+const captionAt = layoutTransition(view, boxes.caption, {
+    enter: {edge:"right", frames:12, fade:true},
+    hold:50,
+    exit: {edge:"bottom", frames:10, fade:true}
+});
+for (let frame=0; frame<=72; ++frame) {
+    caption.place(captionAt(frame));
+    run();
+}
+```
+
+A sampled box has `opacity` between 0 and 1 and can place a playing movie,
+text panel, generator or drawing. For an outline that follows a panel, place a
+transparent GeometryLayer in the same box and call `traceLayoutBorder` with
+progress from 0 to 1. Inspect the first visible frame, the resting composition
+and the last visible frame in both formats. Keep a reduced-motion version with
+stationary fades and a static outline. The installed `transition-show.js` has
+a complete shutter reveal, border trace and exit.

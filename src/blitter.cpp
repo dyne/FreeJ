@@ -83,9 +83,10 @@ void Blitter::crop(Layer *layer, ViewPort *screen, Geometry *transformed)
           layer->geo.y - (int(source->h) - layer->geo.h) / 2);
 }
 
-void Blitter::set_placement(std::optional<SDL_Rect> box, LayoutFit fit) {
+void Blitter::set_placement(std::optional<SDL_Rect> box, LayoutFit fit, Uint8 opacity) {
   placement_ = box;
   fit_ = fit;
+  opacity_ = box ? opacity : 255;
   geo = nullptr; // Recompute ordinary cropping when a slot is released.
   if (!box) placed_surface_.reset();
 }
@@ -98,7 +99,7 @@ bool Blitter::prepare_frame(Layer *layer, ViewPort *viewport, Geometry *transfor
   }
   SDL_Rect destination = *placement_;
   SDL_Rect crop{0, 0, source->w, source->h};
-  if (!destination.w || !destination.h || !crop.w || !crop.h) {
+  if (!opacity_ || !destination.w || !destination.h || !crop.w || !crop.h) {
     layer->current_blit->lay_height = 0;
     return true;
   }
@@ -150,4 +151,48 @@ void Blitter::crop_at(Layer *layer, ViewPort *screen, Geometry *source, int x, i
     blit.lay_offset = src_y * source_stride + src_x;
     blit.scr_offset = top * screen->geo.w + left;
   }
+}
+
+// Interpolate the completed blend with the original screen. This preserves
+// the selected operator and source alpha throughout the fade.
+static void mix_row(uint32_t *destination, const uint32_t *previous, int bytes, Uint8 opacity) {
+  auto *after = reinterpret_cast<Uint8 *>(destination);
+  const auto *before = reinterpret_cast<const Uint8 *>(previous);
+  for (int i = 0; i < bytes; ++i)
+    after[i] = (after[i] * opacity + before[i] * (255 - opacity) + 127) / 255;
+}
+
+void Blitter::draw_linear(Blit &blit, void *pixels, void *target) {
+  auto *out = static_cast<uint32_t *>(target) + blit.scr_offset;
+  auto *in = static_cast<uint32_t *>(pixels) + blit.lay_offset;
+  const int count = blit.lay_bytepitch / sizeof(uint32_t);
+  if (opacity_ != 255) previous_.resize(count);
+  for (int row = 0; row < blit.lay_height; ++row) {
+    auto *dst = out + row * blit.scr_stride;
+    if (opacity_ != 255) std::copy_n(dst, count, previous_.begin());
+    blit.fun(in + row * blit.lay_stride, dst, blit.lay_bytepitch, &blit.parameters);
+    if (opacity_ != 255) mix_row(dst, previous_.data(), blit.lay_bytepitch, opacity_);
+  }
+}
+
+const char *Blitter::draw_sdl(Blit &blit, void *pixels, SDL_Surface *target) {
+  SDL_Rect src = blit.sdl_rect, dst = blit.sdl_destination;
+  if (opacity_ == 255 || !target)
+    return blit.sdl_fun(pixels, &src, target, &dst, geo, &blit.parameters);
+
+  // Bound scratch memory by drawing the visible rectangle in short strips.
+  const int rows = std::min(dst.h, 32);
+  previous_.resize(size_t(dst.w) * rows);
+  for (int y = 0; y < dst.h; y += rows) {
+    SDL_Rect from{src.x, src.y+y, src.w, std::min(rows, dst.h-y)};
+    SDL_Rect to{dst.x, dst.y+y, dst.w, from.h};
+    auto *first = static_cast<uint32_t *>(target->pixels) + to.y * (target->pitch / 4) + to.x;
+    for (int r = 0; r < from.h; ++r)
+      std::copy_n(first + r * (target->pitch / 4), dst.w, previous_.data() + r * dst.w);
+    if (const char *error = blit.sdl_fun(pixels, &from, target, &to, geo, &blit.parameters))
+      return error;
+    for (int r = 0; r < from.h; ++r)
+      mix_row(first + r * (target->pitch / 4), previous_.data() + r * dst.w, dst.w * 4, opacity_);
+  }
+  return nullptr;
 }
