@@ -88,7 +88,8 @@ void load_subtitles(Project &p,const std::map<std::string,MediaInfo> &assets,std
     if (entry.has("caption_overrides")) {
       const auto overrides_field=field+"/caption_overrides";
       const auto *overrides=std::get_if<Json::Object>(&entry.at("caption_overrides").value);
-      if (!overrides || overrides->size()>256) bad(overrides_field,"expected an object with at most 256 cue IDs");
+      if (!overrides || overrides->size()>srt_cue_limit)
+        bad(overrides_field,"expected an object with at most "+std::to_string(srt_cue_limit)+" cue IDs");
       for (const auto &[id,edit]:*overrides) {
         const auto edit_field=overrides_field+"/"+id;
         fields(edit,edit_field,{"sha256","text","hidden"});
@@ -211,8 +212,7 @@ SequenceBox resolve_box(const SequenceLayout &layout,const Json &value,const std
   return {std::move(name),x,y,width,height};
 }
 
-void load_layout_subtitles(const Project &p,SequenceLayout &layout,const Json &entry,const std::string &field,
-    std::size_t &total_pixels) {
+void load_layout_subtitles(const Project &p,SequenceLayout &layout,const Json &entry,const std::string &field) {
   if (!entry.has("subtitle_style")) return;
   const auto &style=entry.at("subtitle_style");
   const auto slot=field+"/subtitle_style";
@@ -226,7 +226,7 @@ void load_layout_subtitles(const Project &p,SequenceLayout &layout,const Json &e
   fields(style,slot,{"visible","box","role"});
   auto box=resolve_box(layout,style.at("box"),slot+"/box");
   const auto role=str(style.at("role"),slot+"/role");
-  load_subtitle_style(p,layout,std::move(box),role,slot,total_pixels);
+  load_subtitle_style(p,layout,std::move(box),role,slot);
 }
 
 Json destination_report(const SequenceLayout &layout,const VideoPlacement &placement) {
@@ -293,7 +293,7 @@ void load_named_layouts(Project &p) {
     }
     load_titles(p,layout,entry.has("title_placements") ? &entry.at("title_placements") : nullptr,
         field+"/title_placements",title_pixels);
-    load_layout_subtitles(p,layout,entry,field,title_pixels);
+    load_layout_subtitles(p,layout,entry,field);
     p.layouts.push_back(std::move(layout));
   }
   if (!ids.contains(default_id)) bad("/default_layout","unknown layout ID");
@@ -643,7 +643,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   else {
     std::size_t title_pixels=0;
     load_titles(p,p.layouts.front(),nullptr,"",title_pixels);
-    load_layout_subtitles(p,p.layouts.front(),d,"",title_pixels);
+    load_layout_subtitles(p,p.layouts.front(),d,"");
   }
   if (d.has("picture_fade_out")) {
     p.picture_fade_out=time(d.at("picture_fade_out"),"/picture_fade_out");

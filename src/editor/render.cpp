@@ -154,9 +154,8 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
           throw Error("invalid_request","/output","output must not replace a layout scene or its artwork");
       for (const auto &title:layout.titles) if (std::filesystem::equivalent(final,title.font,ec))
         throw Error("invalid_request","/output","output must not replace a pinned font asset");
-      if (layout.subtitles) for (const auto &attachment:layout.subtitles->rasters)
-        if (!attachment.empty() && std::filesystem::equivalent(final,attachment.front().font,ec))
-          throw Error("invalid_request","/output","output must not replace a pinned subtitle font");
+      if (layout.subtitles && std::filesystem::equivalent(final,layout.subtitles->font,ec))
+        throw Error("invalid_request","/output","output must not replace a pinned subtitle font");
     }
     for (const auto &effect:p.effects) if (std::get<std::string>(effect.descriptor.at("provider_id").value)=="frei0r.directory" &&
         std::filesystem::equivalent(final,std::get<std::string>(effect.descriptor.at("registration").value),ec))

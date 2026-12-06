@@ -95,7 +95,7 @@
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Digest of the original SRT bytes."},
         "source_time_base": {"$ref": "#/$defs/time", "description": "SRT timestamps use a 1/1000-second source time base."},
         "caption_overrides": {
-          "type": "object", "maxProperties": 256, "propertyNames": {"pattern": "^srt-[1-9][0-9]{0,8}$"},
+          "type": "object", "maxProperties": 4096, "propertyNames": {"pattern": "^srt-[1-9][0-9]{0,8}$"},
           "additionalProperties": {"$ref": "#/$defs/captionOverride"},
           "description": "Caption changes keyed by stable cue ID within this attachment."
         }

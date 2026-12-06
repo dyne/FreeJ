@@ -1,5 +1,6 @@
 #include "render.h"
 #include "analysis.h"
+#include "play_profile.h"
 #include "title_design.h"
 #include "../include/text_layout.h"
 #include <config.h>
@@ -66,7 +67,7 @@ const char *canvas_format(const SequenceLayout &layout) {
 }
 Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int height,
     std::size_t &total_pixels,const std::map<std::string,std::pair<int,int>> &positions,
-    const SubtitleCue *subtitle=nullptr) {
+    const SubtitleCue *subtitle=nullptr,const SubtitleStyle *subtitle_style=nullptr) {
     std::string anchor;
     if (v.has("anchor")) {
       anchor = str(v.at("anchor"), f+"/anchor");
@@ -82,13 +83,20 @@ Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int
       c.begin=time(v.at("begin"),f+"/begin");c.end=time(v.at("end"),f+"/end");
       if(!(c.begin<c.end) || p.finish-p.begin<c.end) bad(f+"/end","expected nonempty cue inside project duration");
     }
-    fields(v.at("font"),f+"/font",{"path","sha256"});
-    auto path=std::filesystem::path(str(v.at("font").at("path"),f+"/font/path"));
-    if(path.is_absolute()) bad(f+"/font/path","expected project-relative font asset");
-    c.font=(p.project_path.parent_path()/path).lexically_normal().string();
-    c.digest=str(v.at("font").at("sha256"),f+"/font/sha256");
-    auto data=bytes(c.font,f+"/font/path",32*1024*1024);
-    if(c.digest!=digest_bytes(data.data(),data.size())) throw Error("font_digest_mismatch",f+"/font/sha256","font bytes do not match pinned digest");
+    std::vector<std::uint8_t> title_font;
+    if (subtitle_style) {
+      c.font=subtitle_style->font;
+      c.digest=subtitle_style->font_digest;
+    } else {
+      fields(v.at("font"),f+"/font",{"path","sha256"});
+      auto path=std::filesystem::path(str(v.at("font").at("path"),f+"/font/path"));
+      if(path.is_absolute()) bad(f+"/font/path","expected project-relative font asset");
+      c.font=(p.project_path.parent_path()/path).lexically_normal().string();
+      c.digest=str(v.at("font").at("sha256"),f+"/font/sha256");
+      title_font=bytes(c.font,f+"/font/path",32*1024*1024);
+      if(c.digest!=digest_bytes(title_font.data(),title_font.size()))
+        throw Error("font_digest_mismatch",f+"/font/sha256","font bytes do not match pinned digest");
+    }
     int size=number(v.at("size"),f+"/size",1,512),wrap=number(v.at("wrap_width"),f+"/wrap_width",1,8192);
     auto align=str(v.at("align"),f+"/align");if(align!="left" && align!="center" && align!="right") bad(f+"/align","expected left, center or right");
     int pad=number(v.at("padding"),f+"/padding",0,128);
@@ -113,7 +121,7 @@ Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int
     if(rotation%90) bad(f+"/transform/rotation","expected counterclockwise quarter turns");
 #ifdef WITH_TEXTLAYER
     freej_text::Raster raster;
-    try {raster=freej_text::raster(data,size,c.text,wrap,align);}
+    try {raster=freej_text::raster(subtitle_style ? *subtitle_style->font_bytes : title_font,size,c.text,wrap,align);}
     catch(const std::runtime_error &e) {
       std::string m=e.what(),code=m.substr(0,m.find(':'));
       if(code!="missing_glyph" && code!="text_overflow" && code!="invalid_utf8") code="font_error";
@@ -144,7 +152,9 @@ Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int
       c.y += st + free_y*c.anchor_y/2;
     }
     total_pixels+=std::size_t(c.width)*c.height;
-    if(total_pixels>32*1024*1024) throw Error("text_overflow",f,"project title rasters exceed 32 megapixels");
+    if(total_pixels>32*1024*1024)
+      throw Error("text_overflow",f,subtitle_style ? "active caption rasters exceed 32 megapixels"
+                                                : "project title rasters exceed 32 megapixels");
     c.pixels.resize(std::size_t(c.width)*c.height);
     int l=c.width,t=c.height,r=0,b=0;
     int vl=width,vt=height,vr=0,vb=0;
@@ -236,36 +246,66 @@ Json title_explain(const SequenceLayout &layout,Rational t) {Json::Array out;for
   auto report=c.metadata;if(!c.controls.empty()) std::get<Json::Object>(report.value)["audio_scale"]=title_control(c,t);out.push_back(report);
 }return out;}
 
+namespace {
+Title rasterize_subtitle(const Project &p,const SubtitleStyle &style,const SubtitleAttachment &attachment,
+                        const SubtitleCue &cue,std::size_t &pixels) {
+  auto entry=style.style;
+  auto &resolved=std::get<Json::Object>(entry.value);
+  const auto edit=attachment.caption_overrides.find(cue.id);
+  resolved["id"]=cue.id;
+  resolved["begin"]=cue.begin.json();
+  resolved["end"]=cue.end.json();
+  resolved["text"]=(edit!=attachment.caption_overrides.end() && edit->second.text) ? *edit->second.text : cue.text;
+  return rasterize_title(p,std::move(entry),style.field,style.width,style.height,pixels,{},&cue,&style);
+}
+}
+
 void load_subtitle_style(const Project &p,SequenceLayout &layout,SequenceBox box,const std::string &role,
-    const std::string &field,std::size_t &total_pixels) {
+    const std::string &field) {
   if (p.subtitles.empty()) bad(field,"a visible subtitle style requires a subtitle attachment");
   const Json empty_design=Json::Object{};
   const auto &design=p.document.has("design") ? p.document.at("design") : empty_design;
   const auto rect=round_layout_edges(box.x,box.y,box.width,box.height);
-  SubtitleStyle style{std::move(box),{},rect.x,rect.y,role,{}};
-  for (const auto &attachment:p.subtitles) {
-    auto &rasters=style.rasters.emplace_back();
-    for (const auto &cue:attachment.srt.cues) {
-      auto input=cue.json();
-      const auto edit=attachment.caption_overrides.find(cue.id);
-      if (edit!=attachment.caption_overrides.end() && edit->second.text)
-        std::get<Json::Object>(input.value)["text"]=*edit->second.text;
-      std::get<Json::Object>(input.value)["role"]=role;
-      auto resolved=resolve_title(design,input,canvas_format(layout),field);
-      std::get<Json::Object>(resolved.value).try_emplace("anchor","top-center");
-      rasters.push_back(rasterize_title(p,std::move(resolved),field,rect.w,rect.h,total_pixels,{},&cue));
+  SubtitleStyle style{std::move(box),{},rect.x,rect.y,rect.w,rect.h,role,field};
+  style.style=resolve_title(design,Json::Object{{"role",role}},canvas_format(layout),field);
+  std::get<Json::Object>(style.style.value).try_emplace("anchor","top-center");
+  const auto &font=style.style.at("font");
+  fields(font,field+"/font",{"path","sha256"});
+  const auto path=std::filesystem::path(str(font.at("path"),field+"/font/path"));
+  if (path.is_absolute()) bad(field+"/font/path","expected project-relative font asset");
+  style.font=(p.project_path.parent_path()/path).lexically_normal().string();
+  style.font_digest=str(font.at("sha256"),field+"/font/sha256");
+  // Rasterization may occur after the project has opened. Always use the
+  // same verified bytes, even if the font path is subsequently replaced.
+  auto data=bytes(style.font,field+"/font/path",32*1024*1024);
+  if (style.font_digest!=digest_bytes(data.data(),data.size()))
+    throw Error("font_digest_mismatch",field+"/font/sha256","font bytes do not match pinned digest");
+  style.font_bytes=std::make_shared<const std::vector<std::uint8_t>>(std::move(data));
+  std::size_t pixels=0;
+  const auto &first=p.subtitles.front();
+  const auto sample=rasterize_subtitle(p,style,first,first.srt.cues.front(),pixels);
+  const auto &safe=sample.safe;
+  style.safe_area={rect.x+safe.left,rect.y+safe.top,rect.x+safe.right,rect.y+safe.bottom};
+  style.metadata=sample.metadata;
+  layout.subtitles=std::move(style);
+}
+
+void validate_subtitle_rasters(const Project &p) {
+  for (const auto &layout:p.layouts) {
+    if (!layout.subtitles) continue;
+    for (const auto &attachment:p.subtitles) for (const auto &cue:attachment.srt.cues) {
+      // Check every cue for authoring errors without accumulating its pixels.
+      std::size_t pixels=0;
+      rasterize_subtitle(p,*layout.subtitles,attachment,cue,pixels);
     }
   }
-  const auto &safe=style.rasters.front().front().safe;
-  style.safe_area={rect.x+safe.left,rect.y+safe.top,rect.x+safe.right,rect.y+safe.bottom};
-  layout.subtitles=std::move(style);
 }
 
 Json subtitle_style_report(const SequenceLayout &layout) {
   if (!layout.subtitles) return Json::Object{{"visible",false}};
   const auto &style=*layout.subtitles;
   const auto &box=style.box;
-  const auto &metadata=style.rasters.front().front().metadata;
+  const auto &metadata=style.metadata;
   return Json::Object{{"visible",true},{"role",style.role},{"anchor",metadata.at("anchor")},
       {"font",metadata.at("font")},{"size",metadata.at("size")},{"wrap_width",metadata.at("wrap_width")},
       {"box",Json::Object{{"box",box.name},{"x",box.x},{"y",box.y},{"width",box.width},{"height",box.height}}},
@@ -273,19 +313,23 @@ Json subtitle_style_report(const SequenceLayout &layout) {
 }
 
 namespace {
+using SubtitleRasterKey=std::pair<std::size_t,std::size_t>;
+using SubtitleRasters=std::map<SubtitleRasterKey,Title>;
+
 struct ActiveSubtitle {
   const SubtitleAttachment &attachment;
   const SequenceClip &clip;
   const SubtitleCue &cue;
   const CaptionOverride *edit;
   Rational begin, end;
-  const Title *raster;
+  SubtitleRasterKey key;
+  const Title *raster=nullptr;
   int x=0, y=0;
 };
 
-std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayout &layout,Rational tick) {
+std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayout &layout,Rational tick,SubtitleRasters &rasters) {
   std::vector<ActiveSubtitle> active;
-  std::int64_t stack_height=0;
+  std::set<SubtitleRasterKey> visible;
   for (const auto &clip:p.clips) {
     if (clip.kind!="video" || !clip.active_at(tick)) continue;
     const auto subtitle=std::find_if(p.subtitles.begin(),p.subtitles.end(),[&](const auto &entry) {
@@ -295,18 +339,37 @@ std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayo
     const auto source_tick=clip.source_time(tick);
     for (std::size_t i=0;i<subtitle->srt.cues.size();++i) {
       const auto &cue=subtitle->srt.cues[i];
+      if (source_tick<cue.begin || !(source_tick<cue.end)) continue;
       const auto begin=std::max(cue.begin,clip.begin),end=std::min(cue.end,clip.end);
-      if (source_tick<begin || !(source_tick<end)) continue;
       const auto override=subtitle->caption_overrides.find(cue.id);
       const auto *edit=override==subtitle->caption_overrides.end() ? nullptr : &override->second;
-      const Title *raster=layout.subtitles && !(edit && edit->hidden)
-          ? &layout.subtitles->rasters[subtitle-p.subtitles.begin()][i] : nullptr;
-      active.push_back({*subtitle,clip,cue,edit,clip.at+(begin-clip.begin),clip.at+(end-clip.begin),raster});
-      if (raster) stack_height+=raster->height;
+      const SubtitleRasterKey key{std::size_t(subtitle-p.subtitles.begin()),i};
+      active.push_back({*subtitle,clip,cue,edit,clip.at+(begin-clip.begin),clip.at+(end-clip.begin),key});
+      if (layout.subtitles && !(edit && edit->hidden)) visible.insert(key);
     }
   }
   if (!layout.subtitles) return active;
   const auto &style=*layout.subtitles;
+  // Keep the active cues only. Unchanged cues are reused during sequential
+  // evaluation, and leaving an interval releases its raster before adding more.
+  std::erase_if(rasters,[&](const auto &entry) { return !visible.contains(entry.first); });
+  std::size_t pixels=0;
+  for (const auto &[key,raster]:rasters) pixels+=raster.pixels.size();
+  for (const auto &key:visible) if (!rasters.contains(key)) {
+    const auto &attachment=p.subtitles[key.first];
+    auto raster=rasterize_subtitle(p,style,attachment,attachment.srt.cues[key.second],pixels);
+    rasters.emplace(key,std::move(raster));
+    if (auto *profile=PlayProfile::active) ++profile->caption_rasterizations;
+  }
+  if (auto *profile=PlayProfile::active)
+    profile->caption_raster_peak_bytes=std::max<std::uint64_t>(profile->caption_raster_peak_bytes,pixels*sizeof(std::uint32_t));
+  std::int64_t stack_height=0;
+  for (auto &entry:active) {
+    const auto found=rasters.find(entry.key);
+    if (found==rasters.end()) continue;
+    entry.raster=&found->second;
+    stack_height+=entry.raster->height;
+  }
   const auto safe_height=style.safe_area.bottom-style.safe_area.top;
   std::int64_t offset=0;
   for (auto &entry:active) {
@@ -348,6 +411,7 @@ class TitleSource final : public freej_engine::CompositionSource {
   const Project &project_;
   const SequenceLayout &layout_;
   std::shared_ptr<freej_engine::CompositionSource> source_;
+  SubtitleRasters caption_rasters_;
   freej_engine::FrameLease paint(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,
       const std::function<void()> &check) {
     std::shared_ptr<freej_engine::Frame> out;
@@ -373,7 +437,7 @@ class TitleSource final : public freej_engine::CompositionSource {
       if (r.begin<c.begin || !(r.begin<c.end)) continue;
       overlay(c,c.x,c.y,title_control(c,r.begin),{0,0,layout_.width,layout_.height});
     }
-    if (layout_.subtitles) for (const auto &entry:active_subtitles(project_,layout_,r.begin))
+    if (layout_.subtitles) for (const auto &entry:active_subtitles(project_,layout_,r.begin,caption_rasters_))
       if (entry.raster) overlay(*entry.raster,entry.x,entry.y,1,layout_.subtitles->safe_area);
     return out ? out : input;
   }
@@ -395,7 +459,8 @@ public:
 }
 Json subtitle_explain(const Project &p,const SequenceLayout &layout,Rational tick) {
   Json::Array entries;
-  for (const auto &entry:active_subtitles(p,layout,tick)) {
+  SubtitleRasters rasters;
+  for (const auto &entry:active_subtitles(p,layout,tick,rasters)) {
     const auto box=layout.subtitles ? subtitle_style_report(layout).at("box") : Json();
     const bool visible=layout.subtitles && !(entry.edit && entry.edit->hidden);
     Json::Object report{{"attachment",entry.attachment.id},{"clip",entry.clip.id},
@@ -441,7 +506,9 @@ SrtFile read_srt(const std::filesystem::path &path,const std::string &field) {
     };
     auto begin=stamp(1),end=stamp(5);if(!(begin<end)) bad(field,"cue must have a nonempty half-open interval");
     std::string content;while(std::getline(input,line) && !line.empty()) {if(!content.empty()) content+='\n';content+=line;}
-    if(content.empty() || content.size()>16384 || result.cues.size()>=256) bad(field,"empty cue or cue size/count limit exceeded");
+    if(content.empty() || content.size()>16384) bad(field,"expected a cue of 1..16384 UTF-8 bytes");
+    if(result.cues.size()>=srt_cue_limit)
+      bad(field,"SRT exceeds "+std::to_string(srt_cue_limit)+" cues");
     // The strict JSON reader validates UTF-8 independently of the chosen font.
     try { content=str(Json::parse(Json(content).dump()),field); }
     catch (Error &e) { if (field!="/srt") e.field=field; throw; }

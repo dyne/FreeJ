@@ -355,6 +355,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
   const auto bytes=document.dump()+"\n";
   if (bytes.size()>4*1024*1024) invalid("/project","patched project exceeds 4 MiB");
   auto result=load_sequence(document,project,mode);
+  validate_subtitle_rasters(result);
   Json report=Json::Object{{"ok",true},{"version",1},{"dry_run",dry_run},{"applied",!dry_run},
       {"previous_revision",expected},{"revision",expected+1},{"project",document},{"affected",std::move(affected)},
       {"inverse",Json::Object{{"format","freej-edit-patch"},{"version",1},{"expected_revision",expected+1},{"operations",std::move(inverse)}}},
