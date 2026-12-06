@@ -44,7 +44,7 @@ specific time on the first pass.
 freej edit play rough.json --start 00:00:03 --pause-at 00:00:13
 ```
 
-Read Sequence and Source below the picture. Source shows `--` on a title
+Read the project name, Sequence and Source below the picture. Source shows `--` on a title
 without video. Press Space to pause or resume, Left to go back five seconds,
 Right to advance one frame while paused, or Q to close. Reopen the project
 after saving a revision to review the new edit.

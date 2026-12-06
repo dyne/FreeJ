@@ -1,15 +1,17 @@
-"""Create a short review sequence using the repository's illustrated speech asset."""
+"""Create short review sequences using the repository's synthetic speech."""
 import argparse
+import copy
 import hashlib
 import json
 import shutil
+import tempfile
 from pathlib import Path
 from test_probe import run
 
 REPO = Path(__file__).resolve().parents[2]
 
 
-def create(directory):
+def create(directory, portrait=False):
     directory.mkdir(parents=True, exist_ok=False)
     movie = directory / "keynote.mkv"
     # Preserve the encoded pictures and speech. Shift their real container PTS
@@ -42,12 +44,99 @@ def create(directory):
            "canvas": {"width": 360, "height": 640}, "cadence": q(25),
            "audio": {"sample_rate": 48000, "channels": 1}, "titles": [title]}
     (directory / "opening.json").write_text(json.dumps(doc, indent=2) + "\n")
+    if portrait:
+        create_portrait(directory, copy.deepcopy(doc))
     title["transform"]["y"] = 510
     doc["revision"] += 1
     (directory / "revised.json").write_text(json.dumps(doc, indent=2) + "\n")
 
 
+class Raster:
+    def __init__(self, width, height, color):
+        self.width, self.height = width, height
+        self.rgb = bytearray(bytes.fromhex(color) * width * height)
+
+    def rectangle(self, x, y, width, height, color):
+        row = bytes.fromhex(color) * width
+        for line in range(y, y + height):
+            position = (line * self.width + x) * 3
+            self.rgb[position:position + len(row)] = row
+
+    def save(self, path):
+        path.write_bytes(f"P6\n{self.width} {self.height}\n255\n".encode() + self.rgb)
+
+
+def create_portrait(directory, doc):
+    art = directory / "portrait-layout"
+    art.mkdir()
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        work = Path(work)
+        upper = Raster(1080, 620, "172532")
+        upper.rectangle(64, 546, 112, 6, "8cbbaa")
+        upper.rectangle(64, 576, 952, 2, "405962")
+        lower = Raster(1080, 692, "172532")
+        lower.rectangle(64, 518, 952, 2, "405962")
+        lower.rectangle(64, 546, 112, 6, "8cbbaa")
+        for name, plate in (("upper", upper), ("lower", lower)):
+            ppm = work / (name + ".ppm")
+            plate.save(ppm)
+            run(["ffmpeg", "-v", "error", "-i", ppm, "-frames:v", "1",
+                 "-threads", "1", art / (name + ".png")])
+
+        # A readable signal diagram plus high-frequency strokes and four raster
+        # markers make the resized slide easy to inspect at both scales.
+        slide = Raster(1152, 648, "efece3")
+        slide.rectangle(72, 143, 1008, 2, "879489")
+        for y in range(220, 550, 57):
+            slide.rectangle(72, y, 1008, 1, "a9b5a9")
+        slide.rectangle(72, 371, 171, 7, "183447")
+        slide.rectangle(238, 256, 7, 122, "183447")
+        slide.rectangle(238, 256, 548, 7, "183447")
+        slide.rectangle(779, 256, 7, 122, "183447")
+        slide.rectangle(779, 371, 301, 7, "183447")
+        for x in range(411, 670, 4):
+            slide.rectangle(x, 435, 1, 75, "447364")
+        for x, y, color in [(0, 0, "a63732"), (1104, 0, "34785b"),
+                            (0, 600, "2c638b"), (1104, 600, "bc7d21")]:
+            slide.rectangle(x, y, 48, 48, color)
+        ppm = work / "slide.ppm"
+        slide.save(ppm)
+        png = work / "slide.png"
+        labels = ("drawtext=fontfile=DejaVuSans.ttf:text='Signal and timing':"
+                  "x=72:y=64:fontsize=52:fontcolor=0x183447,"
+                  "drawtext=fontfile=DejaVuSans.ttf:text='Sampling interval':"
+                  "x=411:y=527:fontsize=24:fontcolor=0x31564a")
+        run(["ffmpeg", "-v", "error", "-i", ppm, "-vf", labels, "-frames:v", "1",
+             "-threads", "1", png], cwd=directory)
+        run(["ffmpeg", "-v", "error", "-framerate", "1/12", "-i", png,
+             "-frames:v", "1", "-c:v", "ffv1", "-pix_fmt", "bgr0", "-g", "1",
+             "-threads", "2", "-output_ts_offset", "5762", directory / "slide.mkv"])
+
+    scene = {"width": 1080, "height": 1920, "root": {"id": "frame", "children": [
+        {"id": "upper", "height": 620, "image": "upper.png", "imageFit": "contain"},
+        {"id": "stage", "width": 1080, "height": 608},
+        {"id": "lower", "height": 692, "image": "lower.png", "imageFit": "contain"},
+    ]}}
+    (art / "scene.json").write_text(json.dumps(scene, indent=2) + "\n")
+    doc["canvas"] = {"width": 1080, "height": 1920}
+    doc["layout_scene"] = "portrait-layout/scene.json"
+    doc["assets"].append({"id": "slide", "path": "slide.mkv"})
+    pic = doc["clips"][0]
+    pic.update(asset="slide", id="Slide")
+    pic["transform"].update(box="stage", sampling="lanczos")
+    title = doc["titles"][0]
+    title["size"] *= 3
+    title["wrap_width"] *= 3
+    title["transform"].update(x=60, y=135)
+    (directory / "portrait.json").write_text(json.dumps(doc, indent=2) + "\n")
+    title["transform"]["y"] = 1530
+    doc["revision"] += 1
+    (directory / "portrait-revised.json").write_text(json.dumps(doc, indent=2) + "\n")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("new_directory", type=Path)
-    create(parser.parse_args().new_directory)
+    parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait examples")
+    args = parser.parse_args()
+    create(args.new_directory.resolve(), portrait=args.portrait)

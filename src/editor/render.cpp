@@ -145,6 +145,9 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
       throw Error("invalid_request","/output","output must not replace the source asset or saved project");
     for (const auto &clip:p.clips) if (std::filesystem::equivalent(final,clip.source.path,ec))
       throw Error("invalid_request","/output","output must not replace a sequence source asset");
+    if (p.layout_scene) for (const auto &input:p.layout_scene->inputs)
+      if (std::filesystem::equivalent(final,input,ec))
+        throw Error("invalid_request","/output","output must not replace a layout scene or its artwork");
     for (const auto &title:p.titles) if (std::filesystem::equivalent(final,title.font,ec))
       throw Error("invalid_request","/output","output must not replace a pinned font asset");
     for (const auto &effect:p.effects) if (std::get<std::string>(effect.descriptor.at("provider_id").value)=="frei0r.directory" &&

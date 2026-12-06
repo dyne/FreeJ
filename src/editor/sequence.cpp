@@ -1,13 +1,17 @@
 #include "render.h"
 #include "mix.h"
 #include "analysis.h"
+#include "layout.h"
+#include <layout_fit.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
 extern "C" {
 #include <libavutil/pixdesc.h>
+#include <libswscale/swscale.h>
 }
 
 namespace freej_edit {
@@ -20,7 +24,8 @@ void fields(const Json &v,const std::string &path,std::initializer_list<const ch
   if (!obj) bad(path,"expected an object");
   for (const auto &[k,value]:*obj) {
     (void)value;
-    bool optional=(path.empty() && (k=="design" || k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache")) || (path.ends_with("/transform") && k=="controls") ||
+    bool optional=(path.empty() && (k=="design" || k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache" || k=="layout_scene")) ||
+        (path.ends_with("/transform") && (k=="controls" || k=="box" || k=="sampling")) ||
         (path.starts_with("/tracks/") && k=="mix") || (path=="/audio" && k=="master_gain");
     if (!optional && std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
   }
@@ -75,6 +80,118 @@ Json handles(const SequenceClip &c) {
       {"before",(c.begin-c.available_begin).json()},{"after",(c.available_end-c.end).json()}};
 }
 
+std::shared_ptr<const SequenceLayout> prepare_layout_scene(const Project &p) {
+  const std::string field="/layout_scene";
+  const auto relative=std::filesystem::path(str(p.document.at("layout_scene"),field));
+  if (relative.is_absolute()) bad(field,"expected project-relative path");
+  const auto path=p.project_path.parent_path()/relative;
+  try {
+    const auto doc=read_project_document(path);
+    if (num(doc.at("width"),"/width",1,4096)!=p.width ||
+        num(doc.at("height"),"/height",1,4096)!=p.height)
+      bad("/canvas","scene size must match the sequence canvas");
+    auto layout=shape_layout(doc,path.parent_path());
+    const auto &surface=*layout.surface;
+    auto scene=std::make_shared<SequenceLayout>();
+    scene->boxes=layout.report.at("boxes");
+    scene->inputs=std::move(layout.assets);
+    scene->inputs.push_back(path);
+    scene->artwork.resize(std::size_t(surface.w)*surface.h);
+    for (int y=0;y<surface.h;++y) {
+      // SDL_PIXELFORMAT_RGBA32 is a byte order. Timeline pixels are 0xAARRGGBB.
+      const auto *rgba=static_cast<const std::uint8_t *>(surface.pixels)+std::size_t(y)*surface.pitch;
+      auto *out=scene->artwork.data()+std::size_t(y)*surface.w;
+      for (int x=0;x<surface.w;++x,rgba+=4) {
+        const auto channel=[&](int i) { return std::uint32_t((rgba[i]*rgba[3]+127)/255); };
+        out[x]=0xff000000u|(channel(0)<<16)|(channel(1)<<8)|channel(2);
+      }
+    }
+    return scene;
+  } catch (const Error &e) {
+    bad(field,"scene "+e.field+": "+e.message);
+  }
+}
+
+SequenceBox resolve_box(const Project &p,const Json &value,const std::string &field) {
+  auto name=str(value,field);
+  if (!p.layout_scene) bad(field,"named box requires /layout_scene");
+  const auto &boxes=p.layout_scene->boxes;
+  if (!boxes.has(name)) bad(field,"unknown named box: "+name);
+  const auto &box=boxes.at(name);
+  const auto coordinate=[&](const char *key) { return std::get<double>(box.at(key).value); };
+  const double x=coordinate("x"), y=coordinate("y");
+  const double width=coordinate("width"), height=coordinate("height");
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height) ||
+      x<0 || y<0 || width<=0 || height<=0 || x+width>p.width || y+height>p.height)
+    bad(field,"named box must have positive bounds within the sequence canvas: "+name);
+  const auto raster=round_layout_edges(x,y,width,height);
+  if (raster.w<=0 || raster.h<=0)
+    bad(field,"named box must have positive bounds within the sequence canvas: "+name);
+  return {std::move(name),x,y,width,height};
+}
+
+Json destination_report(const Project &p,const SequenceClip &c) {
+  if (c.box) return Json::Object{{"box",c.box->name},{"x",c.box->x},{"y",c.box->y},
+      {"width",c.box->width},{"height",c.box->height}};
+  return Json::Object{{"box",nullptr},{"x",0},{"y",0},{"width",p.width},{"height",p.height}};
+}
+
+void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
+  if (alpha.num==alpha.den) {
+    pixel=0xff000000u|(std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
+    return;
+  }
+  std::uint32_t value=0xff000000u;
+  for (int component=0;component<3;++component) {
+    int shift=16-component*8;
+    // Exact rational alpha, nearest integer with half rounded upward.
+    __int128 mixed=__int128(rgb[component])*alpha.num+
+        __int128((pixel>>shift)&255)*(alpha.den-alpha.num);
+    value|=std::uint32_t((mixed+alpha.den/2)/alpha.den)<<shift;
+  }
+  pixel=value;
+}
+
+const std::uint8_t *oriented_pixel(const VideoPicture &pic,const SequenceClip &c,int x,int y) {
+  int sx=x, sy=y;
+  if (c.rotation==90) { sx=c.crop_width-1-y; sy=x; }
+  if (c.rotation==180) { sx=c.crop_width-1-x; sy=c.crop_height-1-y; }
+  if (c.rotation==270) { sx=y; sy=c.crop_height-1-x; }
+  return pic.rgb.data()+(std::size_t(c.crop_y+sy)*pic.width+c.crop_x+sx)*3;
+}
+
+struct PackedRgb {
+  std::vector<std::uint8_t> bytes;
+  int pitch=0;
+  PackedRgb()=default;
+  PackedRgb(int width,int height)
+    // Leave SIMD padding at the end of each scanline.
+    : bytes(std::size_t(width*3+64)*height),pitch(width*3+64) {}
+};
+
+using Scaler=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
+
+PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceClip &c,
+    SDL_Rect source,SDL_Rect destination,const std::function<void()> &check) {
+  PackedRgb input(source.w,source.h), output(destination.w,destination.h);
+  for (int y=0;y<source.h;++y) {
+    if (check && y%64==0) check();
+    auto *row=input.bytes.data()+std::size_t(y)*input.pitch;
+    for (int x=0;x<source.w;++x)
+      std::memcpy(row+x*3,oriented_pixel(pic,c,source.x+x,source.y+y),3);
+  }
+  scaler.reset(sws_getCachedContext(scaler.release(),source.w,source.h,AV_PIX_FMT_RGB24,
+      destination.w,destination.h,AV_PIX_FMT_RGB24,SWS_LANCZOS|SWS_BITEXACT,nullptr,nullptr,nullptr));
+  if (!scaler) throw Error("unavailable_capability","/canvas","Lanczos scaling is unavailable for this picture geometry");
+  const std::uint8_t *src[]={input.bytes.data(),nullptr,nullptr,nullptr};
+  std::uint8_t *dst[]={output.bytes.data(),nullptr,nullptr,nullptr};
+  const int src_pitch[]={input.pitch,0,0,0}, dst_pitch[]={output.pitch,0,0,0};
+  if (sws_scale(scaler.get(),src,src_pitch,0,source.h,dst,dst_pitch)!=destination.h)
+    throw Error("media_error","/canvas","Lanczos scaling did not produce a complete picture");
+  if (check) check();
+  return output;
+}
+
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
   SequenceSource(const Project &p,bool delivery_color):p_(p),pictures_(p.clips.size()),indices_(p.clips.size(),-1),
@@ -103,10 +220,54 @@ public:
     return result;
   }
 private:
+  void paint_fitted(freej_engine::Frame &frame,const VideoPicture &pic,const SequenceClip &c,
+      Rational time,Rational alpha,const std::function<void()> &check) {
+    const SDL_Rect stage=c.box ? round_layout_edges(c.box->x,c.box->y,c.box->width,c.box->height) :
+        SDL_Rect{0,0,p_.width,p_.height};
+    SDL_Rect dst=stage;
+    const bool rotated=c.rotation==90 || c.rotation==270;
+    SDL_Rect src{0,0,rotated ? c.crop_height : c.crop_width,rotated ? c.crop_width : c.crop_height};
+    // Weight the oriented raster axes by the original (or turned) pixel aspect.
+    const auto unit_x=rotated ? c.aspect.den : c.aspect.num;
+    const auto unit_y=rotated ? c.aspect.num : c.aspect.den;
+    if (c.fit=="fit") {
+      contain_layout_rect(dst,src.w*unit_x,src.h*unit_y);
+    } else {
+      const auto width=std::clamp(src.h*unit_y*dst.w/(dst.h*unit_x),std::int64_t(1),std::int64_t(src.w));
+      const auto height=std::clamp(src.w*unit_x*dst.h/(dst.w*unit_y),std::int64_t(1),std::int64_t(src.h));
+      src={(src.w-int(width))/2,(src.h-int(height))/2,int(width),int(height)};
+    }
+    const double scale=clip_control(c,"scale",time,1);
+    const double width=dst.w*scale,height=dst.h*scale;
+    const double left=dst.x+(dst.w-width)/2+clip_control(c,"x",time,0);
+    const double top=dst.y+(dst.h-height)/2+clip_control(c,"y",time,0);
+    const int first_x=std::max(stage.x,int(std::ceil(left-0.5)));
+    const int end_x=std::min(stage.x+stage.w,int(std::ceil(left+width-0.5)));
+    const int first_y=std::max(stage.y,int(std::ceil(top-0.5)));
+    const int end_y=std::min(stage.y+stage.h,int(std::ceil(top+height-0.5)));
+    if (first_x>=end_x || first_y>=end_y) return;
+    PackedRgb scaled;
+    if (c.lanczos) scaled=scale_lanczos(scaler_,pic,c,src,dst,check);
+    const int sample_width=c.lanczos ? dst.w : src.w, sample_height=c.lanczos ? dst.h : src.h;
+    for (int y=first_y;y<end_y;++y) {
+      if (check && y%64==0) check();
+      const int sy=std::clamp(int((y+0.5-top)*sample_height/height),0,sample_height-1);
+      for (int x=first_x;x<end_x;++x) {
+        const int sx=std::clamp(int((x+0.5-left)*sample_width/width),0,sample_width-1);
+        const auto *rgb=c.lanczos ? scaled.bytes.data()+std::size_t(sy)*scaled.pitch+sx*3 :
+            oriented_pixel(pic,c,src.x+sx,src.y+sy);
+        blend_rgb(frame.pixels[std::size_t(y)*p_.width+x],rgb,alpha);
+      }
+    }
+  }
+
   freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
     auto out=std::make_shared<freej_engine::Frame>();
     out->layout={unsigned(p_.width),unsigned(p_.height),std::size_t(p_.width)*4,freej_engine::FrameFormat::rgba32};
-    out->pixels.resize(std::size_t(p_.width)*p_.height,0xff000000u);
+    const bool has_art=p_.layout_scene && std::any_of(p_.clips.begin(),p_.clips.end(),
+        [&](const SequenceClip &c){return c.box && c.active_at(r.begin);});
+    if (has_art) out->pixels=p_.layout_scene->artwork;
+    else out->pixels.resize(std::size_t(p_.width)*p_.height,0xff000000u);
     for (std::size_t n=0;n<p_.clips.size();++n) {
       const auto &c=p_.clips[n]; if (c.kind!="video" || !c.active_at(r.begin)) continue;
       if (check) check();
@@ -118,12 +279,17 @@ private:
       const auto &pic=pictures_[n];
       if (c.crop_x+c.crop_width>pic.width || c.crop_y+c.crop_height>pic.height)
         throw Error("media_error","/canvas","source geometry changed");
+      const auto alpha=weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000);
+      if (!alpha.num) continue;
+      if (c.box || c.lanczos) {
+        paint_fitted(*out,pic,c,r.begin,alpha,check);
+        continue;
+      }
       const auto rotated=c.rotation==90 || c.rotation==270;
       const double w=rotated ? c.crop_height : c.crop_width*real(c.aspect);
       const double h=rotated ? c.crop_width*real(c.aspect) : c.crop_height;
       const double scale=(c.fit=="fit" ? std::min(p_.width/w,p_.height/h) : std::max(p_.width/w,p_.height/h))*clip_control(c,"scale",r.begin,1);
       const double left=(p_.width-w*scale)/2+clip_control(c,"x",r.begin,0),top=(p_.height-h*scale)/2+clip_control(c,"y",r.begin,0);
-      const auto alpha=weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000);
       for (int y=0;y<p_.height;++y) {
         if (check && y%64==0) check();
         for (int x=0;x<p_.width;++x) {
@@ -137,16 +303,7 @@ private:
           int ix=c.crop_x+std::min(c.crop_width-1,int(sx*c.crop_width));
           int iy=c.crop_y+std::min(c.crop_height-1,int(sy*c.crop_height));
           auto offset=(std::size_t(iy)*pic.width+ix)*3;
-          auto &pixel=out->pixels[std::size_t(y)*p_.width+x];
-          std::uint32_t value=0xff000000u;
-          for (int component=0;component<3;++component) {
-            int shift=16-component*8;
-            // Exact rational alpha, nearest integer with half rounded upward.
-            __int128 mixed=__int128(pic.rgb[offset+component])*alpha.num+
-                __int128((pixel>>shift)&255)*(alpha.den-alpha.num);
-            value|=std::uint32_t((mixed+alpha.den/2)/alpha.den)<<shift;
-          }
-          pixel=value;
+          blend_rgb(out->pixels[std::size_t(y)*p_.width+x],pic.rgb.data()+offset,alpha);
         }
       }
     }
@@ -155,6 +312,7 @@ private:
   const Project &p_;
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
+  Scaler scaler_{nullptr,sws_freeContext};
   AudioMix mix_;
   bool delivery_color_;
 };
@@ -174,6 +332,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
   fields(d.at("canvas"),"/canvas",{"width","height"});
   p.width=num(d.at("canvas").at("width"),"/canvas/width",1,16384);
   p.height=num(d.at("canvas").at("height"),"/canvas/height",1,16384);
+  if (d.has("layout_scene")) p.layout_scene=prepare_layout_scene(p);
   p.cadence=time(d.at("cadence"),"/cadence");
   if (!(Rational()<p.cadence) || Rational(240)<p.cadence) bad("/cadence","expected positive cadence <=240");
   fields(d.at("audio"),"/audio",{"sample_rate","channels"});
@@ -227,6 +386,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
     if (!(c.begin<c.end)) bad(f+"/range","expected nonempty half-open range");
     if (duration(c)<c.fade_in+c.fade_out) bad(f+"/fade_in","transitions exceed available trimmed handles");
     if (c.kind=="audio") {
+      if (v.at("transform").has("box")) bad(f+"/transform/box","named box requires a video clip");
       if (!v.at("transform").null()) bad(f+"/transform","audio transform must be null");
       auto data=read_audio(c.source.path,c.stream,c.begin,c.end);
       if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
@@ -241,6 +401,12 @@ Project load_sequence(Json doc,const std::filesystem::path &path) {
       if (!description || description->comp[0].depth>8 || transfer=="smpte2084" || transfer=="arib-std-b67")
         throw Error("unavailable_capability",f,"sequence requires 8-bit SDR sources");
       const auto &t=v.at("transform"); fields(t,f+"/transform",{"fit","rotation","crop"});
+      if (t.has("box")) c.box=resolve_box(p,t.at("box"),f+"/transform/box");
+      if (t.has("sampling")) {
+        const auto sampling=str(t.at("sampling"),f+"/transform/sampling");
+        if (sampling!="nearest" && sampling!="lanczos") bad(f+"/transform/sampling","expected nearest or lanczos");
+        c.lanczos=sampling=="lanczos";
+      }
       if(t.has("controls")) c.controls=load_clip_controls(t.at("controls"),f+"/transform/controls");
       c.fit=str(t.at("fit"),f+"/transform/fit"); if(c.fit!="fit" && c.fit!="fill") bad(f+"/transform/fit","expected fit or fill");
       c.rotation=num(t.at("rotation"),f+"/transform/rotation",0,270);
@@ -294,7 +460,7 @@ Json sequence_report(const Project &p) {
       {"output_sample_count",p.sample_at(p.finish)},{"duration",p.finish.json()},
       {"picture_indexes",Json::Object{{"built",std::int64_t(picture_indexes.size())},
           {"reused",picture_clip_count-std::int64_t(picture_indexes.size())}}},
-      {"sampling","picture interval hold; nearest pixel center; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
+      {"sampling","picture interval hold; nearest pixel center by default, optional Lanczos; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
       {"audio_reactions",p.reactions},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}}}};
 }
@@ -303,6 +469,8 @@ Json sequence_explain(const Project &p,std::int64_t index) {
   for (const auto &c:p.clips) {
     if (c.kind=="video" && c.active_at(r.begin)) video.emplace_back(Json::Object{{"source",identity(c)},
         {"frame",c.frames[frame_at(c,r.begin)].json()},{"source_time",c.source_time(r.begin).json()},
+        {"destination",destination_report(p,c)},
+        {"sampling",c.lanczos ? "lanczos" : "nearest"},
         {"alpha",(weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000)).json()},
         {"controls",Json::Object{{"opacity",clip_control(c,"opacity",r.begin,1)},{"x",clip_control(c,"x",r.begin,0)},
           {"y",clip_control(c,"y",r.begin,0)},{"scale",clip_control(c,"scale",r.begin,1)}}},{"handles",handles(c)}});

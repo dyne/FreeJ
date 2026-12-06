@@ -1,6 +1,8 @@
 """Observe the production review window, transport and device PCM on an isolated X display."""
 from array import array
+import argparse
 import ctypes as C
+import json
 import os
 from pathlib import Path
 import runpy
@@ -18,6 +20,7 @@ sys.path.insert(0, str(REPO / "tests"))
 from native_profile_services import owned, x11
 
 xlib = runpy.run_path(str(REPO / "tests/native-profile-runtime.py"))
+FOOTER = 40
 
 
 def bright_rows(display, window):
@@ -27,7 +30,7 @@ def bright_rows(display, window):
                                 C.c_ulong(-1).value, 2)
     assert image
     try:
-        height = geometry.height - 28  # Exclude the two-line transport footer.
+        height = geometry.height - FOOTER
         return [y / height for y in range(0, height, 3)
                 if any(display.x.XGetPixel(image, x, y) & 0xffffff > 0x808080
                        for x in range(0, geometry.width, 3))]
@@ -57,6 +60,35 @@ def await_title(display, process, *parts, timeout=15):
     raise AssertionError(f"waiting for {parts}, last title {title!r}, exit {process.poll()}")
 
 
+def playback_environment(name, pcm):
+    return dict(os.environ, DISPLAY=name, SDL_VIDEO_DRIVER="x11", SDL_RENDER_DRIVER="software",
+                SDL_AUDIO_DRIVER="disk", SDL_AUDIO_DISK_OUTPUT_FILE=str(pcm),
+                SDL_AUDIO_CHANNELS="2", SDL_AUDIO_FORMAT="F32LE", SDL_AUDIO_FREQUENCY="48000")
+
+
+def await_first_picture(root, revision, process):
+    log = root / (revision+".log")
+    deadline = time.monotonic() + 15
+    while "first_picture_ms=" not in log.read_text():
+        assert process.poll() is None and time.monotonic() < deadline, log.read_text()
+        time.sleep(0.005)
+
+
+def compare_speech(root, revision, cut_sample):
+    original = run(["ffmpeg", "-v", "error", "-i", REPO / "doc/editor-demo/interview.mov",
+                    "-map", "0:a", "-t", "8", "-f", "f32le", "-"]).stdout
+    reference = array("f", original)
+    assert "format=F32LE channels=2 freq=48000" in (root / f"{revision}.log").read_text()
+    recorded = array("f", (root / f"{revision}.raw").read_bytes())[::2]
+    onset = next(i for i, v in enumerate(reference) if abs(v) > 0.05)
+    heard = next(i for i, v in enumerate(recorded) if abs(v) > 0.05)
+    # Compare against the actual window transition, within polling and device-buffer granularity.
+    assert abs(heard-cut_sample-onset) < 48000*0.12, (heard, cut_sample, onset)
+    assert reference[onset:] == recorded[heard:heard+len(reference)-onset], "speech was interrupted or altered"
+    print(f"speech PCM matches, onset {(heard-cut_sample)/48000:.3f}s after picture cut "
+          f"(source {onset/48000:.3f}s)")
+
+
 def exercise(cli, root):
     fixture = root / "keynote"
     create(fixture)
@@ -66,9 +98,7 @@ def exercise(cli, root):
             for revision in ("opening", "revised"):
                 project = fixture / (revision + ".json")
                 pcm = root / (revision + ".raw")
-                env = dict(os.environ, DISPLAY=name, SDL_VIDEO_DRIVER="x11", SDL_RENDER_DRIVER="software",
-                           SDL_AUDIO_DRIVER="disk", SDL_AUDIO_DISK_OUTPUT_FILE=str(pcm),
-                           SDL_AUDIO_CHANNELS="2", SDL_AUDIO_FORMAT="F32LE", SDL_AUDIO_FREQUENCY="48000")
+                env = playback_environment(name, pcm)
                 if revision == "opening":
                     for asset in (fixture / "keynote.mkv", fixture / "DejaVuSans.ttf", project):
                         with asset.open("rb") as f:
@@ -82,10 +112,7 @@ def exercise(cli, root):
                 command = [cli, "edit", "play", project, "--start", "00:00:03", "--pause-at", "00:00:13", "--timings"]
                 with owned(command, root, env, revision) as p:
                     # SDL probes transient windows during initialization. Inspect only the review window.
-                    deadline = time.monotonic() + 15
-                    while "first_picture_ms=" not in (root / (revision+".log")).read_text():
-                        assert p.poll() is None and time.monotonic() < deadline, (root / (revision+".log")).read_text()
-                        time.sleep(0.005)
+                    await_first_picture(root, revision, p)
                     win = await_title(display, p, "Portrait", "Sequence 00:00:03", "No video clip")
                     rows = bright_rows(display, win)
                     assert rows, "opening title is missing"
@@ -121,21 +148,181 @@ def exercise(cli, root):
         finally:
             display.x.XCloseDisplay(display.ptr)
 
-    # Compare speaker onset and a distinctive stretch of speech against the original PCM.
-    original = run(["ffmpeg", "-v", "error", "-i", REPO / "doc/editor-demo/interview.mov",
-                    "-map", "0:a", "-t", "8", "-f", "f32le", "-"]).stdout
-    reference = array("f", original)
-    assert "format=F32LE channels=2 freq=48000" in (root / "opening.log").read_text()
-    recorded = array("f", (root / "opening.raw").read_bytes())[::2]
-    onset = next(i for i, v in enumerate(reference) if abs(v) > 0.05)
-    heard = next(i for i, v in enumerate(recorded) if abs(v) > 0.05)
-    # Compare against the actual window transition, within polling and device-buffer granularity.
-    assert abs(heard-cut_sample-onset) < 48000*0.12, (heard, cut_sample, onset)
-    assert reference[onset:] == recorded[heard:heard+len(reference)-onset], "speech was interrupted or altered"
-    print(f"speech PCM matches, onset {(heard-cut_sample)/48000:.3f}s after picture cut "
-          f"(source {onset/48000:.3f}s)")
+    compare_speech(root, "opening", cut_sample)
+
+
+def capture_window(display, window, path):
+    geometry = xlib["WindowAttributes"]()
+    assert display.x.XGetWindowAttributes(display.ptr, window, C.byref(geometry))
+    w, h = geometry.width, geometry.height
+    image = display.x.XGetImage(display.ptr, window, 0, 0, w, h, C.c_ulong(-1).value, 2)
+    assert image
+    rgb = bytearray()
+    try:
+        for y in range(h):
+            for x in range(w):
+                pix = display.x.XGetPixel(image, x, y)
+                rgb.extend(((pix >> 16) & 255, (pix >> 8) & 255, pix & 255))
+    finally:
+        display.x.XDestroyImage(image)
+    ppm = path.with_suffix(".ppm")
+    ppm.write_bytes(f"P6\n{w} {h}\n255\n".encode() + rgb)
+    run(["ffmpeg", "-v", "error", "-i", ppm, "-threads", "1", path])
+    ppm.unlink()
+    return rgb, w, h
+
+
+def rgb_pixel(rgb, width, x, y):
+    at = (y*width+x)*3
+    return tuple(rgb[at:at+3])
+
+
+def footer_line(capture, row):
+    rgb, w, h = capture
+    y = h-FOOTER+3+row*12
+    return rgb[y*w*3:(y+8)*w*3]
+
+
+def check_footer(capture, has_source):
+    for row in range(3):
+        assert b"\xff\xff\xff" in footer_line(capture, row), row
+    _, w, _ = capture
+    # The source value starts at glyph ten. Each SDL debug glyph is 8 px wide.
+    line = footer_line(capture, 2)
+    white = [x for x in range(77,w) if any(rgb_pixel(line,w,x,y)==(255,255,255) for y in range(8))]
+    assert white and ((max(white) >= 160) if has_source else (max(white) < 93))
+
+
+def check_stage(rgb, width, native_at):
+    for x, y, color in [(20, 642, (166,55,50)), (1059, 642, (52,120,91)),
+                        (20, 1205, (44,99,139)), (1059, 1205, (188,125,33)),
+                        (500, 619, (23,37,50)), (500, 1228, (23,37,50)),
+                        (540, 1450, (23,37,50))]:
+        px, py = native_at(x, y)
+        actual = rgb_pixel(rgb, width, px, py)
+        assert actual == color, (x, y, px, py, actual, color)
+
+
+def exercise_portrait(cli, root):
+    fixture = root / "keynote"
+    create(fixture, portrait=True)
+    project = fixture / "portrait.json"
+    assets = sorted(p for p in fixture.rglob("*") if p.is_file())
+    for asset in assets:
+        with asset.open("rb") as f:
+            os.fsync(f.fileno())
+            os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    print(f"portrait fixture bytes: {sum(p.stat().st_size for p in assets)}")
+    if shutil.which("fincore"):
+        print("portrait media resident/bytes at launch:",
+              run(["fincore", "-bnro", "RES,SIZE,FILE", fixture / "keynote.mkv",
+                   fixture / "slide.mkv"]).stdout.decode().strip())
+    else:
+        print("portrait cache unmeasured after advising release")
+
+    with x11(root, os.environ.copy()) as name:
+        display = xlib["Display"](name)
+        try:
+            revision = "portrait"
+            pcm = root / (revision + ".raw")
+            env = playback_environment(name, pcm)
+            env["PATH"] = "/no-runtime-tools"
+            command = [cli, "edit", "play", project, "--start", "00:00:03", "--pause-at", "00:00:13", "--timings"]
+            launch = time.monotonic()
+            with owned(command, root, env, revision) as p:
+                await_first_picture(root, revision, p)
+                win = await_title(display, p, "Portrait | Sequence 00:00:03", "No video clip")
+                print(f"portrait launch to observed title {(time.monotonic()-launch)*1000:.1f} ms")
+                assert max(bright_rows(display, win)) < 0.25
+                title = capture_window(display, win, root / "window-title.png")
+                check_footer(title, False)
+                await_title(display, p, "Sequence 00:00:05", "Slide source 01:36:02")
+                cut_sample = pcm.stat().st_size // 8
+                paused = "Sequence 00:00:13.000 | Slide source 01:36:10.000 | Paused"
+                await_title(display, p, paused, timeout=25)
+                time.sleep(0.2)
+                assert paused in display.window_title(win)
+                footage = capture_window(display, win, root / "window-footage.png")
+                rgba, width, height = footage
+                assert 190 <= width < 640 and height < 480
+                check_footer(footage, True)
+                assert footer_line(title, 0) == footer_line(footage, 0)
+                assert footer_line(title, 2) != footer_line(footage, 2)
+                scale = min(width/1080, (height-FOOTER)/1920)
+                # Sample the interior near each window feature. The separate
+                # native oracle below checks the artwork at its exact edges.
+                def at_window(x, y):
+                    y = {619: 605, 1228: 1242}.get(y, y)
+                    return (int((width-1080*scale)/2+(x+0.5)*scale),
+                            int((height-FOOTER-1920*scale)/2+(y+0.5)*scale))
+                check_stage(rgba, width, at_window)
+                seek = time.monotonic()
+                key(display, win, 0xff51)
+                await_title(display, p, "Sequence 00:00:08.000 | Slide source 01:36:05.000 | Paused")
+                print(f"portrait Left to observed frame {(time.monotonic()-seek)*1000:.1f} ms")
+                sought = capture_window(display, win, root / "window-sought.png")
+                assert footer_line(sought, 1) != footer_line(footage, 1)
+                assert footer_line(sought, 2) != footer_line(footage, 2)
+                key(display, win, ord("q"))
+                assert p.wait(timeout=5) == 0
+
+            revision = "portrait-revised"
+            env["SDL_AUDIO_DISK_OUTPUT_FILE"] = str(root / (revision + ".raw"))
+            command[3] = fixture / (revision + ".json")
+            with owned(command, root, env, revision) as p:
+                await_first_picture(root, revision, p)
+                win = await_title(display, p, "Portrait | Sequence 00:00:03", "No video clip")
+                assert min(bright_rows(display, win)) > 0.75
+                revised = capture_window(display, win, root / "window-revised-title.png")
+                check_footer(revised, False)
+                key(display, win, ord("q"))
+                assert p.wait(timeout=5) == 0
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    for revision in ("portrait", "portrait-revised"):
+        for line in (root / f"{revision}.log").read_text().splitlines():
+            if line.startswith(("first_picture_ms=", "backward_seek_ms=", "Portrait |")):
+                print(line)
+    compare_speech(root, "portrait", cut_sample)
+
+    def cli_json(*args):
+        result = subprocess.run([cli, "edit", *map(str,args), "--json"], env=os.environ,
+                                capture_output=True, check=True, timeout=30)
+        return json.loads(result.stdout)
+
+    native = root / "native-cut"
+    report = cli_json("preview", project, "--around", "Slide", "--context-frames", 1, "-o", native)
+    assert [frame["frame"] for frame in report["frames"]] == [124, 125]
+    assert report["frames"][0]["explain"]["video"] == []
+    assert report["frames"][1]["explain"]["video"][0]["destination"] == {
+        "box": "stage", "x": 0, "y": 620, "width": 1080, "height": 608}
+    for n, source_time in ((125, 5762), (200, 5765), (325, 5770)):
+        trace = cli_json("explain", project, "--frame", n)
+        assert trace["video"][0]["source_time"] == {"num": source_time, "den": 1}
+        (root / f"native-explain-{n}.json").write_text(json.dumps(trace, indent=2) + "\n")
+    for n in (124, 125):
+        pixels = run(["ffmpeg", "-v", "error", "-i", native / f"frame-{n}.bmp",
+                      "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-"]).stdout
+        assert len(pixels) == 1080*1920*3
+        if n == 124:
+            assert b"\xff\xff\xff" in pixels[:480*1080*3] and not any(pixels[480*1080*3:])
+        else:
+            check_stage(pixels, 1080, lambda x, y: (x, y))
+    print("PASS portrait window title, framed slide, footer, seek, revision, speech PCM and native cut")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as work:
-        exercise(Path(sys.argv[1]).resolve(), Path(work))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("freej", type=Path)
+    parser.add_argument("--portrait", action="store_true")
+    parser.add_argument("--evidence-dir", type=Path, help="retain the review artifacts in this new directory")
+    args = parser.parse_args()
+    test = exercise_portrait if args.portrait else exercise
+    cli = args.freej.resolve()
+    if args.evidence_dir:
+        root = args.evidence_dir.resolve()
+        root.mkdir(parents=True, exist_ok=False)
+        test(cli, root)
+    else:
+        with tempfile.TemporaryDirectory() as work:
+            test(cli, Path(work))

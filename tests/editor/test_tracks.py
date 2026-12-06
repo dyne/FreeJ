@@ -2,6 +2,7 @@
 """Independent RGB, sample and geometry oracles for the installed sequence CLI."""
 import copy
 from fractions import Fraction as F
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,10 +70,10 @@ def main():
                "audio": {"sample_rate": 48000, "channels": 2}}
         project = root / "project.json"
         output = root / "sequence.mkv"
-        def call(command, *args, error=None):
+        def call(command, *args, error=None, cwd=None):
             project.write_text(json.dumps(doc))
             result = subprocess.run([str(cli), "edit", command, str(project), *map(str,args), "--json"],
-                                    capture_output=True, env=env, timeout=30)
+                                    capture_output=True, env=env, cwd=cwd, timeout=30)
             assert result.stdout, (result.returncode, result.stderr)
             answer = json.loads(result.stdout)
             if error is None:
@@ -129,6 +130,8 @@ def main():
         trace = call("explain", "--frame", 22)
         assert [x["source"]["clip"] for x in trace["video"]] == ["outgoing", "incoming"]
         assert trace["video"][1]["alpha"] == q(F(2,5))
+        assert all(x["destination"] == {"box": None, "x": 0, "y": 0, "width": 16, "height": 16}
+                   for x in trace["video"])
         assert [x["source"]["clip"] for x in trace["audio"]] == ["out-audio", "lead-audio"]
         assert call("explain", "--frame", 46)["video"] == []
         passed("explain-overlapping-identities-weights-sample-spans-and-gap")
@@ -200,6 +203,234 @@ def main():
         render()
         assert pixels() == b"".join(bytes([(x//2)*30,y*20,0]) for y in range(8) for x in range(8))
         passed("pixel-aspect-correction-before-fit")
+
+        layouts = root / "layouts"
+        layouts.mkdir()
+        artwork_doc = layouts / "artwork.json"
+        artwork_doc.write_text(json.dumps({"width": 2, "height": 2,
+                                           "root": {"id": "art", "background": "#053256ff"}}))
+        subprocess.run([cli, "edit", "layout", artwork_doc, "--json", "-o", layouts / "artwork.png"],
+                       env=env, check=True, capture_output=True, timeout=30)
+        scene_path = layouts / "portrait.json"
+        scene = {"width": 1080, "height": 1920, "root": {"id": "portrait", "children": [
+            {"id": "top", "height": 620, "image": "artwork.png"},
+            {"id": "stage", "width": 1080, "height": 608},
+            {"id": "bottom", "height": 692, "background": "#053256ff"},
+        ]}}
+        scene_path.write_text(json.dumps(scene))
+        doc = copy.deepcopy(original)
+        doc["canvas"] = {"width": 1080, "height": 1920}
+        doc["layout_scene"] = "layouts/portrait.json"
+        doc["clips"][0]["transform"]["box"] = "stage"
+        compare = subprocess.run([cli, "edit", "layout", scene_path, "--json"], cwd=package,
+                                 env=env, check=True, capture_output=True, timeout=30)
+        box = json.loads(compare.stdout)["boxes"]["stage"]
+        geometry = {key: box[key] for key in ("x", "y", "width", "height")}
+        assert geometry == {"x": 0, "y": 620, "width": 1080, "height": 608}
+        trace = call("explain", "--frame", 22, cwd=package)
+        assert trace["video"][0]["destination"] == {"box": "stage", **geometry}
+        assert trace["video"][1]["destination"] == {"box": None, "x": 0, "y": 0,
+                                                     "width": 1080, "height": 1920}
+        passed("portrait-box-matches-clay-from-another-directory")
+
+        bound_doc = copy.deepcopy(doc)
+        missing_art = copy.deepcopy(scene)
+        missing_art["root"]["children"][0]["image"] = "missing.png"
+        scene_path.write_text(json.dumps(missing_art))
+        answer = call("validate", error="invalid_request", cwd=package)
+        assert answer["error"]["field"] == "/layout_scene" and "/top/image" in answer["error"]["message"], answer
+        scene_path.write_text(json.dumps(scene))
+        passed("reject-missing-scene-relative-artwork")
+
+        box_field = "/clips/0/transform/box"
+        for name, changes, field in [
+                ("without-scene", {"layout_scene": None}, box_field),
+                ("missing-scene-file", {"layout_scene": "layouts/missing.json"}, "/layout_scene"),
+                ("absolute-scene-path", {"layout_scene": str(scene_path)}, "/layout_scene"),
+                ("canvas-mismatch", {"canvas": {"width": 1080, "height": 1919}}, "/layout_scene")]:
+            doc = copy.deepcopy(bound_doc)
+            for key, value in changes.items():
+                if value is None:
+                    del doc[key]
+                else:
+                    doc[key] = value
+            answer = call("validate", error="invalid_request")
+            assert answer["error"]["field"] == field, answer
+            passed("reject-box-" + name)
+
+        doc = copy.deepcopy(bound_doc)
+        doc["clips"][0]["transform"]["box"] = "missing"
+        answer = call("validate", error="invalid_request")
+        assert answer["error"]["field"] == box_field, answer
+        passed("reject-unknown-named-box")
+
+        doc = copy.deepcopy(bound_doc)
+        doc["clips"][3]["transform"] = {"box": "stage"}
+        answer = call("validate", error="invalid_request")
+        assert answer["error"]["field"] == "/clips/3/transform/box", answer
+        passed("reject-named-box-on-audio")
+
+        doc = copy.deepcopy(bound_doc)
+        for name, changes in [("empty", {"width": 0}), ("out-of-canvas", {"overlay": {"x": 1}})]:
+            invalid_scene = copy.deepcopy(scene)
+            invalid_scene["root"]["children"][1].update(changes)
+            scene_path.write_text(json.dumps(invalid_scene))
+            answer = call("validate", error="invalid_request")
+            assert answer["error"]["field"] == box_field, answer
+            passed("reject-" + name + "-named-box")
+
+        def slide_file(name, width, height, rgb, repeats=1):
+            raw, movie = root / (name + ".rgb"), root / (name + ".mov")
+            raw.write_bytes(rgb * repeats)
+            run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+                 "-video_size", f"{width}x{height}", "-framerate", "25", "-i", raw,
+                 "-c:v", "rawvideo", "-threads", "1", movie])
+            return raw, movie
+
+        width, height = 1152, 648
+        slide = bytearray(bytes((18, 30, 48)) * (width * height))
+        markers = (bytes((241, 20, 32)), bytes((16, 222, 44)), bytes((36, 70, 233)), bytes((242, 210, 14)))
+        for (x0, y0), color in zip(((0, 0), (width-40, 0), (0, height-40), (width-40, height-40)), markers):
+            for y in range(y0, y0+40):
+                offset = (y*width+x0)*3
+                slide[offset:offset+40*3] = color*40
+        circle = bytes((20, 214, 233))
+        for y in range(270, 379):
+            for x in range(520, 633):
+                if (x-576)**2+(y-324)**2 <= 48**2:
+                    offset = (y*width+x)*3
+                    slide[offset:offset+3] = circle
+        for y in range(80, 175, 3):
+            offset = (y*width+65)*3
+            slide[offset:offset+300*3] = bytes((230, 235, 250))*300
+        raw_slide, slide_movie = slide_file("marked-slide", width, height, slide)
+
+        scene["root"]["children"][0].pop("image")
+        scene["root"]["children"][0]["background"] = "#05325680"
+        scene["root"]["children"][2]["background"] = "#502c16ff"
+        scene_path.write_text(json.dumps(scene))
+        font = root / "DejaVuSans.ttf"
+        shutil.copyfile(Path(__file__).parent / "fonts" / font.name, font)
+        title = {"id": "opening", "text": "Keynote", "begin": q(F(0)), "end": q(F(2,25)),
+                 "font": {"path": font.name, "sha256": hashlib.sha256(font.read_bytes()).hexdigest()},
+                 "size": 28, "wrap_width": 200, "align": "left", "padding": 0,
+                 "foreground": "#ffffffff", "background": "#00000000",
+                 "outline": {"width": 0, "color": "#00000000"},
+                 "safe": dict.fromkeys(("left", "right", "top", "bottom"), 0),
+                 "transform": {"x": 20, "y": 45, "scale": q(F(1)), "rotation": 0}}
+        doc = copy.deepcopy(bound_doc)
+        doc["assets"] = [{"id": "slide", "path": slide_movie.name}, {"id": "a", "path": a.name}]
+        doc["clips"] = [clip("slide-clip", "slide", "picture", 0, 1, F(1,25)),
+                        clip("speech", "a", "dialogue", F(1,5), F(7,25), F(1,25), audio=True)]
+        doc["titles"] = [title]
+        doc.pop("layout_scene")
+        render()
+        baseline_rgb, baseline_pcm = pixels(), pcm()
+        baseline_mapping = call("explain", "--frame", 1)
+
+        def pixel(rgb, width, x, y):
+            offset = (y*width+x)*3
+            return rgb[offset:offset+3]
+
+        doc["layout_scene"] = "layouts/portrait.json"
+        doc["clips"][0]["transform"]["box"] = "stage"
+        render()
+        framed, framed_pcm = pixels(), pcm()
+        picture_bytes = 1080*1920*3
+        assert len(framed) == 3*picture_bytes
+        opening, footage, after = (framed[n:n+picture_bytes] for n in range(0,len(framed),picture_bytes))
+        assert opening == baseline_rgb[:picture_bytes] and b"\xff\xff\xff" in opening
+        assert after == bytes(picture_bytes)
+        assert footage != baseline_rgb[picture_bytes:2*picture_bytes]
+        assert b"\xff\xff\xff" in footage[:110*1080*3], "title overlay must paint above the scene"
+        assert pixel(footage,1080,500,619) == bytes((3,25,43))
+        assert pixel(footage,1080,500,1227) == bytes(3)
+        assert pixel(footage,1080,500,1228) == bytes((80,44,22))
+        assert [pixel(footage,1080,x,y) for x,y in ((0,620),(1079,620),(0,1226),(1079,1226))] == list(markers)
+        circle_pixels = [(x,y) for y in range(860,990) for x in range(460,620) if pixel(footage,1080,x,y)==circle]
+        assert circle_pixels
+        xx, yy = zip(*circle_pixels)
+        diameter_x, diameter_y = max(xx)-min(xx)+1, max(yy)-min(yy)+1
+        assert 88 <= diameter_x <= 92 and abs(diameter_x-diameter_y) <= 1
+        passed("portrait-full-slide-corners-circular-mark-alpha-art-and-title")
+        mapping = call("explain", "--frame", 1)
+        for key in ("source", "source_time", "frame"):
+            assert mapping["video"][0][key] == baseline_mapping["video"][0][key]
+        expected_pcm = struct.pack("<11520f", *([0]*3840 + [v/32768 for pair in sa[9600:13440] for v in pair]))
+        assert framed_pcm == baseline_pcm == expected_pcm and mapping["audio"] == baseline_mapping["audio"]
+        passed("bound-cut-keeps-source-times-and-exact-original-pcm")
+
+        doc["clips"][0]["transform"]["sampling"] = "lanczos"
+        render()
+        lanczos = pixels()[picture_bytes:2*picture_bytes]
+        reference = run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+                         "-video_size", f"{width}x{height}", "-i", raw_slide, "-frames:v", "1",
+                         "-vf", "scale=1080:607:flags=lanczos+bitexact", "-threads", "1",
+                         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).stdout
+        inside = lanczos[620*1080*3:1227*1080*3]
+        assert inside == reference and inside != footage[620*1080*3:1227*1080*3]
+        assert lanczos[:620*1080*3] == footage[:620*1080*3] and lanczos[1227*1080*3:] == footage[1227*1080*3:]
+        assert call("explain", "--frame", 1)["video"][0]["sampling"] == "lanczos"
+        passed("lanczos-portrait-slide-matches-ffmpeg-rgb-reference")
+
+        doc["clips"][0]["transform"]["sampling"] = "unknown"
+        answer = call("validate", error="invalid_request")
+        assert answer["error"]["field"] == "/clips/0/transform/sampling", answer
+        doc["clips"][0]["transform"]["sampling"] = "nearest"
+        scene["root"]["children"][0]["image"] = "artwork.png"
+        scene_path.write_text(json.dumps(scene))
+        for source in (scene_path, layouts / "artwork.png"):
+            before = source.read_bytes()
+            answer = call("render", "-o", source, error="invalid_request")
+            assert answer["error"]["field"] == "/output" and source.read_bytes() == before, answer
+        passed("sampling-validation-and-layout-input-output-protection")
+
+        backdrop, slide_color = bytes((18,40,64)), bytes((220,80,40))
+        _, four_three = slide_file("four-three",4,3,slide_color*12,2)
+        scene_path.write_text(json.dumps({"width": 13, "height": 15, "root": {
+            "id": "canvas", "background": "#122840ff", "children": [
+                {"id": "stage", "width": 9, "height": 5, "overlay": {"x": 2, "y": 3}}]}}))
+        doc.pop("titles")
+        doc["canvas"] = {"width": 13, "height": 15}
+        doc["assets"] = [{"id": "slide", "path": four_three.name}]
+        doc["tracks"] = [{"id": "picture", "kind": "video"}]
+        doc["clips"] = [clip("slide-clip", "slide", "picture", 0, 1)]
+        doc["clips"][0]["transform"]["box"] = "stage"
+        render()
+        expected = b"".join(slide_color if 3<=x<9 and 3<=y<8 else backdrop
+                            for y in range(15) for x in range(13))
+        assert pixels() == expected
+        passed("four-three-pillarboxes-asymmetrically-in-odd-stage")
+
+        doc["clips"][0]["transform"]["fit"] = "fill"
+        render()
+        assert pixels() == b"".join(slide_color if 2<=x<11 and 3<=y<8 else backdrop
+                                     for y in range(15) for x in range(13))
+        passed("fill-covers-the-named-stage-without-painting-outside")
+
+        doc["assets"][0]["path"] = aspect.name
+        doc["clips"][0]["transform"].update(fit="fit", rotation=90, crop={"x":1,"y":1,"width":2,"height":3})
+        render()
+        expected = b"".join(bytes(((2-(2*(2*(y-3)+1))//10)*30, (1+x-5)*20, 0)) if 5<=x<8 and 3<=y<8
+                            else backdrop for y in range(15) for x in range(13))
+        assert pixels() == expected
+        passed("bound-picture-crops-turns-and-fits-non-square-pixels")
+
+        doc["assets"] = [{"id": "slide", "path": four_three.name}, {"id": "a", "path": a.name}]
+        doc["tracks"] = [{"id": "lower", "kind": "video"}, {"id": "upper", "kind": "video"}]
+        doc["clips"] = [clip("slide-clip", "slide", "upper", 0, 2, fade_in=F(2,25)),
+                        clip("lower-clip", "a", "lower", 0, 2)]
+        controls = {name: {"value": value, "interpolation": "hold", "keys": []}
+                    for name, value in (("x", 1), ("scale", 2), ("opacity", 0.5))}
+        doc["clips"][0]["transform"].update(box="stage", controls=controls)
+        doc["clips"][1]["transform"]["fit"] = "fill"
+        render()
+        lower0, lower1 = bytes((20,0,0)), bytes((21,0,0))
+        blended = bytes((upper+3*lower+2)//4 for upper,lower in zip(slide_color,lower1))
+        expected = lower0*195+b"".join(blended if 2<=x<11 and 3<=y<8 else lower1
+                                      for y in range(15) for x in range(13))
+        assert pixels() == expected
+        passed("bound-paint-clips-animated-geometry-and-preserves-fade-opacity-order")
     print(f"PASS edit-tracks: {count} cases")
 
 

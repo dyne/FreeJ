@@ -2,6 +2,7 @@
 #define FREEJ_EDITOR_PROJECT_H
 #include "media.h"
 #include "../engine/composition_tick.h"
+#include <optional>
 class Filter;
 namespace freej_edit {
 struct AudioTrack {
@@ -19,6 +20,15 @@ struct Effect {
   Json descriptor;
   std::map<std::string,Automation> parameters;
 };
+struct SequenceBox {
+  std::string name;
+  double x, y, width, height;
+};
+struct SequenceLayout {
+  Json boxes;
+  std::vector<std::uint32_t> artwork;
+  std::vector<std::filesystem::path> inputs;
+};
 struct SequenceClip {
   std::string id, asset, track, kind, fit;
   MediaInfo source;
@@ -27,6 +37,8 @@ struct SequenceClip {
   Rational available_begin, available_end;
   std::vector<FrameStamp> frames;
   std::map<std::string,Automation> controls;
+  std::optional<SequenceBox> box;
+  bool lanczos=false;
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
   bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
 };
@@ -45,6 +57,7 @@ struct Title {
 };
 struct Project {
   bool sequence=false;
+  std::shared_ptr<const SequenceLayout> layout_scene;
   int audio_channels=0;
   std::vector<SequenceClip> clips;
   std::vector<Title> titles;

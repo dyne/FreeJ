@@ -6,6 +6,7 @@
   "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
   "properties": {
     "design": {"$ref": "#/$defs/design"},
+    "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at the sequence canvas size."},
     "analysis_cache": {"type": "string", "minLength": 1},
     "audio_reactions": {"type": "array", "maxItems": 64, "items": {"$ref": "editor-react.schema.json"}},
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
@@ -40,6 +41,8 @@
         "transform": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
           "required": ["fit", "rotation", "crop"], "properties": {
             "controls": {"$ref": "editor-control.schema.json#/$defs/clipControls"},
+            "box": {"$ref": "#/$defs/id", "description": "Named destination in layout_scene for this video clip."},
+            "sampling": {"enum": ["nearest", "lanczos"], "default": "nearest"},
             "fit": {"enum": ["fit", "fill"]}, "rotation": {"enum": [0, 90, 180, 270]},
             "crop": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
               "required": ["x", "y", "width", "height"], "properties": {

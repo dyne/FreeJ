@@ -33,18 +33,27 @@ use a monotonic clock. Playback reads the source media directly.
 
 From the source checkout, generate the keynote fixture in a new directory.
 The fixture uses the bundled illustrated interview and its synthetic speech.
+Use `--portrait` to also generate a marked slide, its frame artwork and both
+revisions of the framed portrait.
 
 ```sh
-python3 tests/editor/keynote_fixture.py keynote-review
+python3 tests/editor/keynote_fixture.py keynote-review --portrait
 freej edit play keynote-review/opening.json --start 00:00:03 --pause-at 00:00:13 --timings
 freej edit play keynote-review/revised.json --start 00:00:03
+freej edit play keynote-review/portrait.json --start 00:00:03 --pause-at 00:00:13 --timings
+freej edit play keynote-review/portrait-revised.json --start 00:00:03
 ```
 
+Generation uses Python and FFmpeg with `drawtext`. Playback uses FreeJ and the
+local files beside the saved project. The Portrait project fits the entire
+slide in the named `stage` box and keeps the lower artwork clear for captions.
+Use the revised project to review the same cut with the title moved down.
+
 The opening title lasts five seconds. At the cut the recording starts at
-`01:36:02`. The footer at the requested pause reads sequence `00:00:13.000`
-and source `01:36:10.000`. The window title identifies the sequence and the
-uppermost active video clip. Title-only intervals show `--` for Source.
-The revised sequence moves the title down the portrait canvas.
+`01:36:02`. The footer lists the project name, Sequence and Source below the
+picture. At the requested pause it shows Sequence `00:00:13.000` and Source
+`01:36:10.000`. Title-only intervals show `--` for Source. Press Left at the
+pause to revisit Sequence `00:00:08.000` and Source `01:36:05.000`.
 
 | Key | Action |
 | --- | --- |
@@ -62,8 +71,9 @@ preparing the timeline's master mix. A fresh process reloads the saved edit.
 Run `python3 tests/editor/test_play.py /path/to/freej` to repeat the window
 and audio checks on Linux with Xvfb, libXtst and FFmpeg. The test samples the
 window pixels and clock, sends keyboard events and compares the SDL disk
-device's PCM with the original speech. The timeline mixer prepares the full
-master mix on its first audio request.
+device's PCM with the original speech. Add `--portrait --evidence-dir NEW_DIR`
+to keep the framed window captures, native cut snapshots and timing logs.
+The timeline mixer prepares the full master mix on its first audio request.
 
 ## Agent and scripting entry points
 
@@ -377,6 +387,25 @@ layers. Compositing interpolates SDR RGB code values with exact rational alpha,
 rounding each component to nearest integer (halves upward). HDR and unsupported
 display matrices are capability errors. There is no linear-light grading or
 color-primary conversion in this format.
+
+A sequence may reference a static Clay scene through `"layout_scene":
+"layouts/portrait.json"`. FreeJ resolves the scene path from the saved project
+and resolves the scene's artwork and fonts from the scene directory. The scene
+dimensions must match the sequence canvas. Set `"box": "stage"` inside a video
+clip's `transform` to select the scene element whose ID is `stage`. The named
+box must have positive dimensions and lie entirely within the canvas. During
+the bound clip's interval the scene artwork sits behind the video tracks.
+Choose `"fit": "fit"` to show the whole picture inside the box. A `"fill"`
+transform crops the picture to fill the box. Both modes clip painting at the
+rounded box edges. Set `"sampling": "lanczos"` in the video transform for
+Lanczos resizing of the fitted picture. The default `"nearest"` uses nearest
+pixel-center sampling. Audio clips keep a null `transform`.
+
+`freej edit explain project.json --frame 125 --json` reports each active
+picture's named box and its `x`, `y`, `width` and `height` in
+`video[].destination`. These values are in square canvas pixels measured from
+the top-left corner, before raster rounding. An unbound clip reports
+`"box": null` and the full canvas rectangle.
 
 Audio samples use interval hold when source and output rates match, preserving
 fractional source trims. Differing rates use linear interpolation on timestamped
