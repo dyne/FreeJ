@@ -42,10 +42,10 @@ def owned(command, work, env, name, **kwargs):
 
 
 @contextmanager
-def x11(work, env):
+def x11(work, env, *, screen="640x480x24"):
     reader, writer = os.pipe()
     command = ["Xvfb", "-displayfd", str(writer), "-screen", "0",
-               "640x480x24", "-nolisten", "tcp"]
+               screen, "-nolisten", "tcp"]
     try:
         with owned(command, work, env, "xvfb", pass_fds=(writer,)):
             os.close(writer)

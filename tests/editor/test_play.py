@@ -2,7 +2,9 @@
 from array import array
 import argparse
 import copy
+from contextlib import ExitStack
 import ctypes as C
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -41,15 +43,21 @@ def bright_rows(display, window):
 
 def key(display, window, symbol):
     server, ptr = display.x, C.c_void_p(display.ptr)
-    server.XSetInputFocus(ptr, C.c_ulong(window), 1, 0)
     code = server.XKeysymToKeycode(ptr, C.c_ulong(symbol))
+    assert code, f"keysym {symbol:#x} is absent from the X11 keymap"
+    keycode(display, window, code)
+
+
+def keycode(display, window, code):
+    server, ptr = display.x, C.c_void_p(display.ptr)
+    server.XSetInputFocus(ptr, C.c_ulong(window), 1, 0)
     xtest = C.CDLL("libXtst.so.6")
     for pressed in (1, 0):
         assert xtest.XTestFakeKeyEvent(ptr, code, pressed, C.c_ulong(0))
     server.XSync(ptr, 0)
 
 
-def await_title(display, process, *parts, timeout=15):
+def await_title(display, process, *parts, timeout=15, exact=False):
     deadline = time.monotonic() + timeout
     title = ""
     while time.monotonic() < deadline and process.poll() is None:
@@ -61,7 +69,8 @@ def await_title(display, process, *parts, timeout=15):
         try:
             for win in display.windows():
                 title = display.window_title(win)
-                if all(part in title for part in parts):
+                matches = title == parts[0] if exact else all(part in title for part in parts)
+                if matches:
                     return win
         finally:
             display.x.XUngrabServer(ptr)
@@ -279,7 +288,12 @@ def exercise_portrait(cli, root):
                 rgba, width, height = footage
                 assert 190 <= width < 640 and height < 480
                 check_footer(footage, True)
-                assert footer_line(title, 0) == footer_line(footage, 0)
+                # The paused footer adds a note action beside the project name.
+                title_line, paused_line = footer_line(title, 0), footer_line(footage, 0)
+                title_width = title[1]
+                for row in range(8):
+                    assert (title_line[row*title_width*3:(row*title_width+80)*3]
+                            == paused_line[row*width*3:(row*width+80)*3])
                 assert footer_line(title, 2) != footer_line(footage, 2)
                 scale = min(width/1080, (height-FOOTER)/1920)
                 # Sample the interior near each window feature. The separate
@@ -342,10 +356,10 @@ def exercise_portrait(cli, root):
 LAYOUT_FOOTER = 72
 
 
-def check_layout_footer(capture, focused, has_source=True):
+def check_layout_footer(capture, focused, has_source=True, desktop=(640,480)):
     rgb, width, height = capture
     top = height - LAYOUT_FOOTER
-    assert (460 <= width < 640) and height < 480, (width, height)
+    assert (460 <= width < desktop[0]) and height < desktop[1], (width, height)
     assert rgb_pixel(rgb, width, 0, top) == (21,31,43)
     white = (242,246,251)
     for y, high in ((top+9, 12), (top+31, 10), (top+50, 10)):
@@ -378,10 +392,10 @@ def await_layout_focus(display, window):
     raise AssertionError("Switch layout did not show keyboard focus")
 
 
-def check_window_picture(capture, layout):
+def check_window_picture(capture, layout, extra_footer=0):
     rgb, width, height = capture
     native_width, native_height = (1080,1920) if layout == "Portrait" else (1920,1080)
-    area = height-LAYOUT_FOOTER
+    area = height-LAYOUT_FOOTER-extra_footer
     scale = min(width/native_width, area/native_height)
 
     def at_window(x, y):
@@ -395,9 +409,9 @@ def check_window_picture(capture, layout):
         assert rgb_pixel(rgb,width,10,area//2) == (0,0,0)
 
 
-def check_window_caption(capture):
+def check_window_caption(capture, extra_footer=0):
     rgb, width, height = capture
-    picture_height = height-LAYOUT_FOOTER
+    picture_height = height-LAYOUT_FOOTER-extra_footer
     scale = min(width/1080, picture_height/1920)
     top = (picture_height-1920*scale)/2
     left = (width-1080*scale)/2
@@ -577,15 +591,341 @@ def exercise_layouts(cli, root):
     print("PASS shared-layout launch, live and paused switch in one Xvfb window, focus, native pixels and exact 480000-sample PCM")
 
 
+def await_note_input_ink(display, window):
+    geometry = xlib["WindowAttributes"]()
+    assert display.x.XGetWindowAttributes(display.ptr, window, C.byref(geometry))
+    y = geometry.height - LAYOUT_FOOTER - 102
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        image = display.x.XGetImage(display.ptr, window, 78, y, 24, 24, C.c_ulong(-1).value, 2)
+        assert image
+        try:
+            if any(display.x.XGetPixel(image, x, row) & 0xFF0000 >= 0xD00000
+                   for x in range(24) for row in range(24)):
+                return
+        finally:
+            display.x.XDestroyImage(image)
+        time.sleep(0.01)
+    raise AssertionError("typed note text did not appear in the input")
+
+
+def exercise_notes(cli, root):
+    fixture = root / "keynote"
+    create(fixture, portrait=True)
+    project = fixture / "subtitle-layouts.json"
+    sidecar = project.with_name(project.name + ".notes.json")
+    original = json.loads(project.read_bytes())
+    old_revision = original["revision"]
+    paused = "Portrait | Sequence 00:00:13.000 | Slide source 01:36:10.000 | Paused"
+    opening = "Landscape | Sequence 00:00:03.000 | No video clip | Paused"
+    assert edit_json(cli, "notes", project)["notes"] == []
+
+    def launch(display, name, layout, at, case, stack):
+        env = playback_environment(name, root / (case + ".raw"))
+        env.update(PATH="/no-runtime-tools", LC_ALL="C.UTF-8")
+        command = [cli, "edit", "play", project, "--layout", layout, "--start", at, "--pause-at", at]
+        process = stack.enter_context(owned(command, root, env, case))
+        window = await_title(display, process, paused if layout == "Portrait" else opening)
+        return process, window
+
+    with x11(root, os.environ.copy()) as name:
+        display = xlib["Display"](name)
+        try:
+            # A private X server lets the test inject a Latin-1 keysym through SDL's
+            # actual text events rather than editing the sidecar or hitting a test API.
+            mapped_key = 200
+            eacute = C.c_ulong(0xe9)
+            display.x.XChangeKeyboardMapping(C.c_void_p(display.ptr), mapped_key, 1, C.byref(eacute), 1)
+            display.x.XSync(C.c_void_p(display.ptr), 0)
+            with ExitStack() as stack:
+                process, window = launch(display, name, "Portrait", "00:00:13", "note-original", stack)
+                key(display, window, 0xff09)
+                await_layout_focus(display, window)
+                key(display, window, ord("n"))
+                assert await_title(display, process, paused + " | Add note") == window
+                key(display, window, ord("q"))
+                key(display, window, 0xff1b)
+                assert await_title(display, process, paused, exact=True) == window
+                await_layout_focus(display, window)
+                assert not sidecar.exists()
+
+                # Advance disk state while the original frame and revision remain loaded.
+                current = dict(original, revision=old_revision + 1)
+                replacement = project.with_suffix(".pending")
+                replacement.write_text(json.dumps(current) + "\n")
+                replacement.replace(project)
+                new_bytes = project.read_bytes()
+                key(display, window, 0xff09)  # Focus Add note, then activate it.
+                key(display, window, 0xff0d)
+                assert await_title(display, process, paused + " | Add note") == window
+                for letter in "place q":
+                    key(display, window, ord(letter))
+                key(display, window, 0xff51)
+                keycode(display, window, mapped_key)
+                await_note_input_ink(display, window)
+                assert display.window_title(window) == paused + " | Add note"
+                capture_window(display, window, root / "note-editing.png")
+                key(display, window, 0xff0d)
+                assert await_title(display, process, paused, f"Saved note-1 (rev {old_revision})") == window
+                confirmed = capture_window(display, window, root / "note-confirmed.png")
+                check_layout_footer(confirmed, focused=False)
+                key(display, window, ord("q"))
+                assert process.wait(timeout=5) == 0
+
+            assert project.read_bytes() == new_bytes
+            copied = root / "second-editor"
+            shutil.copytree(fixture, copied, ignore=shutil.ignore_patterns("*.freej-lock"))
+            second = copied / project.name
+            note, = edit_json(cli, "notes", second)["notes"]
+            assert edit_json(cli, "note", second, "--id", note["id"])["note"] == note
+            assert note["id"] == "note-1" and note["text"] == "place éq", note
+            expected = note["position"]
+            assert expected["sequence"] == original["id"] and expected["layout"] == "Portrait"
+            assert expected["revision"]["number"] == old_revision
+            assert len(expected["revision"]["project_sha256"]) == 64
+            assert expected["frame"] == 325
+            assert expected["sequence_time"] == {"num": 13, "den": 1}
+            assert expected["source_time"] == {"num": 5770, "den": 1}
+            assert expected["occurrence"]["clip"] == "Slide"
+            assert [cue["id"] for cue in expected["cues"]] == ["srt-1"]
+
+            with ExitStack() as stack:
+                a, portrait = launch(display, name, "Portrait", "00:00:13", "note-concurrent-a", stack)
+                b, landscape = launch(display, name, "Landscape", "00:00:03", "note-concurrent-b", stack)
+                for process, window, label, content in (
+                    (a, portrait, paused, "slide comment"),
+                    (b, landscape, opening, "opening comment"),
+                ):
+                    key(display, window, ord("n"))
+                    assert await_title(display, process, label + " | Add note") == window
+                    for letter in content:
+                        key(display, window, ord(letter))
+
+                # A malformed concurrent replacement must survive the rejected save
+                # byte-for-byte, and the player's draft stays available for retry.
+                valid = sidecar.read_bytes()
+                malformed = b'{"format":"freej-review-notes","version":2,"notes":[]}\n'
+                sidecar.write_bytes(malformed)
+                key(display, portrait, 0xff0d)
+                assert await_title(display, a, paused, "expected freej-review-notes version 1") == portrait
+                assert sidecar.read_bytes() == malformed
+                sidecar.write_bytes(valid)
+
+                lock = sidecar.with_name("." + sidecar.name + ".freej-lock")
+                with lock.open("r+b") as guard:
+                    fcntl.flock(guard, fcntl.LOCK_EX)
+                    try:
+                        key(display, portrait, 0xff0d)
+                        key(display, landscape, 0xff0d)
+                        deadline = time.monotonic() + 4
+                        while time.monotonic() < deadline:
+                            waiting = [Path(f"/proc/{p.pid}/wchan").read_text().strip() for p in (a, b)]
+                            if all("lock" in state for state in waiting):
+                                break
+                            time.sleep(0.01)
+                        else:
+                            raise AssertionError(f"both note writers did not reach the lock: {waiting}")
+                        assert sidecar.read_bytes() == valid
+                    finally:
+                        fcntl.flock(guard, fcntl.LOCK_UN)
+                for process, window, label in ((a, portrait, paused), (b, landscape, opening)):
+                    assert await_title(display, process, label, "Saved note-") == window
+                    key(display, window, ord("q"))
+                    assert process.wait(timeout=5) == 0
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+
+    saved = edit_json(cli, "notes", project)["notes"]
+    assert [entry["id"] for entry in saved] == ["note-1", "note-2", "note-3"]
+    assert saved[0] == note and project.read_bytes() == new_bytes
+    latest = {entry["text"]: entry["position"] for entry in saved[1:]}
+    assert set(latest) == {"slide comment", "opening comment"}
+    for position in latest.values():
+        assert position["revision"]["number"] == old_revision + 1
+        assert position["revision"]["project_sha256"] != expected["revision"]["project_sha256"]
+    title = latest["opening comment"]
+    assert title["layout"] == "Landscape" and title["frame"] == 75
+    assert title["sequence_time"] == {"num": 3, "den": 1}
+    assert title["source_time"] is None and title["occurrence"] is None
+    assert len(title["titles"]) == 1 and title["titles"][0]["offset"] == title["sequence_time"]
+    print("PASS paused UTF-8 note entry, caret and focus, loaded revision and portable list/read")
+    print("PASS title anchor, failed-save recovery and two concurrent note additions")
+
+
+def exercise_note_return(cli, root):
+    fixture = root / "keynote"
+    create(fixture, portrait=True)
+    project = fixture / "subtitle-layouts.json"
+    sidecar = project.with_name(project.name + ".notes.json")
+    original = json.loads(project.read_bytes())
+    paused = "Portrait | Sequence 00:00:13.000 | Slide source 01:36:10.000 | Paused"
+    opening = "Portrait | Sequence 00:00:03.000 | No video clip | Paused"
+    observations = {}
+
+    def rational(value):
+        return {"num": value, "den": 1}
+
+    def save_revision(case, document):
+        bytes_ = json.dumps(document, indent=2) + "\n"
+        project.write_text(bytes_)
+        (root / f"{case}-project.json").write_text(bytes_)
+
+    def launch(name, case, args):
+        env = playback_environment(name, root / (case + ".raw"))
+        env["PATH"] = "/no-runtime-tools"
+        return owned([cli, "edit", "play", project, *args], root, env, case)
+
+    def restore(display, name, case, label, status, at, revision, layout, args=(), capture=False):
+        with launch(name, case, args) as process:
+            window = await_title(display, process, label, f"{args[1]} | {status} | Revision {revision}",
+                                 f"Original Portrait | Sequence 00:00:{at}.000 | rev 1")
+            observed = display.window_title(window)
+            observations[case] = {"title": observed, "layout": layout, "status": status, "revision": revision}
+            if capture:
+                shot = capture_window(display, window, root / f"{case}.png")
+                _, w, h = shot
+                assert 700 < h < 900, (w,h)
+                check_layout_footer(shot, focused=False, desktop=(1280,900))
+                check_window_picture(shot, layout, extra_footer=64)
+                check_window_caption(shot, extra_footer=64)
+                assert rgb_pixel(shot[0],w,0,h-LAYOUT_FOOTER-64) == (30,43,56)
+                assert display.window_title(window) == observed
+                observations[case]["size"] = [w,h]
+            key(display, window, ord("q"))
+            assert process.wait(timeout=5) == 0
+
+    def unavailable(case, reason, candidates=(), ambiguous=False):
+        env = dict(os.environ, SDL_VIDEO_DRIVER="invalid-review-device", PATH="/no-runtime-tools")
+        command = [cli, "edit", "play", project, "--note", "note-1"]
+        result = subprocess.run(command, env=env, capture_output=True, timeout=15)
+        assert result.returncode == 2, (case,result.returncode,result.stdout,result.stderr)
+        info = json.loads(result.stdout)
+        (root / f"{case}.json").write_bytes(result.stdout)
+        problem = info["error"]
+        assert info["ok"] is False and info["note"] == notes[0]
+        assert problem["code"] == ("note_ambiguous" if ambiguous else "note_unresolved"), info
+        assert problem["reason"] == reason, info
+        assert [(option["id"],option["frame"]) for option in problem["choices"] if "frame" in option] == list(candidates), info
+        assert sidecar.read_bytes() == original_notes
+        return problem["choices"]
+
+    with x11(root, os.environ.copy(), screen="1280x900x24") as name:
+        display = xlib["Display"](name)
+        try:
+            for case, timecode, label, text in (
+                ("capture-slide", "00:00:13", paused, "move the caption below the slide"),
+                ("capture-title", "00:00:03", opening, "opening title"),
+            ):
+                args = ["--layout", "Portrait", "--start", timecode, "--pause-at", timecode]
+                with launch(name, case, args) as process:
+                    window = await_title(display, process, label, exact=True)
+                    key(display, window, ord("n"))
+                    await_title(display, process, label, "Add note")
+                    for letter in text:
+                        key(display, window, ord(letter))
+                    key(display, window, 0xff0d)
+                    await_title(display, process, label, "Saved note-")
+                    key(display, window, ord("q"))
+                    assert process.wait(timeout=5) == 0
+
+            notes = edit_json(cli, "notes", project)["notes"]
+            original_notes = sidecar.read_bytes()
+            assert [note["text"] for note in notes] == ["move the caption below the slide", "opening title"]
+            assert [note["position"]["frame"] for note in notes] == [325,75]
+            assert notes[0]["position"]["source_time"] == rational(5770)
+            assert notes[1]["position"]["titles"] == [{"id": "opening", "offset": rational(3)}]
+            restore(display, name, "original-frame", paused, "Original", "13", 1, "Portrait",
+                    ("--note","note-1"), capture=True)
+
+            shifted = copy.deepcopy(original)
+            shifted["revision"] = 2
+            shifted["titles"][0]["end"] = rational(7)
+            for clip in shifted["clips"]:
+                clip["at"] = rational(7)
+            save_revision("title-lengthened", shifted)
+            remapped = "Portrait | Sequence 00:00:15.000 | Slide source 01:36:10.000 | Paused"
+            restore(display, name, "remapped-frame", remapped, "Remapped", "13", 2, "Portrait",
+                    ("--note","note-1"), capture=True)
+            assert sidecar.read_bytes() == original_notes
+
+            moved = copy.deepcopy(original)
+            moved["revision"] = 3
+            moved["titles"][0].update(begin=rational(1), end=rational(6))
+            save_revision("cue-moved", moved)
+            restore(display, name, "remapped-title", opening.replace("03.000","04.000"), "Remapped", "03", 3,
+                    "Portrait", ("--note","note-2"))
+
+            save_revision("before-split", original)
+            patch = root / "split.json"
+            patch.write_text(json.dumps({"format": "freej-edit-patch", "version": 1, "expected_revision": 1,
+                                         "operations": [{"op": "split", "clip": "Slide", "time": rational(10),
+                                                         "new_clip": "Slide-right"}]}) + "\n")
+            edit_json(cli, "patch", project, "--patch", patch)
+            candidates = unavailable("split-occurrence", "changed_occurrence", [("Slide-right",325)])
+            assert candidates[0]["source_time"] == rational(5770)
+
+            repeated = copy.deepcopy(original)
+            repeated["revision"] = 4
+            slide, speech = repeated["clips"]
+            repeated["clips"] = [speech, dict(slide,id="First-slide",at=rational(4)),
+                                 dict(slide,id="Second-slide",at=rational(18))]
+            placement, = repeated["layouts"][1]["clip_placements"]
+            repeated["layouts"][1]["clip_placements"] = [dict(placement,clip="First-slide"),dict(placement,clip="Second-slide")]
+            save_revision("source-repeated", repeated)
+            candidates = unavailable("repeated-source", "repeated_source",
+                                     [("First-slide",300),("Second-slide",650)], ambiguous=True)
+            assert [option["source_time"] for option in candidates] == [rational(5770)]*2
+            restore(display, name, "selected-occurrence",
+                    "Portrait | Sequence 00:00:26.000 | Second-slide source 01:36:10.000 | Paused",
+                    "Selected", "13", 4, "Portrait", ("--note","note-1","--frame",str(candidates[1]["frame"])))
+
+            # Repeats do not take precedence over a surviving original occurrence.
+            surviving = copy.deepcopy(repeated)
+            surviving["revision"] = 5
+            surviving["clips"] += [dict(slide,at=rational(32))]
+            surviving["layouts"][1]["clip_placements"].append(placement)
+            save_revision("source-original-survives", surviving)
+            restore(display, name, "surviving-occurrence",
+                    "Portrait | Sequence 00:00:40.000 | Slide source 01:36:10.000 | Paused",
+                    "Remapped", "13", 5, "Portrait", ("--note","note-1"))
+
+            removed = copy.deepcopy(original)
+            removed["revision"] = 6
+            removed["clips"] = [speech]
+            removed["layouts"][1]["clip_placements"] = []
+            save_revision("shot-removed", removed)
+            unavailable("removed-shot", "clip_removed")
+
+            deleted = copy.deepcopy(shifted)
+            deleted["revision"] = 7
+            deleted["layouts"] = deleted["layouts"][:1]
+            save_revision("layout-deleted", deleted)
+            choices = unavailable("deleted-layout", "layout_removed")
+            assert choices == [{"layout":"Landscape"}]
+            restore(display, name, "selected-layout", remapped.replace("Portrait","Landscape"), "Remapped", "13", 7,
+                    "Landscape", ("--note","note-1","--layout",choices[0]["layout"]))
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    assert sidecar.read_bytes() == original_notes
+    assert edit_json(cli, "notes", project)["notes"] == notes
+    (root / "return-window-observations.json").write_text(json.dumps(observations, indent=2) + "\n")
+    print("PASS same-revision return and desktop Portrait remap after a two-second title extension")
+    print("PASS moved title cue, explicit split/repeated source choices and surviving occurrence")
+    print("PASS removed clip and deleted layout decisions with unchanged original notes")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("freej", type=Path)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--portrait", action="store_true")
     modes.add_argument("--layouts", action="store_true")
+    modes.add_argument("--notes", action="store_true")
+    modes.add_argument("--note-return", action="store_true")
     parser.add_argument("--evidence-dir", type=Path, help="retain the review artifacts in this new directory")
     args = parser.parse_args()
-    test = exercise_layouts if args.layouts else exercise_portrait if args.portrait else exercise
+    test = (exercise_note_return if args.note_return else exercise_notes if args.notes else exercise_layouts if args.layouts
+            else exercise_portrait if args.portrait else exercise)
     cli = args.freej.resolve()
     if args.evidence_dir:
         root = args.evidence_dir.resolve()

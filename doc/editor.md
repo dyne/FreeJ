@@ -70,7 +70,8 @@ pause to revisit Sequence `00:00:08.000` and Source `01:36:05.000`.
 | Left | Go back five sequence seconds and retain the current play or pause state. |
 | Right | Advance one frame while paused. |
 | L | Switch to the next named layout. |
-| Tab, Enter | Focus and activate **Switch layout** when the sequence has multiple layouts. |
+| N | Open **Add note** on the paused frame. |
+| Tab, Enter | Move focus through the available review controls and activate the focused control. |
 | Q or Escape | Close the window. |
 
 `--start` and the optional one-shot `--pause-at` select the frame containing
@@ -79,6 +80,45 @@ Without that flag the saved `default_layout` is used. With `--timings`, stderr r
 presentation and Left-key handling to presentation of the sought frame.
 Startup includes sequence validation, source indexing, device setup and
 preparing the timeline's master mix. A fresh process reloads the saved edit.
+
+### Save and share a review note
+
+Pause on the frame you want to discuss and choose **Add note** or press N.
+Type your comment, then choose **Save note** or press Enter. Press Escape to
+cancel and return focus to the previous control. While typing, Space, Q and
+the arrow keys stay with the text field. The confirmation shows the note ID
+and the revision you were watching.
+
+```sh
+freej edit notes keynote-review/subtitle-layouts.json --json
+freej edit note keynote-review/subtitle-layouts.json --id note-1 --json
+```
+
+FreeJ writes a UTF-8 JSON sidecar named `PROJECT.notes.json` beside the
+project. Copy it with the project and its relative assets to share the notes.
+The sidecar stores an ordered `notes` array with format `freej-review-notes`
+and version `1`. Each entry has a stable local `id`,
+`text`, and the original `position`. The position records the sequence and
+layout IDs, frame, rational Sequence and Source times, the active video clip
+occurrence and stream when present, and IDs for active titles and visible
+caption cues. Source and occurrence are null on a title without video.
+`revision.number` is the loaded edit counter and `revision.project_sha256`
+identifies the loaded project's canonical JSON. Saving a note leaves the
+project bytes and edit counter unchanged, even after another editor has
+saved a newer revision.
+
+Reopen a note with `freej edit play PROJECT --note ID`. The player pauses in
+the saved layout and shows the original position and revision above the
+current Sequence and Source footer. In the watched revision it opens the
+exact recorded frame. On a newer revision it looks for the same clip
+occurrence at the stored source time or the same title cue at its original
+offset, and opens the frame containing that moment.
+
+If the original layout was deleted, select a layout with `--layout NAME`.
+When a different clip occurrence covers the source time, the JSON error
+lists candidate frames. Use `--note ID --frame N` to choose a frame
+explicitly. Combine it with `--layout NAME` to choose a different layout.
+The saved note keeps its original coordinates in every case.
 
 To profile a 30:02.6 sequence, generate the long fixture and run the window
 test against a Release build. The 29:57.6 recording starts at Source

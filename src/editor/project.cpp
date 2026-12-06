@@ -6,6 +6,7 @@
 #include "analysis.h"
 #include "boundaries.h"
 #include "suggestions.h"
+#include "review_notes.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -308,6 +309,9 @@ int cli(int argc,char **argv) {
       std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
           "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
       std::cout<<"       freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
+          "       freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]\n"
+          "       freej edit notes PROJECT --json\n"
+          "       freej edit note PROJECT --id ID --json\n"
           "       freej edit preview PROJECT -o FILE [--json]\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
@@ -337,12 +341,12 @@ int cli(int argc,char **argv) {
     if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {
       std::cout<<edit_capabilities().dump()<<'\n';return 0;
     }
-    if (std::string(argv[1])=="play") { play_command(argc,argv); return 0; }
+    if (std::string(argv[1])=="play") return play_command(argc,argv);
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
-    std::string preset_option,target,attachment_id;
+    std::string preset_option,target,attachment_id,note_id;
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
     if (command=="verify") {
@@ -353,6 +357,10 @@ int cli(int argc,char **argv) {
     for (int i=command=="verify" ? 4 : 3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
+      else if (command=="note" && option=="--id" && note_id.empty() && i+1<argc) {
+        note_id=argv[++i];
+        if (note_id.empty()) invalid("/id","expected a review note ID");
+      }
       else if ((command=="render" || command=="validate") && option=="--preset" && preset_option.empty() && i+1<argc) {
         preset_option=argv[++i];if (preset_option.empty()) invalid("/preset","expected reference or webm-sdr");
       }
@@ -413,6 +421,11 @@ int cli(int argc,char **argv) {
       auto frame=shape_layout(read_project_document(argv[2]),std::filesystem::path(argv[2]).parent_path());
       if (!output.empty()) save_layout(frame,output);
       result=std::move(frame.report);
+    } else if (command=="notes") {
+      result=Json::Object{{"ok",true},{"notes",list_review_notes(argv[2])}};
+    } else if (command=="note") {
+      if (note_id.empty()) invalid("/id","note requires --id ID");
+      result=Json::Object{{"ok",true},{"note",read_review_note(argv[2],note_id)}};
     } else if (command=="import-srt") result=import_srt(argv[2]);
     else if (command=="suggest-captions") {
       if (attachment_id.empty()) invalid("/attachment","suggest-captions requires --attachment ID");
