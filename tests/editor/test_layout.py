@@ -35,6 +35,7 @@ def pixels(path):
 
 def test(directory):
     js = "include(" + json.dumps(str(repo / "doc/editor-demo/layouts/layouts.js")) + ");\n"
+    js += "const moviePath = " + json.dumps(str(repo / "doc/editor-demo/interview.mov")) + ";\n"
     js += "const assets = " + json.dumps(assets) + ";\n"
     js += """
 const panel = new ImageLayer();
@@ -43,6 +44,7 @@ for (const [w,h] of [[640,360],[360,640]]) {
         const scene = archiveLayout(name,w,h,assets);
         const file = name+"-"+w+".png";
         const report = panel.layout(scene,file);
+        if (JSON.stringify(measure_layout(scene)) !== JSON.stringify(report)) throw new Error("measurement differs");
         if (!panel.w || panel.w !== w || panel.h !== h) throw new Error("layer geometry");
         echo("SCENE " + JSON.stringify({file,name,scene,report}));
         if (w === 640 && name === "split") { add_layer(panel); panel.start(); }
@@ -53,6 +55,22 @@ let rejected = false;
 try { panel.layout({width:42,height:42,root:{id:"a",children:[{id:"a"}]}}); }
 catch (e) { rejected=true; }
 if (!rejected || panel.w !== 360 || panel.h !== 640) throw new Error("failed layout replaced layer");
+const movie = new MovieLayer(moviePath);
+const drawing = new GeometryLayer(16, 8);
+add_layer(movie);
+add_layer(drawing);
+const slots = measure_layout({width:640,height:360,root:{id:"stage",direction:"row",children:[
+    {id:"picture",height:"grow"}, {id:"scope",width:160,height:"grow"}]}}).boxes;
+movie.place(slots.picture, "cover");
+drawing.place(slots.scope);
+movie.start();
+drawing.start();
+run();
+movie.place(null);
+try { drawing.place({...slots.scope, width:-1}); throw new Error("accepted bad box"); }
+catch (e) { if (!String(e).includes("bounds")) throw e; }
+drawing.place(slots.picture, "stretch");
+run();
 echo("LAYOUT_TEST_DONE");
 quit();
 """

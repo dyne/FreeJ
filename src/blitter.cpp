@@ -20,6 +20,7 @@
 
 
 #include <algorithm>
+#include "sdl_pixels.h"
 
 #include <layer.h>
 #include <blitter.h>
@@ -77,10 +78,55 @@ Blitter::~Blitter() {
 
 void Blitter::crop(Layer *layer, ViewPort *screen, Geometry *transformed)
 {
+  auto *source = transformed ? transformed : &layer->geo;
+  crop_at(layer, screen, source, layer->geo.x - (int(source->w) - layer->geo.w) / 2,
+          layer->geo.y - (int(source->h) - layer->geo.h) / 2);
+}
+
+void Blitter::set_placement(std::optional<SDL_Rect> box, LayoutFit fit) {
+  placement_ = box;
+  fit_ = fit;
+  geo = nullptr; // Recompute ordinary cropping when a slot is released.
+  if (!box) placed_surface_.reset();
+}
+
+bool Blitter::prepare_frame(Layer *layer, ViewPort *viewport, Geometry *transformed, void *&pixels) {
+  Geometry *source = transformed ? transformed : &layer->geo;
+  if (!placement_) {
+    if (layer->need_crop || geo != source) crop(layer, viewport, transformed);
+    return true;
+  }
+  SDL_Rect destination = *placement_;
+  SDL_Rect crop{0, 0, source->w, source->h};
+  if (!destination.w || !destination.h || !crop.w || !crop.h) {
+    layer->current_blit->lay_height = 0;
+    return true;
+  }
+  fit_layout_rects(crop, destination, fit_);
+  if (source->w == destination.w && source->h == destination.h) {
+    crop_at(layer, viewport, source, destination.x, destination.y);
+    return true;
+  }
+  if (!placed_surface_ || placed_surface_->w != destination.w || placed_surface_->h != destination.h) {
+    placed_surface_.reset(SDL_CreateSurface(destination.w, destination.h, freej_pixel_format()));
+    if (!placed_surface_) return false;
+    placed_geometry_.init(destination.w, destination.h, 32);
+    placed_geometry_.bytewidth = placed_surface_->pitch;
+  }
+  std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> input(
+      SDL_CreateSurfaceFrom(source->w, source->h, freej_pixel_format(), pixels, source->bytewidth),
+      SDL_DestroySurface);
+  if (!input || !SDL_SetSurfaceBlendMode(input.get(), SDL_BLENDMODE_NONE) ||
+      !SDL_BlitSurfaceScaled(input.get(), &crop, placed_surface_.get(), nullptr, SDL_SCALEMODE_LINEAR))
+    return false;
+  pixels = placed_surface_->pixels;
+  crop_at(layer, viewport, &placed_geometry_, destination.x, destination.y);
+  return true;
+}
+
+void Blitter::crop_at(Layer *layer, ViewPort *screen, Geometry *source, int x, int y) {
   auto &blit = *layer->current_blit;
-  geo = transformed ? transformed : &layer->geo;
-  const int x = layer->geo.x - (int(geo->w) - layer->geo.w) / 2;
-  const int y = layer->geo.y - (int(geo->h) - layer->geo.h) / 2;
+  geo = source;
   const int left = std::max(0, x);
   const int top = std::max(0, y);
   const int width = std::max(0, std::min(int(screen->geo.w), x + geo->w) - left);

@@ -1,4 +1,5 @@
 #include "layout.h"
+#include <layout_fit.h>
 #include "title_design.h"
 #include "../../lib/clay/clay.h"
 #include <SDL3_image/SDL_image.h>
@@ -92,6 +93,7 @@ struct Scene {
   const Json &design;
   std::filesystem::path dir;
   std::string font_path, format;
+  bool render_pixels;
   std::map<std::string,Node> nodes;
   std::map<int,std::unique_ptr<TTF_Font,decltype(&TTF_CloseFont)>> fonts;
   std::map<std::string,LayoutSurface> images;
@@ -146,12 +148,12 @@ struct Scene {
       fail(id,"choose one of image, text or children");
     if (n.has("image")) {
       auto &file=str(n.at("image"),"image");
-      if (!images.contains(file)) {
+      if (render_pixels && !images.contains(file)) {
         auto *image=IMG_Load((dir/file).c_str());
         if (!image) fail(id+"/image","could not load "+file+": "+SDL_GetError());
         images.emplace(file,surface(image));
       }
-      node.image=images.at(file).get();
+      if (render_pixels) node.image=images.at(file).get();
       node.cover=choice(n,"imageFit",true,{{"cover",true},{"contain",false}});
       e.image.imageData=&node;
     }
@@ -184,11 +186,7 @@ Clay_Dimensions measure(Clay_StringSlice t, Clay_TextElementConfig *cfg, void *d
 }
 void picture(SDL_Surface *dst, SDL_Rect box, const Node &n) {
   SDL_Rect crop{0,0,n.image->w,n.image->h};
-  double source=double(crop.w)/crop.h, target=double(box.w)/box.h;
-  if (n.cover && source>target) { crop.w=std::max(1,int(crop.h*target)); crop.x=(n.image->w-crop.w)/2; }
-  else if (n.cover) { crop.h=std::max(1,int(crop.w/target)); crop.y=(n.image->h-crop.h)/2; }
-  else if (source>target) { int h=std::max(1,int(box.w/source)); box.y+=(box.h-h)/2; box.h=h; }
-  else { int w=std::max(1,int(box.h*source)); box.x+=(box.w-w)/2; box.w=w; }
+  fit_layout_rects(crop,box,n.cover ? LayoutFit::cover : LayoutFit::contain);
   if (box.w>4096 || box.h>4096) fail("image","image slot exceeds maximum raster size");
   auto scaled=surface(SDL_CreateSurface(box.w,box.h,SDL_PIXELFORMAT_RGBA32));
   if (!SDL_SetSurfaceBlendMode(n.image,SDL_BLENDMODE_NONE) ||
@@ -197,7 +195,7 @@ void picture(SDL_Surface *dst, SDL_Rect box, const Node &n) {
 }
 } // namespace
 
-LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir) {
+LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir, bool render_pixels) {
   fields(doc,"/",{"width","height","font","design","root"});
   int w=number(doc,"width",0,1,4096), h=number(doc,"height",0,1,4096);
   if (!w || !h) fail("canvas","width and height are required");
@@ -208,7 +206,7 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir) {
   const Json empty=Json::Object{};
   const auto &design=doc.has("design") ? doc.at("design") : empty;
   validate_design(design);
-  Scene state{design,dir,doc.has("font") ? str(doc.at("font"),"font") : "",w>h?"landscape":w<h?"portrait":"square"};
+  Scene state{design,dir,doc.has("font") ? str(doc.at("font"),"font") : "",w>h?"landscape":w<h?"portrait":"square",render_pixels};
   std::vector<char> memory(Clay_MinMemorySize());
   auto *ctx=Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(memory.size(),memory.data()),
     {float(w),float(h)},{[](Clay_ErrorData err){static_cast<Scene *>(err.userData)->clay_error=true;},&state});
@@ -219,12 +217,15 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir) {
   state.declare(doc.at("root"),0);
   auto commands=Clay_EndLayout();
   if (state.clay_error || state.measure_error) fail("root","Clay layout or font measurement failed");
-  auto pixels=surface(SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32));
+  LayoutSurface pixels{nullptr,SDL_DestroySurface};
+  if (render_pixels) pixels=surface(SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32));
   for (int i=0;i<commands.length;++i) {
     auto &cmd=*Clay_RenderCommandArray_Get(&commands,i);
     auto b=cmd.boundingBox;
     SDL_Rect box{int(std::round(b.x)),int(std::round(b.y)),int(std::round(b.x+b.width)-std::round(b.x)),int(std::round(b.y+b.height)-std::round(b.y))};
     if (box.w<=0 || box.h<=0) continue;
+    if (cmd.commandType==CLAY_RENDER_COMMAND_TYPE_TEXT) ++static_cast<Node *>(cmd.userData)->lines;
+    if (!render_pixels) continue;
     if (cmd.commandType==CLAY_RENDER_COMMAND_TYPE_RECTANGLE) paint(pixels.get(),box,rgba(cmd.renderData.rectangle.backgroundColor));
     else if (cmd.commandType==CLAY_RENDER_COMMAND_TYPE_IMAGE) {
       paint(pixels.get(),box,rgba(cmd.renderData.image.backgroundColor));
@@ -232,7 +233,6 @@ LayoutFrame shape_layout(const Json &doc, const std::filesystem::path &dir) {
     } else if (cmd.commandType==CLAY_RENDER_COMMAND_TYPE_TEXT) {
       auto &node=*static_cast<Node *>(cmd.userData);
       auto &t=cmd.renderData.text;
-      ++node.lines;
       if (!t.stringContents.length || !t.textColor.a) continue;
       if (box.w>16384 || int64_t(box.w)*box.h>16*1024*1024)
         fail("text","line exceeds maximum glyph raster size");

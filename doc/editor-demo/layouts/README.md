@@ -16,3 +16,8 @@ the complete demo is in `examples/layouts`. Use the same templates in either
 host by serializing the returned scene with `JSON.stringify`. The input paths
 are relative to the script's working directory in a live show and relative to
 the saved JSON scene in the editor CLI.
+
+For a live picture-in-picture composition, run `freej -s 960x540 -j live-layout.js`
+from this directory. The background and animated inset are separate layers. To put
+a movie in the background, replace the image constructor with
+`new MovieLayer("clip.mov")`. The placement code stays the same.

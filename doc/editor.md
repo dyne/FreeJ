@@ -862,3 +862,11 @@ paths in a saved scene resolve beside the JSON. In a live script they resolve
 against the working directory. For complete portrait and landscape scripts,
 see the [archive layout templates](editor-demo/layouts/README.md). In a release,
 run the show from `examples/layouts`.
+
+To arrange existing live layers, call `measure_layout(scene)` and pass a named
+box from its `boxes` result to any attached visual layer's `place(box, fit)`.
+The SDL and software viewports fit the current filtered frame on each draw.
+The default is `contain`. Select `cover` for a center crop or `stretch` for an
+exact fill. A zero-size box hides the picture. The viewport's usual layer
+order determines overlap. `place(null)` releases the slot. Apply new boxes
+after a viewport resize. See the [live inset example](editor-demo/layouts/live-layout.js).

@@ -10,6 +10,6 @@ struct LayoutFrame {
   LayoutSurface surface;
   Json report;
 };
-LayoutFrame shape_layout(const Json &scene, const std::filesystem::path &asset_dir);
+LayoutFrame shape_layout(const Json &scene, const std::filesystem::path &asset_dir, bool render_pixels = true);
 void save_layout(const LayoutFrame &frame, const std::string &path);
 }

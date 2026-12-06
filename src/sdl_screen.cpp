@@ -159,8 +159,10 @@ void SdlScreen::blit(Layer *layer) {
   } else {
     cache.surface.reset();
   }
-  if (layer->need_crop || layer->blitter->geo != (transformed ? transformed : &layer->geo))
-    layer->blitter->crop(layer, this, transformed);
+  if (!layer->blitter->prepare_frame(layer, this, transformed, pixels)) {
+    report("fit live layer to layout box");
+    return;
+  }
   if (!blit->lay_height)
     return;
 

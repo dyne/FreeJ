@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <context.h>
+#include <blitter.h>
 #include <controller.h>
 #include <image_layer.h>
 #include <logging.h>
@@ -355,6 +356,39 @@ void check_clipping(Context &context, ViewPort &screen, bool native) {
       }
     }
   }
+  // The slot consumes each current frame and retains the layer's source geometry.
+  auto *screen_pixels = static_cast<uint32_t *>(screen.get_surface());
+  auto draw = [&] {
+    layer.buffer = layer.feed();
+    std::fill_n(screen_pixels, screen.geo.w * screen.geo.h, background);
+    screen.blit_layers();
+  };
+  auto pixel = [&](int x, int y) { return screen_pixels[y * screen.geo.w + x] & rgb; };
+  layer.blitter->set_placement(SDL_Rect{1, 0, 4, 4}, LayoutFit::contain);
+  draw();
+  require(pixel(1, 0) == (background & rgb) && pixel(1, 1) == (red & rgb) &&
+          pixel(4, 3) == (background & rgb), "contain centers the live frame");
+  layer.blitter->set_placement(SDL_Rect{1, 1, 1, 2}, LayoutFit::cover);
+  draw();
+  require(pixel(1, 2) == (blue & rgb) && pixel(2, 2) == (background & rgb),
+          "cover takes the center column without painting outside the box");
+  layer.pixel(1, 1, 0xf0140aff);
+  draw();
+  require(pixel(1, 2) == (red & rgb), "new source pixels reach the occupied box");
+  layer.blitter->set_placement(SDL_Rect{-1, 0, 4, 3}, LayoutFit::stretch);
+  draw();
+  require(pixel(2, 2) == (red & rgb) && pixel(3, 2) == (background & rgb),
+          "stretched frame clips at the viewport edge");
+  layer.blitter->set_placement(SDL_Rect{0, 0, 0, 1});
+  draw();
+  require(std::all_of(screen_pixels, screen_pixels + screen.geo.w * screen.geo.h,
+                      [&](uint32_t p) { return p == background; }), "collapsed slot draws nothing");
+  layer.blitter->set_placement(std::nullopt);
+  layer.pixel(1, 1, 0x0a1ed2ff);
+  draw();
+  require(pixel(2, 2) == (blue & rgb) && layer.geo.w == 3 && layer.geo.h == 2,
+          "clearing placement restores the original position and dimensions");
+
   if (native) {
     require(!screen.coords(-1, 0) && !screen.coords(0, screen.geo.h), "out-of-range SDL coordinates");
     require(layer.set_blit("RGB"), "select native linear blit");

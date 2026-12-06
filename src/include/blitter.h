@@ -25,6 +25,8 @@
 #include <SDL3/SDL.h>
 #include <memory>
 #include <geometry.h>
+#include <layout_fit.h>
+#include <optional>
 #include <logging.h>
 
 #include <screen.h>
@@ -133,11 +135,19 @@ class Blitter {
   
   ViewPort *screen; ///< the layer on which is applied the blitter
 
+  void set_placement(std::optional<SDL_Rect> box, LayoutFit fit = LayoutFit::contain);
+  bool prepare_frame(Layer *layer, ViewPort *viewport, Geometry *transformed, void *&pixels);
+
   Blit *default_blit;
 
   Geometry *geo;
   
  private:
+  void crop_at(Layer *layer, ViewPort *viewport, Geometry *source, int x, int y);
+  std::optional<SDL_Rect> placement_;
+  LayoutFit fit_ = LayoutFit::contain;
+  Geometry placed_geometry_;
+  std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> placed_surface_{nullptr, SDL_DestroySurface};
   friend class SdlScreen;
   FailureEpisode drawing_failure_;
   struct {
