@@ -37,7 +37,7 @@ add_library(libfreej ${engine_library_type}
     filter.cpp filter_instance.cpp parameter.cpp
     plugin.cpp plugger.cpp frei0r.cpp
     jutils.cpp fastmemcpy.cpp cpu_accel.cpp logging.cpp color.cpp ringbuffer.cpp
-    image_layer.cpp generator_layer.cpp geo_layer.cpp text_layer.cpp cairo_layer.cpp
+    image_layer.cpp generator_layer.cpp geo_layer.cpp geo_path.cpp text_layer.cpp cairo_layer.cpp
     flash_layer.cpp audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
     xscreensaver_layer.cpp xgrab_layer.cpp opencv_cam_layer.cpp
     audio_pipewire.cpp audio_collector.cpp convertvid.cpp

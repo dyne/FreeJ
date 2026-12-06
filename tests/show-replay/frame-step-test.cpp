@@ -521,6 +521,61 @@ void contour_frame() {
   require(presentations == 1, "present one scripted contour frame");
 }
 
+void path_frames() {
+  Context context;
+  auto screen = std::make_unique<SoftScreen>();
+  require(screen->init(9, 7, 32) && context.add_screen(screen.get()), "attach path viewport");
+  auto *view = screen.release();
+  require(context.parse_js_cmd(R"JS(
+    var drawing = new GeometryLayer(9, 7);
+    if (!add_layer(drawing)) throw Error("register path layer");
+    var outline = drawing.path().moveTo(1, 1).lineTo(7, 1)
+      .lineTo(7, 5).lineTo(1, 5).closePath().closePath();
+    function reveal(progress, x, y) {
+      drawing.color(0, 0, 0, 0);
+      drawing.clear();
+      drawing.stroke(outline, {end: progress, color: 0x91a2b3ff});
+      const tip = outline.pointAt(progress);
+      if (Math.hypot(tip[0] - x, tip[1] - y) > 1e-10) throw Error("wrong closed path tip");
+    }
+  )JS") == 1, "create a closed path in the scripting host");
+  auto *layer = dynamic_cast<GeoLayer *>(view->layers.begin());
+  require(layer && view->layers.len() == 1, "find the scripted path layer");
+
+  const struct Reveal {
+    const char *command;
+    int top_right;
+    int closing_top;
+    bool bottom_and_right;
+  } reveals[] = {
+    {"reveal(0, 1, 1);", 0, 6, false},
+    {"reveal(0.85, 1, 4);", 7, 4, true},
+    {"reveal(1, 1, 1);", 7, 1, true},
+    {"reveal(0.25, 6, 1);", 6, 6, false},
+  };
+  const auto ink = expected_pixel(0x91, 0xa2, 0xb3);
+  for (const auto &reveal : reveals) {
+    require(context.parse_js_cmd(reveal.command) == 1, "scrub the closed path");
+    layer->buffer = layer->feed();
+    int presentations = 0;
+    freej_engine::step_frame(context, {{}, [&](ViewPort &presented) {
+      const auto *pixels = static_cast<const uint32_t *>(presented.get_surface());
+      for (int y = 0; y < 7; ++y) {
+        for (int x = 0; x < 9; ++x) {
+          const bool top = y == 1 && x >= 1 && x <= reveal.top_right;
+          const bool closing = x == 1 && y >= reveal.closing_top && y <= 5;
+          const bool bottom = y == 5 && x >= 1 && x <= 7;
+          const bool right = x == 7 && y >= 1 && y <= 5;
+          const bool marked = top || closing || (reveal.bottom_and_right && (bottom || right));
+          require(pixels[y * 9 + x] == (marked ? ink : 0), "closed path reveal differs at a presented pixel");
+        }
+      }
+      ++presentations;
+    }, [] { return timeval{1, 0}; }});
+    require(presentations == 1, "present each closed path reveal once");
+  }
+}
+
 void drawing_frames() {
   require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE), "select SDL dummy video");
   for (bool native : {false, true}) {
@@ -647,6 +702,8 @@ int main(int argc, char **argv) {
       std::puts("PASS drawing bounds and snapshots");
       contour_frame();
       std::puts("PASS scripted contour frame");
+      path_frames();
+      std::puts("PASS scripted path frames: blank, closing edge, complete and reverse");
     }
   } catch (const std::exception &error) {
     std::fprintf(stderr, "FAIL %s: %s\n", test.c_str(), error.what());

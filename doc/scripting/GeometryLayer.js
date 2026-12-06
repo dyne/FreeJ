@@ -232,3 +232,25 @@ GeometryLayer.prototype.polygon_fill = polygon_fill;
     @throws {Error} invalid arguments or native drawing failure */
 function bezier(points, steps, color) { };
 GeometryLayer.prototype.bezier = bezier;
+
+/** Create a reusable path in layer-local pixels. Coordinates are finite
+    numbers from -32768 to 32767. Its moveTo(x, y), lineTo(x, y),
+    bezierCurveTo(c1x, c1y, c2x, c2y, x, y) and closePath() methods
+    return the path. Begin with moveTo before adding a line or cubic.
+    pointAt(p) returns [x, y] by measured distance. It returns the latest
+    anchor for a move-only path, or null for an empty path.
+    @returns {Object} a path with its own cached, measured geometry */
+function path() { };
+GeometryLayer.prototype.path = path;
+
+/** Draw a measured prefix of a path. Stroke and pointAt clamp finite
+    progress to [0, 1]. Zero progress and paths without length paint nothing.
+    The offset is added before rounding to pixels and does not affect pointAt.
+    @param {Object} path a path created with GeometryLayer.path()
+    @param {Object} [options] optional end, color and offset fields
+    @param {number} [options.end=1] fraction of the path's measured distance
+    @param {number} [options.color] packed 0xRRGGBBAA, defaults to the current color
+    @param {Array} [options.offset] two finite local coordinates, defaults to [0, 0]
+    @throws {Error} invalid arguments or native drawing failure */
+function stroke(path, options) { };
+GeometryLayer.prototype.stroke = stroke;

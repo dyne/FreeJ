@@ -80,13 +80,84 @@ const quiet = layoutTransition(view,box,{...cue,reducedMotion:true})(5);
 if (quiet.x!==20 || quiet.y!==10 || quiet.opacity!==.5) throw new Error("reduced motion");
 try { movie.place({...box,opacity:1.5}); throw new Error("accepted bad alpha"); }
 catch (e) { if (!String(e).includes("opacity")) throw e; }
+// Keep dimensions mutable on the adapter while constructing and stroking
+// real GeometryLayer paths. Record the painted colors and spark geometry.
+function borderPanel(w, h) {
+    const surface = new GeometryLayer(32, 20);
+    return {
+        w, h,
+        color(...rgba) { this.ink = rgba; surface.color(...rgba); },
+        clear() {
+            this.paint = {background:this.ink, stroke:null, halo:null, tip:null};
+            surface.clear();
+        },
+        path() { return surface.path(); },
+        stroke(path, options) {
+            this.paint.stroke = {path, end:options.end ?? 1, ink:this.ink};
+            surface.stroke(path, options);
+        },
+        circle_fill(...circle) {
+            this.paint.halo = [...circle, ...this.ink];
+            surface.circle_fill(...circle);
+        },
+        pixel(...point) {
+            this.paint.tip = [...point, ...this.ink];
+            surface.pixel(...point);
+        }
+    };
+}
+function sameBorderValue(actual, expected, check) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+        throw new Error(check + ": expected " + expected + ", got " + actual);
+}
+function checkBorder(pen, progress, expectedTip, options, bright = false) {
+    traceLayoutBorder(pen, progress, options);
+    const {background, stroke, halo, tip} = pen.paint;
+    const color = options?.color ?? [193, 224, 120];
+    sameBorderValue(background, [0,0,0,0], "transparent border clear");
+    if (expectedTip) {
+        if (!stroke) throw new Error("missing border stroke");
+        sameBorderValue(Math.min(stroke.end, 1), Math.min(progress, 1), "stroke progress");
+        sameBorderValue(stroke.path.pointAt(0), [2,2], "path anchor");
+        sameBorderValue(stroke.path.pointAt(stroke.end).map(Math.round), expectedTip, "stroke endpoint");
+        sameBorderValue(stroke.ink, [...color,255], "opaque border ink");
+    } else {
+        sameBorderValue(stroke, null, "blank border");
+    }
+    sameBorderValue(halo, bright ? [...expectedTip,2,...color,140] : null, "spark halo");
+    sameBorderValue(tip, bright ? [...expectedTip,255,255,255,255] : null, "bright tip");
+    return stroke?.path;
+}
+
 // 25x15 gives a 20x10 outline. Halfway around is the opposite corner.
-const drawn = [], tips = [];
-const pen = {w:25,h:15,color(){},clear(){},circle_fill(){},
-             line(...args){drawn.push(args)},pixel(...args){tips.push(args)}};
-traceLayoutBorder(pen,.5);
-if (JSON.stringify(drawn)!=="[[2,2,22,2],[22,2,22,12]]" ||
-    JSON.stringify(tips)!=="[[22,12]]") throw new Error("border path or spark position");
+const pen = borderPanel(25, 15);
+checkBorder(pen, 0, null);
+const originalBorder = checkBorder(pen, .5, [22,12], undefined, true);
+if (checkBorder(pen, .4, [22,6], {color:[60,120,180]}, true) !== originalBorder)
+    throw new Error("same layer and size should reuse the border when scrubbing backward");
+if (checkBorder(borderPanel(25, 15), .5, [22,12], {spark:false}) === originalBorder)
+    throw new Error("another layer should own its own path");
+checkBorder(pen, .4, [22,6], {spark:false});
+checkBorder(pen, 1, [2,2]);
+checkBorder(pen, 2, [2,2]);
+checkBorder(pen, 0, null);
+for (const [w,h] of [[4,15],[25,4],[5,5]]) checkBorder(borderPanel(w,h), .5, null);
+checkBorder(borderPanel(5,15), .25, [2,7], undefined, true);
+
+pen.w = 29;
+pen.h = 17;
+const resizedBorder = checkBorder(pen, .5, [26,14], undefined, true);
+if (resizedBorder === originalBorder) throw new Error("resize kept stale border dimensions");
+pen.w = 4;
+checkBorder(pen, .5, null);
+pen.w = 29;
+if (checkBorder(pen, .5, [26,14], undefined, true) === resizedBorder)
+    throw new Error("resize to a tiny panel kept a stale cached path");
+
+const reducedMotion = true;
+checkBorder(pen, reducedMotion ? 1 : .4, [2,2], {spark:!reducedMotion});
+sameBorderValue(pen.paint.stroke.path.pointAt(.5), [26,14], "reduced-motion opposite corner");
+echo("LAYOUT_BORDER_DONE");
 traceLayoutBorder(drawing,.625);
 movie.place(slots.picture, "cover");
 drawing.place(slots.scope);
@@ -105,7 +176,7 @@ quit();
     show = subprocess.run([cli, "-c", "-D", "1", "-s", "640x360", "-j", "gallery.js"], cwd=directory,
                           env={**os.environ, "SDL_VIDEODRIVER": "dummy"}, capture_output=True, timeout=30)
     log = (show.stdout + show.stderr).decode()
-    assert "LAYOUT_TEST_DONE" in log and show.returncode in (0, 1), log
+    assert {"LAYOUT_BORDER_DONE", "LAYOUT_TEST_DONE"} <= set(log.splitlines()) and show.returncode in (0, 1), log
     scenes = [json.loads(line.split("SCENE ", 1)[1]) for line in log.splitlines() if line.startswith("SCENE ")]
     assert len(scenes) == 8
     for case in scenes:
@@ -177,6 +248,8 @@ quit();
                 {"id": "bad", "text": "missing font"}, {"id": "bad", "typo": 1}]:
         headless(directory, dict(layers, root=bad), "failed.png", valid=False)
         assert not (directory / "failed.png").exists()
+    print("PASS layout border: half, reverse, transparent start, tiny, resize, completion, reduced motion")
+    print("PASS layout scenes: four landscape and four portrait")
 
 
 with tempfile.TemporaryDirectory() as temp:
