@@ -74,12 +74,22 @@ def await_first_picture(root, revision, process):
         time.sleep(0.005)
 
 
+def source_speech():
+    return array("f", run(["ffmpeg", "-v", "error", "-i", REPO / "doc/editor-demo/interview.mov",
+                           "-map", "0:a", "-t", "8", "-f", "f32le", "-"]).stdout)
+
+
+def recorded_speech(root, revision):
+    log = (root / f"{revision}.log").read_text()
+    assert log.count("format=F32LE channels=2 freq=48000") == 1
+    samples = array("f", (root / f"{revision}.raw").read_bytes())
+    assert samples[::2] == samples[1::2]
+    return samples[::2]
+
+
 def compare_speech(root, revision, cut_sample):
-    original = run(["ffmpeg", "-v", "error", "-i", REPO / "doc/editor-demo/interview.mov",
-                    "-map", "0:a", "-t", "8", "-f", "f32le", "-"]).stdout
-    reference = array("f", original)
-    assert "format=F32LE channels=2 freq=48000" in (root / f"{revision}.log").read_text()
-    recorded = array("f", (root / f"{revision}.raw").read_bytes())[::2]
+    reference = source_speech()
+    recorded = recorded_speech(root, revision)
     onset = next(i for i, v in enumerate(reference) if abs(v) > 0.05)
     heard = next(i for i, v in enumerate(recorded) if abs(v) > 0.05)
     # Compare against the actual window transition, within polling and device-buffer granularity.
@@ -203,6 +213,19 @@ def check_stage(rgb, width, native_at):
         assert actual == color, (x, y, px, py, actual, color)
 
 
+def check_landscape(rgb, width, native_at):
+    for x, y, color in [(20,20,(166,55,50)), (1899,20,(52,120,91)),
+                        (20,1059,(44,99,139)), (1899,1059,(188,125,33))]:
+        px, py = native_at(x, y)
+        assert rgb_pixel(rgb, width, px, py) == color
+
+
+def edit_json(cli, *args):
+    result = subprocess.run([cli, "edit", *map(str,args), "--json"], env=os.environ,
+                            capture_output=True, check=True, timeout=30)
+    return json.loads(result.stdout)
+
+
 def exercise_portrait(cli, root):
     fixture = root / "keynote"
     create(fixture, portrait=True)
@@ -285,19 +308,14 @@ def exercise_portrait(cli, root):
                 print(line)
     compare_speech(root, "portrait", cut_sample)
 
-    def cli_json(*args):
-        result = subprocess.run([cli, "edit", *map(str,args), "--json"], env=os.environ,
-                                capture_output=True, check=True, timeout=30)
-        return json.loads(result.stdout)
-
     native = root / "native-cut"
-    report = cli_json("preview", project, "--around", "Slide", "--context-frames", 1, "-o", native)
+    report = edit_json(cli, "preview", project, "--around", "Slide", "--context-frames", 1, "-o", native)
     assert [frame["frame"] for frame in report["frames"]] == [124, 125]
     assert report["frames"][0]["explain"]["video"] == []
     assert report["frames"][1]["explain"]["video"][0]["destination"] == {
         "box": "stage", "x": 0, "y": 620, "width": 1080, "height": 608}
     for n, source_time in ((125, 5762), (200, 5765), (325, 5770)):
-        trace = cli_json("explain", project, "--frame", n)
+        trace = edit_json(cli, "explain", project, "--frame", n)
         assert trace["video"][0]["source_time"] == {"num": source_time, "den": 1}
         (root / f"native-explain-{n}.json").write_text(json.dumps(trace, indent=2) + "\n")
     for n in (124, 125):
@@ -311,13 +329,171 @@ def exercise_portrait(cli, root):
     print("PASS portrait window title, framed slide, footer, seek, revision, speech PCM and native cut")
 
 
+LAYOUT_FOOTER = 72
+
+
+def check_layout_footer(capture, focused, has_source=True):
+    rgb, width, height = capture
+    top = height - LAYOUT_FOOTER
+    assert (460 <= width < 640) and height < 480, (width, height)
+    assert rgb_pixel(rgb, width, 0, top) == (21,31,43)
+    white = (242,246,251)
+    for y, high in ((top+9, 12), (top+31, 10), (top+50, 10)):
+        text_pixels = [x for x in range(12, width-210)
+                       if any(rgb_pixel(rgb, width, x, row) == white for row in range(y, y+high))]
+        assert text_pixels, (width, height, y)
+        if y == top+50:
+            assert (max(text_pixels) >= 205) == has_source
+    button_x = width-206
+    assert any(rgb_pixel(rgb, width, x, y) == white
+               for x in range(button_x+10, width-12) for y in range(top+31, top+41))
+    expected = (139,217,207) if focused else (21,31,43)
+    assert rgb_pixel(rgb, width, button_x-3, top+20) == expected
+
+
+def await_layout_focus(display, window):
+    geometry = xlib["WindowAttributes"]()
+    assert display.x.XGetWindowAttributes(display.ptr, window, C.byref(geometry))
+    deadline = time.monotonic()+3
+    while time.monotonic()<deadline:
+        image = display.x.XGetImage(display.ptr, window, geometry.width-209, geometry.height-LAYOUT_FOOTER+20,
+                                    1, 1, C.c_ulong(-1).value, 2)
+        assert image
+        try:
+            if display.x.XGetPixel(image, 0, 0) & 0xffffff == 0x8bd9cf:
+                return
+        finally:
+            display.x.XDestroyImage(image)
+        time.sleep(0.01)
+    raise AssertionError("Switch layout did not show keyboard focus")
+
+
+def check_window_picture(capture, layout):
+    rgb, width, height = capture
+    native_width, native_height = (1080,1920) if layout == "Portrait" else (1920,1080)
+    area = height-LAYOUT_FOOTER
+    scale = min(width/native_width, area/native_height)
+
+    def at_window(x, y):
+        y = {619: 605, 1228: 1242}.get(y,y) if layout == "Portrait" else y
+        return (int((width-native_width*scale)/2+(x+0.5)*scale),
+                int((area-native_height*scale)/2+(y+0.5)*scale))
+
+    oracle = check_stage if layout == "Portrait" else check_landscape
+    oracle(rgb, width, at_window)
+    if layout == "Portrait":
+        assert rgb_pixel(rgb,width,10,area//2) == (0,0,0)
+
+
+def exercise_layouts(cli, root):
+    fixture = root / "keynote"
+    create(fixture, portrait=True)
+    project = fixture / "layouts.json"
+    saved = project.read_bytes()
+    # Recover the timeline origin from an independent speech landmark. A
+    # fixed-device leading or trailing buffer must not hide a missing sample.
+    reference = source_speech()
+    onset = next(i for i, value in enumerate(reference) if abs(value)>0.05)
+    expected = array("f", [0])*96000 + reference
+    pcm = {}
+    with x11(root, os.environ.copy()) as name:
+        display = xlib["Display"](name)
+        try:
+            for case in ("uninterrupted", "switched"):
+                env = playback_environment(name, root / f"{case}.raw")
+                env["PATH"] = "/no-runtime-tools"
+                command = [cli, "edit", "play", project, "--start", "00:00:03", "--pause-at", "00:00:13", "--timings"]
+                if case == "switched":
+                    command += ["--layout", "Landscape"]
+                with owned(command, root, env, case) as process:
+                    await_first_picture(root, case, process)
+                    window = await_title(display, process, "Landscape | Sequence 00:00:03", "No video clip")
+                    if case == "switched":
+                        initial = capture_window(display, window, root / "window-opening-landscape.png")
+                        check_layout_footer(initial, focused=False, has_source=False)
+                        await_title(display, process, "Landscape | Sequence 00:00:05.4", "Slide source 01:36:02.")
+                        key(display, window, ord("l"))
+                        assert await_title(display, process, "Portrait | Sequence 00:00:05.", "Slide source 01:36:02.") == window
+                        playing = capture_window(display, window, root / "window-playing-portrait.png")
+                        check_window_picture(playing, "Portrait")
+                        assert "Paused" not in display.window_title(window)
+                    layout = "Portrait" if case == "switched" else "Landscape"
+                    paused = "Sequence 00:00:13.000 | Slide source 01:36:10.000 | Paused"
+                    assert await_title(display, process, f"{layout} |", paused, timeout=25) == window
+                    if case == "switched":
+                        key(display, window, 0xff09)  # Tab focuses Switch layout.
+                        await_layout_focus(display, window)
+                        focused = capture_window(display, window, root / "window-paused-portrait.png")
+                        check_layout_footer(focused, focused=True)
+                        check_window_picture(focused, "Portrait")
+                        for selected in ("Landscape", "Portrait"):
+                            key(display, window, 0xff0d)  # Enter activates the focused control.
+                            assert await_title(display, process, f"{selected} |", paused) == window
+                            shot = capture_window(display, window, root / f"window-switched-{selected.lower()}.png")
+                            check_layout_footer(shot, focused=True)
+                            check_window_picture(shot, selected)
+                        assert display.window_title(window).endswith(paused)
+                    key(display, window, ord("q"))
+                    assert process.wait(timeout=5) == 0
+                recorded = recorded_speech(root, case)
+                heard = next(i for i, value in enumerate(recorded) if abs(value)>0.05)
+                offset = heard - onset - 96000
+                assert offset >= 0 and not any(recorded[:offset]), (case, offset)
+                pcm[case] = recorded[offset:offset+len(expected)]
+                assert pcm[case] == expected, (case, len(pcm[case]), len(expected))
+                assert not any(recorded[offset+len(expected):]), "device played past the pause"
+                (root / f"{case}-timeline.raw").write_bytes(pcm[case].tobytes())
+            launch = [cli, "edit", "play", project, "--layout", "Portrait", "--start", "00:00:13", "--pause-at", "00:00:13"]
+            env = playback_environment(name, root / "launch-portrait.raw")
+            with owned(launch, root, env, "launch-portrait") as process:
+                window = await_title(display, process, "Portrait | Sequence 00:00:13.000", "Slide source 01:36:10.000 | Paused")
+                key(display, window, 0xff51)
+                assert await_title(display, process, "Portrait | Sequence 00:00:08.000",
+                                   "Slide source 01:36:05.000 | Paused") == window
+                key(display, window, 0xff53)
+                assert await_title(display, process, "Portrait | Sequence 00:00:08.040", "Paused") == window
+                key(display, window, 0x20)
+                assert await_title(display, process, "Portrait | Sequence 00:00:09.") == window
+                key(display, window, ord("q"))
+                assert process.wait(timeout=5) == 0
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    assert pcm["switched"] == pcm["uninterrupted"] and project.read_bytes() == saved
+    invalid = subprocess.run([cli, "edit", "play", project, "--layout", "Missing"], capture_output=True, timeout=10)
+    assert invalid.returncode == 2 and b"/layout" in invalid.stderr + invalid.stdout
+
+    for layout in ("Landscape", "Portrait"):
+        variant = fixture / f"native-{layout.lower()}.json"
+        document = json.loads(saved)
+        document["default_layout"] = layout
+        variant.write_text(json.dumps(document))
+        target = root / f"native-{layout.lower()}"
+        report = edit_json(cli, "preview", variant, "--around", "Slide", "--context-frames", 1, "-o", target)
+        assert [f["frame"] for f in report["frames"]] == [124, 125]
+        trace = edit_json(cli, "explain", variant, "--frame", 325)
+        assert trace["layout"] == layout and trace["video"][0]["source_time"] == {"num": 5770, "den": 1}
+        (root / f"native-{layout.lower()}-paused.json").write_text(json.dumps(trace, indent=2)+"\n")
+        pic = target / "frame-125.bmp"
+        dimensions = json.loads(run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
+                                    "-of", "json", pic]).stdout)["streams"][0]
+        width, height = (1080,1920) if layout == "Portrait" else (1920,1080)
+        assert dimensions == {"width": width, "height": height}
+        pixels = run(["ffmpeg", "-v", "error", "-i", pic, "-pix_fmt", "rgb24", "-threads", "1",
+                      "-f", "rawvideo", "-"]).stdout
+        oracle = check_stage if layout == "Portrait" else check_landscape
+        oracle(pixels, width, lambda x, y: (x, y))
+    print("PASS shared-layout launch, live and paused switch in one Xvfb window, focus, native pixels and exact 480000-sample PCM")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("freej", type=Path)
-    parser.add_argument("--portrait", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--portrait", action="store_true")
+    modes.add_argument("--layouts", action="store_true")
     parser.add_argument("--evidence-dir", type=Path, help="retain the review artifacts in this new directory")
     args = parser.parse_args()
-    test = exercise_portrait if args.portrait else exercise
+    test = exercise_layouts if args.layouts else exercise_portrait if args.portrait else exercise
     cli = args.freej.resolve()
     if args.evidence_dir:
         root = args.evidence_dir.resolve()

@@ -34,7 +34,8 @@ use a monotonic clock. Playback reads the source media directly.
 From the source checkout, generate the keynote fixture in a new directory.
 The fixture uses the bundled illustrated interview and its synthetic speech.
 Use `--portrait` to also generate a marked slide, its frame artwork and both
-revisions of the framed portrait.
+revisions of the framed portrait. The same command creates `layouts.json`
+with Landscape and Portrait views of one cut.
 
 ```sh
 python3 tests/editor/keynote_fixture.py keynote-review --portrait
@@ -42,12 +43,18 @@ freej edit play keynote-review/opening.json --start 00:00:03 --pause-at 00:00:13
 freej edit play keynote-review/revised.json --start 00:00:03
 freej edit play keynote-review/portrait.json --start 00:00:03 --pause-at 00:00:13 --timings
 freej edit play keynote-review/portrait-revised.json --start 00:00:03
+freej edit play keynote-review/layouts.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
 ```
 
 Generation uses Python and FFmpeg with `drawtext`. Playback uses FreeJ and the
 local files beside the saved project. The Portrait project fits the entire
 slide in the named `stage` box and keeps the lower artwork clear for captions.
 Use the revised project to review the same cut with the title moved down.
+In `layouts.json`, click **Switch layout**, press L, or press Tab and Enter
+to alternate between Landscape and Portrait. The active layout appears above
+the Sequence and Source times below the picture. During speech the picture
+changes at the current playhead while the same device plays the master mix.
+At a pause the same frame and source time stay selected across both pictures.
 
 The opening title lasts five seconds. At the cut the recording starts at
 `01:36:02`. The footer lists the project name, Sequence and Source below the
@@ -60,10 +67,13 @@ pause to revisit Sequence `00:00:08.000` and Source `01:36:05.000`.
 | Space | Pause on the displayed frame or resume. At the end, replay from the beginning. |
 | Left | Go back five sequence seconds and retain the current play or pause state. |
 | Right | Advance one frame while paused. |
+| L | Switch to the next named layout. |
+| Tab, Enter | Focus and activate **Switch layout** when the sequence has multiple layouts. |
 | Q or Escape | Close the window. |
 
 `--start` and the optional one-shot `--pause-at` select the frame containing
-the requested time. With `--timings`, stderr reports command entry to first
+the requested time. `--layout NAME` selects a saved layout ID at launch.
+Without that flag the saved `default_layout` is used. With `--timings`, stderr reports command entry to first
 presentation and Left-key handling to presentation of the sought frame.
 Startup includes sequence validation, source indexing, device setup and
 preparing the timeline's master mix. A fresh process reloads the saved edit.
@@ -73,6 +83,8 @@ and audio checks on Linux with Xvfb, libXtst and FFmpeg. The test samples the
 window pixels and clock, sends keyboard events and compares the SDL disk
 device's PCM with the original speech. Add `--portrait --evidence-dir NEW_DIR`
 to keep the framed window captures, native cut snapshots and timing logs.
+Use `--layouts --evidence-dir NEW_DIR` to capture both layouts and the PCM
+comparison through a switch.
 The timeline mixer prepares the full master mix on its first audio request.
 
 ## Agent and scripting entry points
@@ -406,6 +418,42 @@ picture's named box and its `x`, `y`, `width` and `height` in
 `video[].destination`. These values are in square canvas pixels measured from
 the top-left corner, before raster rounding. An unbound clip reports
 `"box": null` and the full canvas rectangle.
+
+For a sequence with named layouts, set `layouts` to an array of entries with
+unique `id` values and set `default_layout` to one of those IDs. Each entry
+supplies its own `canvas` and can supply a `layout_scene` at that size.
+Declare the assets, ordered tracks and clips, title cues, cadence and audio
+mix once at the project level. Keep the top-level `canvas`, `layout_scene`
+and video `transform.box` fields for the implicit single-layout form.
+
+```json
+{
+  "default_layout": "Landscape",
+  "layouts": [
+    {"id": "Landscape", "canvas": {"width": 1920, "height": 1080}},
+    {
+      "id": "Portrait",
+      "canvas": {"width": 1080, "height": 1920},
+      "layout_scene": "portrait-layout/scene.json",
+      "clip_placements": [{"clip": "Slide", "box": "stage", "sampling": "lanczos"}],
+      "title_placements": [{"title": "opening", "x": 60, "y": 1530}]
+    }
+  ]
+}
+```
+
+In this excerpt, `Slide` and `opening` are stable video clip and title IDs.
+An entry in `clip_placements` can set a named box, a sampling mode or both.
+Without a box the destination is the full canvas. Without a sampling override
+the video clip's `transform.sampling` applies. A title placement overrides its
+resolved transform's `x` and `y` offsets in canvas pixels. Its cue times and text
+stay shared. A title with an anchor applies the offsets relative to that
+anchor in the layout's safe area.
+
+`freej edit validate keynote-review/layouts.json --json` lists each canvas,
+video destination and measured title in `resolved.layouts`. Explain and render
+use the project default. Move or trim the shared clip once to update both
+layouts. A split copies its placement to the new clip ID in each layout.
 
 Audio samples use interval hold when source and output rates match, preserving
 fractional source trims. Differing rates use linear interpolation on timestamped

@@ -145,11 +145,13 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
       throw Error("invalid_request","/output","output must not replace the source asset or saved project");
     for (const auto &clip:p.clips) if (std::filesystem::equivalent(final,clip.source.path,ec))
       throw Error("invalid_request","/output","output must not replace a sequence source asset");
-    if (p.layout_scene) for (const auto &input:p.layout_scene->inputs)
-      if (std::filesystem::equivalent(final,input,ec))
-        throw Error("invalid_request","/output","output must not replace a layout scene or its artwork");
-    for (const auto &title:p.titles) if (std::filesystem::equivalent(final,title.font,ec))
-      throw Error("invalid_request","/output","output must not replace a pinned font asset");
+    for (const auto &layout:p.layouts) {
+      if (layout.scene) for (const auto &input:layout.scene->inputs)
+        if (std::filesystem::equivalent(final,input,ec))
+          throw Error("invalid_request","/output","output must not replace a layout scene or its artwork");
+      for (const auto &title:layout.titles) if (std::filesystem::equivalent(final,title.font,ec))
+        throw Error("invalid_request","/output","output must not replace a pinned font asset");
+    }
     for (const auto &effect:p.effects) if (std::get<std::string>(effect.descriptor.at("provider_id").value)=="frei0r.directory" &&
         std::filesystem::equivalent(final,std::get<std::string>(effect.descriptor.at("registration").value),ec))
       throw Error("invalid_request","/output","output must not replace an effect dependency");
@@ -249,11 +251,17 @@ struct Signals {
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project) {
   return delivery_source(project,false);
 }
+std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout) {
+  return effect_source(project,title_source(layout,sequence_source(project,layout,false,false)),layout.width,layout.height);
+}
 namespace {
 std::shared_ptr<freej_engine::CompositionSource> source_with_audio(const Project &project,
     std::shared_ptr<const AudioData> audio,bool delivery_color) {
-  if (project.sequence) return effect_source(project,title_source(project,sequence_source(project,delivery_color)));
-  return effect_source(project,title_source(project,std::make_shared<ProjectSource>(project,std::move(audio),delivery_color)));
+  if (project.sequence) {
+    const auto &layout=project.layout();
+    return effect_source(project,title_source(layout,sequence_source(project,layout,delivery_color)));
+  }
+  return effect_source(project,std::make_shared<ProjectSource>(project,std::move(audio),delivery_color));
 }
 }
 std::shared_ptr<freej_engine::CompositionSource> delivery_source(const Project &project,bool delivery_color) {

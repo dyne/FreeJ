@@ -129,6 +129,17 @@ def create_portrait(directory, doc):
     title["wrap_width"] *= 3
     title["transform"].update(x=60, y=135)
     (directory / "portrait.json").write_text(json.dumps(doc, indent=2) + "\n")
+    shared = copy.deepcopy(doc)
+    shared["id"] = "Keynote"
+    landscape = {"id": "Landscape", "canvas": {"width": 1920, "height": 1080}}
+    transform = shared["clips"][0]["transform"]
+    portrait = {"id": "Portrait", "canvas": shared.pop("canvas"),
+                "layout_scene": shared.pop("layout_scene"),
+                "clip_placements": [{"clip": pic["id"], "box": transform.pop("box"),
+                                     "sampling": transform.pop("sampling")}],
+                "title_placements": [{"title": title["id"], "x": 60, "y": 1530}]}
+    shared.update(default_layout="Landscape", layouts=[landscape, portrait])
+    (directory / "layouts.json").write_text(json.dumps(shared, indent=2) + "\n")
     title["transform"]["y"] = 1530
     doc["revision"] += 1
     (directory / "portrait-revised.json").write_text(json.dumps(doc, indent=2) + "\n")
@@ -137,6 +148,6 @@ def create_portrait(directory, doc):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("new_directory", type=Path)
-    parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait examples")
+    parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait and shared-layout examples")
     args = parser.parse_args()
     create(args.new_directory.resolve(), portrait=args.portrait)

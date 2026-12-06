@@ -82,7 +82,8 @@ void write_cache(const Project &p,const std::filesystem::path &directory,const s
   auto absolute=std::filesystem::weakly_canonical(file);
   if(absolute==p.project_path) bad("/cache","cache cannot replace project");
   for(auto &c:p.clips) if(absolute==c.source.path) bad("/cache","cache cannot replace source");
-  for(auto &t:p.titles) if(absolute==std::filesystem::weakly_canonical(t.font)) bad("/cache","cache cannot replace font");
+  for(auto &layout:p.layouts) for(auto &t:layout.titles)
+    if(absolute==std::filesystem::weakly_canonical(t.font)) bad("/cache","cache cannot replace font");
   // O_EXCL and link publish complete bytes without replacing existing paths or following symlinks.
   auto pattern=(directory/(".analysis-XXXXXX")).string();std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
   int fd=mkstemp(name.data());if(fd<0) throw Error("output_error","/cache","cannot create cache temporary file");
@@ -185,7 +186,7 @@ void load_reactions(Project &p) {
   auto list=std::get_if<Json::Array>(&p.document.at("audio_reactions").value);if(!list || list->size()>64) bad("/audio_reactions","expected at most 64 mappings");
   if(p.output_count()>65536) throw Error("unavailable_capability","/audio_reactions","control curve exceeds 65536 frames");
   std::set<std::string> ids,targets;
-  for(auto &c:p.clips) ids.insert(c.id);for(auto &t:p.titles) ids.insert(t.id);for(auto &e:p.effects) ids.insert(e.id);
+  for(auto &c:p.clips) ids.insert(c.id);for(auto &t:p.layout().titles) ids.insert(t.id);for(auto &e:p.effects) ids.insert(e.id);
   for(auto key:{"assets","tracks"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
   ids.insert(str(p.document.at("id"),"/id"));
   for(auto &v:*list) {
@@ -194,24 +195,29 @@ void load_reactions(Project &p) {
     const auto &target=v.at("target");fields(target,"/audio_reactions/target",{"kind","id","parameter"});
     const auto kind=str(target.at("kind"),"/audio_reactions/target/kind"),entity=str(target.at("id"),"/audio_reactions/target/id"),parameter=str(target.at("parameter"),"/audio_reactions/target/parameter");
     if(!targets.insert(kind+":"+entity+":"+parameter).second) bad("/audio_reactions/target","duplicate control target");
-    Automation *control=nullptr;double low=0,high=1;
+    std::vector<Automation *> destinations;double low=0,high=1;
     if(kind=="clip") {
       auto c=std::find_if(p.clips.begin(),p.clips.end(),[&](auto &c){return c.id==entity && c.kind=="video";});
       if(c==p.clips.end() || (parameter!="scale" && parameter!="opacity" && parameter!="x" && parameter!="y")) bad("/audio_reactions/target","unknown numeric video clip control");
       if(c->controls.count(parameter)) bad("/audio_reactions/target","target already has explicit automation");
       low=parameter=="scale" ? 0.0625:parameter=="opacity" ? 0:-32768;high=parameter=="scale" ? 16:parameter=="opacity" ? 1:32768;
-      control=&c->controls[parameter];
+      destinations.push_back(&c->controls[parameter]);
     } else if(kind=="title") {
-      auto t=std::find_if(p.titles.begin(),p.titles.end(),[&](auto &t){return t.id==entity;});
-      if(t==p.titles.end() || parameter!="scale") bad("/audio_reactions/target","only title scale is permitted");
-      low=0.0625;high=16;control=&t->controls[parameter];
+      const auto &titles=p.layout().titles;
+      const auto t=std::find_if(titles.begin(),titles.end(),[&](const auto &t){return t.id==entity;});
+      if(t==titles.end() || parameter!="scale") bad("/audio_reactions/target","only title scale is permitted");
+      const auto index=t-titles.begin();
+      // Each layout typesets the same title list in document order.
+      for (auto &layout:p.layouts) destinations.push_back(&layout.titles[index].controls[parameter]);
+      low=0.0625;high=16;
     } else if(kind=="effect") {
       auto e=std::find_if(p.effects.begin(),p.effects.end(),[&](auto &e){return e.id==entity;});
       if(e==p.effects.end()) bad("/audio_reactions/target","unknown effect");
       auto &params=std::get<Json::Array>(e->descriptor.at("parameters").value);
       auto d=std::find_if(params.begin(),params.end(),[&](auto &d){return str(d.at("id"),"/effect")==parameter;});
       if(d==params.end() || str(d->at("type"),"/effect")!="number") bad("/audio_reactions/target","only numeric installed effect parameters are permitted");
-      if(e->parameters.count(parameter)) bad("/audio_reactions/target","target already has explicit automation");control=&e->parameters[parameter];
+      if(e->parameters.count(parameter)) bad("/audio_reactions/target","target already has explicit automation");
+      destinations.push_back(&e->parameters[parameter]);
     } else bad("/audio_reactions/target/kind","expected clip, title or effect");
     double minimum=num(v.at("min"),"/audio_reactions/min",low,high),maximum=num(v.at("max"),"/audio_reactions/max",minimum,high),
       gain=num(v.at("gain"),"/audio_reactions/gain",-1e6,1e6),bias=num(v.at("bias"),"/audio_reactions/bias",low,high);
@@ -224,7 +230,8 @@ void load_reactions(Project &p) {
     auto analysis=analyze(p,tap,v.at("analysis"),cache);auto &points=std::get<Json::Array>(analysis.at("points").value);
     if(points.empty()) bad("/audio_reactions","tap has no analysis points");
     const auto hop=integer(analysis.at("settings").at("hop"),"/analysis/hop",1,8192);
-    double envelope=std::clamp(bias,minimum,maximum);control->value=envelope;control->interpolation="hold";
+    double envelope=std::clamp(bias,minimum,maximum);
+    Automation control{envelope,"hold",{}};
     Json::Array curve;std::int64_t sample=0;
     for(std::int64_t frame=0;frame<p.output_count();++frame) {
       auto request=p.request(frame);double raw=0;
@@ -234,9 +241,11 @@ void load_reactions(Project &p) {
         envelope=length<=0 ? desired:envelope+(desired-envelope)*std::min(1.0,1.0/length);++sample;
       }
       raw=feature(points[std::min<std::size_t>(request.first_sample/hop,points.size()-1)],name);
-      control->keys.push_back({request.begin,envelope});
+      control.keys.push_back({request.begin,envelope});
       curve.emplace_back(Json::Object{{"frame",frame},{"time",request.begin.json()},{"raw",raw},{"value",envelope}});
     }
+    for (std::size_t n=1;n<destinations.size();++n) *destinations[n]=control;
+    *destinations.front()=std::move(control);
     p.reactions.emplace_back(Json::Object{{"id",id},{"target",target},{"tap",tap},{"feature",name},
       {"analysis_key",analysis.at("cache").at("key")},{"curve",curve},{"mapping",v}});
   }

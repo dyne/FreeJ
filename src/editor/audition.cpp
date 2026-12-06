@@ -51,6 +51,33 @@ const SequenceClip &clip(const Project &p,const std::string &id) {
   auto found=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==id;});
   if(found==p.clips.end()) invalid("/clip","unknown stable clip ID"); return *found;
 }
+void split_layout_placements(Json &document,const std::string &left,const std::string &right,
+    bool restore,const std::string &field) {
+  if (!document.has("layouts")) return;
+  auto &layouts=std::get<Json::Array>(std::get<Json::Object>(document.value).at("layouts").value);
+  for (auto &layout:layouts) {
+    if (!layout.has("clip_placements")) continue;
+    auto &list=std::get<Json::Array>(std::get<Json::Object>(layout.value).at("clip_placements").value);
+    auto placement=[&](const std::string &id) {
+      return std::find_if(list.begin(),list.end(),[&](const Json &value) {
+        return std::get<std::string>(value.at("clip").value)==id;
+      });
+    };
+    const auto original=placement(left);
+    const auto sibling=placement(right);
+    if (original==list.end()) {
+      if (restore && sibling!=list.end()) invalid(field,"inverse split requires matching layout placements");
+      continue;
+    }
+    auto copy=std::get<Json::Object>(original->value);
+    copy["clip"]=right;
+    if (restore) {
+      if (sibling==list.end() || sibling->dump()!=Json(std::move(copy)).dump())
+        invalid(field,"inverse split requires matching layout placements");
+      list.erase(sibling);
+    } else list.emplace_back(std::move(copy));
+  }
+}
 Rational placement(const Project &p,const SequenceClip &c) {
   if(c.kind=="audio") {
     auto track=std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c.track;});
@@ -279,6 +306,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       r["range"]=Json::Object{{"unit","time"},{"start",source.json()},{"end",before.end.json()}};
       undo=Json::Object{{"op","restore_split"},{"clip",id},{"right",new_id},{"original",original}};
       list.insert(list.begin()+position+1,std::move(right));
+      split_layout_placements(document,id,new_id,false,f);
     } else if(name=="restore_split") {
       fields(op,f,{"op","clip","right","original"});auto right=str(op.at("right"),f+"/right");
       if(position+1>=list.size() || str(list[position+1].at("id"),f)!=right || str(op.at("original").at("id"),f)!=id)
@@ -293,6 +321,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
         invalid(f,"inverse split must preserve the right outer fade");
       undo=Json::Object{{"op","split"},{"clip",id},{"time",right_clip.at.json()},{"new_clip",right}};
       list[position]=op.at("original");list.erase(list.begin()+position+1);
+      split_layout_placements(document,id,right,true,f);
     } else invalid(f+"/op","expected move, trim, split or generated restore_split");
     auto next=load_sequence(document,project);
     const auto &after=clip(next,id);

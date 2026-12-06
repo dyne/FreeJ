@@ -225,10 +225,11 @@ namespace {
 class EffectSource final : public freej_engine::CompositionSource {
   const Project &p_;
   std::shared_ptr<freej_engine::CompositionSource> source_;
+  const int width_,height_;
   std::vector<std::unique_ptr<FilterInstance>> instances_;
   void initialize() {
     instances_.clear();for(auto &effect:p_.effects) {
-      auto inst=instance(effect.prototype,p_.width,p_.height);
+      auto inst=instance(effect.prototype,width_,height_);
       if(!inst) throw Error("unavailable_capability","/effects","filter construction failed");instances_.push_back(std::move(inst));
     }
   }
@@ -246,7 +247,8 @@ class EffectSource final : public freej_engine::CompositionSource {
     return out;
   }
 public:
-  EffectSource(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source):p_(p),source_(std::move(source)) {initialize();}
+  EffectSource(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source,int width,int height)
+    :p_(p),source_(std::move(source)),width_(width),height_(height) {initialize();}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override {return source_->resolve(r);}
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s) override {return process(r,source_->prepare(r,s),{});}
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s,const freej_engine::Preparation &c) override {
@@ -258,6 +260,11 @@ public:
 };
 }
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &p,std::shared_ptr<freej_engine::CompositionSource> source) {
-  if(p.effects.empty()) return source;return std::make_shared<EffectSource>(p,std::move(source));
+  return effect_source(p,std::move(source),p.width,p.height);
+}
+std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &p,
+    std::shared_ptr<freej_engine::CompositionSource> source,int width,int height) {
+  if(p.effects.empty()) return source;
+  return std::make_shared<EffectSource>(p,std::move(source),width,height);
 }
 }

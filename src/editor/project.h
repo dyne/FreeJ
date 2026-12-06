@@ -24,7 +24,7 @@ struct SequenceBox {
   std::string name;
   double x, y, width, height;
 };
-struct SequenceLayout {
+struct SequenceScene {
   Json boxes;
   std::vector<std::uint32_t> artwork;
   std::vector<std::filesystem::path> inputs;
@@ -37,7 +37,6 @@ struct SequenceClip {
   Rational available_begin, available_end;
   std::vector<FrameStamp> frames;
   std::map<std::string,Automation> controls;
-  std::optional<SequenceBox> box;
   bool lanczos=false;
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
   bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
@@ -55,12 +54,24 @@ struct Title {
   Json metadata;
   std::map<std::string,Automation> controls;
 };
+struct VideoPlacement {
+  std::optional<SequenceBox> box;
+  std::optional<bool> lanczos;
+};
+struct SequenceLayout {
+  std::string id;
+  int width=0, height=0;
+  std::shared_ptr<const SequenceScene> scene;
+  std::map<std::string,VideoPlacement> placements;
+  std::vector<Title> titles;
+  const VideoPlacement &placement(const SequenceClip &clip) const;
+};
 struct Project {
   bool sequence=false;
-  std::shared_ptr<const SequenceLayout> layout_scene;
+  std::vector<SequenceLayout> layouts;
+  std::size_t default_layout=0;
   int audio_channels=0;
   std::vector<SequenceClip> clips;
-  std::vector<Title> titles;
   std::vector<Effect> effects;
   std::vector<AudioTrack> audio_tracks;
   double master_gain=1;
@@ -73,6 +84,7 @@ struct Project {
   Rational cadence, begin, finish, audio_origin;
   std::string asset_id, clip_id;
   std::filesystem::path project_path;
+  const SequenceLayout &layout() const { return layouts[default_layout]; }
   Json report() const;
   std::int64_t output_count() const;
   std::int64_t sample_at(Rational elapsed) const;
@@ -83,9 +95,10 @@ struct Project {
 Project load_project(const std::filesystem::path &path);
 Json read_project_document(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path);
-void load_titles(Project &project);
-Json title_report(const Project &project);
-Json title_explain(const Project &project,Rational time);
+void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
+    std::size_t &total_pixels);
+Json title_report(const SequenceLayout &layout);
+Json title_explain(const SequenceLayout &layout,Rational time);
 Json import_srt(const std::filesystem::path &path);
 Json edit_capabilities();
 void load_effects(Project &project);
