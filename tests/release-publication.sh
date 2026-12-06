@@ -50,6 +50,7 @@ freej/.agents/skills/freej-edit/references/drawing.md
 freej/.agents/skills/freej-edit/references/scripting.md
 freej/.agents/skills/freej-edit/references/timeline.md
 freej/.agents/skills/freej-edit/scripts/design_text.js
+freej/.agents/skills/freej-edit/scripts/fingerprint-show.js
 freej/.agents/skills/freej-edit/scripts/freej_edit.py
 freej/.agents/skills/freej-edit/scripts/hatch-study.js
 freej/.agents/skills/freej-edit/scripts/start_sequence.py

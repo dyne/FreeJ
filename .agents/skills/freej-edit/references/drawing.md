@@ -1,5 +1,8 @@
 # Direct a drawing in FreeJ
 
+Run the [installed fingerprint show](#play-the-installed-fingerprint-show)
+to reveal a whorl and slip one ink plate over a moving picture.
+
 Start with one visible action. In this study a dark crease leads the eye
 through a folded strip of paper. Short, parallel marks build its shadow.
 A rust-colored impression slips below the crease for one beat, then the
@@ -164,3 +167,75 @@ For **“make the beat bolder”**, start from the original settings and
 change only `accentOffset` from 2 to 6. During the accent cue, look for
 more separation between the two impressions. Check the same resting
 alignment after the cue.
+
+## Play the installed fingerprint show
+
+The whorl grows from the inside out. A gold tip follows the active ridge,
+then disappears when the print is complete. Two rust ridges show through
+in register. At the accent, the rust plate slips sideways and the dark
+plate holds. Both use the same seeded paths wherever the plates overprint.
+
+Set `SKILL` to the absolute path of your installed skill, as for the hatch
+study above. For an extracted static release, use its `bin` on PATH and its
+bundled skill. Replace `/absolute/path/to/freej` with the extracted directory.
+
+```sh
+export PATH="/absolute/path/to/freej/bin:$PATH"
+SKILL="/absolute/path/to/freej/.agents/skills/freej-edit"
+work=$(mktemp -d)
+cd "$work"
+SDL_VIDEODRIVER=dummy freej -c -D 1 -s 640x360 -j "$SKILL/scripts/fingerprint-show.js"
+```
+
+The scripted score prints `Fingerprint show rendered 80 frames` and exits
+with status 1 when the startup script calls `quit()`. Leave out
+`SDL_VIDEODRIVER=dummy` to see the window. Change `-s` to `360x640` for
+portrait.
+
+To play the same drawing with the keyboard, run this from your working
+directory with `SKILL` and PATH set as above:
+
+```sh
+sed 's/^const live = false;$/const live = true;/' \
+    "$SKILL/scripts/fingerprint-show.js" > fingerprint-live.js
+freej -c -D 1 -s 640x360 -j "$PWD/fingerprint-live.js"
+```
+
+Focus the FreeJ window. Left and Right scrub backward and forward in
+5% steps. Home clears the whorl and End shows all its ridges. Hold J to
+slip the rust plate left, or L to slip it right. Release to bring that plate
+back into register. These keys work at any reveal position. Esc ends
+the show.
+
+### Score at 24 fps
+
+| Frames | Subject and action | Layer movement | Performer control | Reduced motion |
+|---|---|---|---|---|
+| 0–6 | Hold on open paper | Paper drifts behind the fixed view | Home | Hold the complete registered print |
+| 7–38 | Trace from the core outward. Frame 22 is the half reveal | Only the active ridge grows over the paper | Left / Right scrub | Hold the complete registered print |
+| 39–45 | Hold the completed silhouette | Paper drifts | End | Hold the complete registered print |
+| 46–54 | Slip the rust impression. Frame 50 is peak displacement | Rust plate moves right and returns | Hold J or L | Hold both plates in register |
+| 55–79 | Rest on the complete print | Paper drifts | Release J or L | Hold the complete registered print |
+
+| Direction | Decision | FreeJ action |
+|---|---|---|
+| shape | Lead with the whorl as it opens outward | Follow `reveal` from 0 to 1. Look for the inner ridges before the outer outline reads. |
+| extract | Keep the mark order and ink roles repeatable | Keep `seed` and `palette` fixed when comparing two takes at equal control values. Change `seed` to vary the edges and gaps. |
+| colorize | Give the outline to the dark ink and reserve rust for the second impression | Edit `palette.key` or `palette.accent` in packed `0xRRGGBBAA` form. Check the two rust ridges at rest and the exposed warm edges during the slip. |
+| animate | Put the accent after the reveal | `fingerprintCue` drives `reveal` and signed `displacement` independently. The keyboard uses those same controls. |
+| quieter / bolder | Decide how far the second impression should slip | Set `accentPixels` to 3 for a quieter beat or 12 for a bolder one. Compare frame 50 with the default 9. The script rounds the setting to whole pixels and caps it at 16 pixels or 4% of the shorter viewport side, rounded down, whichever is smaller. |
+| layout / adapt | Keep air around the whorl and preserve its shape | Run at 640×360 and 360×640. The shorter side sets the scale and the portrait center sits slightly above mid-frame. Check the outermost ridges and surrounding footage. |
+| critique / polish | Compare the opening, tip, slip and rest | Run the score with the window open and watch the cue at each stage. Use the live keys to hold a pose for closer inspection. Set `reducedMotion` to `true` for a registered print over still paper. |
+
+To substitute footage, copy the script and set `moviePath` to the absolute
+path of a local movie, such as `"/home/artist/river.mov"`. Launch your copy
+with either command above. FreeJ places the movie with a centered cover crop
+under the `SRCALPHA` drawing layer. Look for contrasting ink over the
+busiest part of the clip. The reduced-motion setting stills the generated paper
+and holds the ink plates in register. A selected movie keeps playing.
+
+Each drawing clears the transparent overlay once inside `draw()`. Both
+plates and the tip publish together. `stroke(..., {end, offset, color})`
+uses the measured ridge prefix, and `pointAt(end)` places the tip at its
+endpoint. For replay, keep reveal and displacement with the frame. The
+overlay can then be drawn from any saved controls, in any order.
