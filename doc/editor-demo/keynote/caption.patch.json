@@ -1,0 +1,10 @@
+{
+  "format": "freej-edit-patch",
+  "version": 1,
+  "expected_revision": 3,
+  "operations": [
+    {"op": "set_caption", "attachment": "keynote-captions",
+      "sha256": "d35b06424e8bcebd12e8ad92dec7eb09155fccd1e16d368fdd19403ffc59e589",
+      "cue": "srt-1", "text": "BIP SHRINCS and BIP SHRINCS.", "hidden": false}
+  ]
+}

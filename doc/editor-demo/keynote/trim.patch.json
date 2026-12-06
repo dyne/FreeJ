@@ -1,0 +1,11 @@
+{
+  "format": "freej-edit-patch",
+  "version": 1,
+  "expected_revision": 1,
+  "operations": [
+    {"op": "trim", "clip": "Slide",
+      "range": {"unit": "time", "start": {"num": 5762, "den": 1}, "end": {"num": 28867, "den": 5}}},
+    {"op": "trim", "clip": "Speech",
+      "range": {"unit": "time", "start": {"num": 5762, "den": 1}, "end": {"num": 28867, "den": 5}}}
+  ]
+}

@@ -1,33 +1,199 @@
-"""Check embedded contracts and create a real sequence with the shipped skill."""
+"""Exercise the published native recipe, embedded contracts and Python starter."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 repo = Path(__file__).resolve().parents[2]
-scripts = repo / ".agents/skills/freej-edit/scripts"
+source_skill = repo / ".agents/skills/freej-edit"
+scripts = source_skill / "scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(scripts))
 from freej_edit import EditError, edit
+from keynote_fixture import create
 
-cli = Path(sys.argv[1]).resolve()
-os.environ["FREEJ_BIN"] = str(cli)
-schemas = {p.name.removeprefix("editor-").removesuffix(".schema.json"): json.loads(p.read_bytes()) for p in (repo/"doc").glob("editor-*.schema.json")}
-assert set(edit("schema")["names"]) == set(schemas)
-for name, original in schemas.items():
-    assert edit("schema", name)["schema"] == original, name
-try:
-    edit("schema", "missing")
-except EditError as error:
-    assert error.returncode == 2 and error.report["error"]["field"] == "/name"
-else:
-    raise AssertionError("unknown schema accepted")
 
-media = repo / "doc/editor-demo"
-with tempfile.TemporaryDirectory(prefix="FreeJ skill ") as directory:
-    project = Path(directory) / "new edit.json"
+def check_skill_tree(skill, allowed_root):
+    entry = skill / "SKILL.md"
+    _, meta, body = entry.read_text().split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in meta.splitlines())
+    assert fields["name"] == skill.name == "freej-edit"
+    assert "FreeJ sequences" in fields["description"] and len(fields["description"]) < 200
+    assert body.index("freej edit play") < body.index("freej edit preview") < body.index("JavaScript host")
+    guide = skill / "guide/editor.md"
+    for doc in [entry, guide, *sorted((skill / "references").glob("*.md"))]:
+        for link in re.findall(r"\]\(([^ )]+)\)", doc.read_text()):
+            url = urlsplit(link)
+            if url.scheme:
+                continue
+            target = doc.parent / url.path if url.path else doc
+            assert target.exists() and target.resolve().is_relative_to(allowed_root), (doc, target)
+            if url.fragment:
+                headings = re.findall(r"^#+ (.+)$", target.read_text(), re.MULTILINE)
+                anchors = {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+                assert url.fragment in anchors, (doc, target, url.fragment)
+    templates = skill / "guide/editor-demo/keynote"
+    for name in ("project.json", "portrait.json", "trim.patch.json", "caption.patch.json"):
+        assert (templates / name).resolve().is_relative_to(allowed_root)
+        json.loads((templates / name).read_bytes())
+    for name in ("design_text.js", "freej_edit.py", "start_sequence.py"):
+        assert (skill / "scripts" / name).is_file()
+    return guide
+
+
+def fileset(directory):
+    return {path.relative_to(directory): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in directory.rglob("*") if path.is_file()}
+
+
+def check_native_recipe(cli, skill, guide, root):
+    walkthrough = guide.read_text().split("### Assemble and revise the keynote\n", 1)[1]
+    walkthrough = walkthrough.split("### Playback controls\n", 1)[0]
+    fenced = re.findall(r"```sh\n(.*?)\n```", walkthrough, re.DOTALL)
+    generation, setup, *steps = fenced
+    assert 'tests/editor/keynote_fixture.py "Keynote source" --portrait' in generation
+    raw = root / "Keynote source"
+    create(raw, portrait=True)
+    assets_before = fileset(raw)
+    subprocess.run(["/bin/sh", "-ec", setup], cwd=root,
+                   env=dict(os.environ, SKILL=str(skill)), check=True, timeout=15)
+    work = root / "Keynote edit"
+    project = work / "project.json"
+    source = work / "source"
+    source_before = fileset(source)
+    assert set(source_before) == set(map(Path, (
+        "keynote.mkv", "slide.mkv", "DejaVuSans.ttf", "glossary.srt",
+        "portrait-layout/upper.png", "portrait-layout/lower.png")))
+    assert all(assets_before[name] == value for name, value in source_before.items())
+    outputs_before = fileset(work)
+    only_cli = root / "runtime"
+    only_cli.mkdir()
+    (only_cli / "freej").symlink_to(cli)
+    env = dict(os.environ, PATH=str(only_cli), SDL_VIDEO_DRIVER="invalid-for-headless-test")
+    assert shutil.which("freej", path=env["PATH"]) and not shutil.which("ffmpeg", path=env["PATH"])
+    help_lines = subprocess.check_output(["freej", "edit", "--help"], cwd=work, env=env, text=True)
+    native_help = {}
+    for line in help_lines.splitlines():
+        match = re.search(r"freej edit (\S+)(.*)", line)
+        if match:
+            name, usage = match.groups()
+            native_help.setdefault(name, set()).update(re.findall(r"--[a-z-]+", usage))
+    documentation = (skill / "SKILL.md").read_text().split("## JSON results and patch recovery", 1)[1]
+    for name in native_help:
+        assert f"`{name}`" in documentation, name
+        assert ("--json" in native_help[name]) == (name != "play"), name
+
+    def call(command, *, error=None):
+        result = subprocess.run(command, cwd=work, env=env, capture_output=True, timeout=30)
+        if command[-1] == "--help":
+            assert result.returncode == 0
+            return None
+        report = json.loads(result.stdout)
+        if error:
+            assert result.returncode != 0 and report["error"]["code"] == error, report
+        else:
+            assert result.returncode == 0 and report["ok"], (command, report, result.stderr)
+        return report
+
+    reports = {}
+    play = []
+    for phase in steps:
+        for line in phase.splitlines():
+            command = shlex.split(line)
+            verb = command[2]
+            if verb == "--help":
+                call(command)
+                continue
+            assert {flag for flag in command[3:] if flag.startswith("--")} <= native_help[verb], command
+            if verb == "play":
+                play.append(command[3:])
+            else:
+                reports.setdefault(verb, []).append(call(command))
+        if len(play) == 1:
+            document = json.loads(project.read_bytes())
+            assert document["revision"] == 2
+            document["layouts"][1]["title_placements"][0]["y"] = 1530
+            document["revision"] = 3
+            project.write_text(json.dumps(document) + "\n")
+            scene = work / "portrait.json"
+            layout = json.loads(scene.read_bytes())
+            next(node for node in layout["root"]["children"]
+                 if node["id"] == "caption-region")["overlay"]["y"] = 1400
+            scene.write_text(json.dumps(layout) + "\n")
+    assert play == [
+        ["project.json", "--layout", "Landscape", "--start", "00:00:03", "--pause-at", "00:00:13"],
+        ["project.json", "--layout", "Portrait", "--start", "00:00:03", "--pause-at", "00:00:03"],
+        ["project.json", "--layout", "Portrait", "--start", "00:00:13", "--pause-at", "00:00:13"],
+    ]
+    assert [r["project"]["revision"] for r in reports["validate"]] == [1, 3]
+    assert reports["capabilities"][0]["delivery"]["reference"]["available"]
+    recording, slide = reports["probe"]
+    assert [(s["index"], s["type"]) for s in recording["streams"]] == [(0, "video"), (1, "audio")]
+    assert [(s["index"], s["type"]) for s in slide["streams"]] == [(0, "video")]
+    assert reports["import-srt"][0]["source_sha256"] == source_before[Path("glossary.srt")]
+    assert "stage" in reports["layout"][0]["boxes"]
+    assert [r["revision"] for r in reports["patch"]] == [2, 2, 4, 4]
+    assert [r["applied"] for r in reports["patch"]] == [False, True, False, True]
+    assert reports["patch"][1]["resolved"]["duration"] == {"num": 82, "den": 5}
+    old_layouts, new_layouts = [r["resolved"]["layouts"] for r in reports["validate"]]
+    assert [entry["id"] for entry in new_layouts] == ["Landscape", "Portrait"]
+    assert old_layouts[0] == new_layouts[0]
+    assert new_layouts[1]["video"][0]["destination"]["box"] == "stage"
+    assert new_layouts[1]["titles"][0]["painted_bounds"]["y"] > 1530
+    assert new_layouts[1]["subtitle_style"]["safe_area"]["y"] == 1450
+    caption = reports["explain"][-1]["subtitles"][0]
+    assert caption["cue"]["begin"] == {"num": 5770, "den": 1}
+    assert caption["cue"]["id"] == "srt-1"
+    assert caption["caption"]["text"] == "BIP SHRINCS and BIP SHRINCS."
+    assert set(fileset(work)) == set(outputs_before) | {Path(".project.json.freej-lock")}
+
+    revision_four = project.read_bytes()
+    call(["freej", "edit", "patch", project.name, "--patch", "caption.patch.json", "--json"],
+         error="stale_revision")
+    assert project.read_bytes() == revision_four
+    assert fileset(source) == source_before
+    validation = call(["freej", "edit", "validate", project.name, "--json"])
+    suggestions = call(["freej", "edit", "suggest-captions", project.name,
+                        "--attachment", "keynote-captions", "--json"])
+    assert validation["project"]["revision"] == suggestions["expected_revision"] == 4
+    next_cue = next(entry for entry in suggestions["suggestions"] if entry["cue"]["id"] == "srt-2")
+    (work / "reviewed.patch.json").write_text(json.dumps({
+        "format": "freej-edit-patch", "version": 1, "expected_revision": suggestions["expected_revision"],
+        "operations": [next_cue["operation"]],
+    }))
+    retry = ["freej", "edit", "patch", project.name, "--patch", "reviewed.patch.json", "--json"]
+    assert call([*retry, "--dry-run"])["applied"] is False
+    assert project.read_bytes() == revision_four
+    assert call(retry)["revision"] == 5
+    assert fileset(source) == source_before and fileset(raw) == assets_before
+    print("Native recipe, layout and caption observations, and stale-revision recovery passed")
+
+def check_embedded_schemas():
+    schemas = {
+        path.name.removeprefix("editor-").removesuffix(".schema.json"): json.loads(path.read_bytes())
+        for path in (repo / "doc").glob("editor-*.schema.json")
+    }
+    assert set(edit("schema")["names"]) == set(schemas)
+    for name, original in schemas.items():
+        assert edit("schema", name)["schema"] == original, name
+    try:
+        edit("schema", "missing")
+    except EditError as error:
+        assert error.returncode == 2 and error.report["error"]["field"] == "/name"
+    else:
+        raise AssertionError("unknown schema accepted")
+
+
+def check_python_starter(directory):
+    media = repo / "doc/editor-demo"
+    project = directory / "new edit.json"
     command = [sys.executable, "-B", str(scripts/"start_sequence.py"), str(project),
                "--video", str(media/"interview.mov"), "--audio", str(media/"river-bed.wav"),
                "--duration", "1/2", "--size", "80", "64"]
@@ -37,7 +203,7 @@ with tempfile.TemporaryDirectory(prefix="FreeJ skill ") as directory:
     assert subprocess.run(command, capture_output=True).returncode != 0
     assert project.read_bytes() == original
     for kind, asset in (("video", "interview.mov"), ("audio", "river-bed.wav")):
-        single = Path(directory) / f"{kind}.json"
+        single = directory / f"{kind}.json"
         starter = [sys.executable, "-B", str(scripts/"start_sequence.py"), str(single),
                    f"--{kind}", str(media/asset), "--duration", "1/2"]
         subprocess.run(starter, check=True)
@@ -52,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix="FreeJ skill ") as directory:
                 delivery = single.with_suffix(".webm")
                 edit("render", single, "--preset", "webm-sdr", "-o", delivery)
                 assert edit("verify", single, delivery, "--target", "technical")["ok"]
-    invalid = Path(directory) / "invalid.json"
+    invalid = directory / "invalid.json"
     failure = subprocess.run([sys.executable, "-B", str(scripts/"start_sequence.py"), str(invalid),
                               "--video", str(media/"interview.mov"), "--video-stream", "99",
                               "--duration", "1/2"], capture_output=True)
@@ -61,3 +227,14 @@ with tempfile.TemporaryDirectory(prefix="FreeJ skill ") as directory:
     output = project.with_suffix(".mkv")
     edit("render", project, "-o", output)
     assert edit("verify", project, output, "--target", "technical")["ok"]
+
+
+if __name__ == "__main__":
+    cli = Path(sys.argv[1]).resolve()
+    os.environ["FREEJ_BIN"] = str(cli)
+    guide = check_skill_tree(source_skill, repo)
+    check_embedded_schemas()
+    with tempfile.TemporaryDirectory(prefix="FreeJ skill ") as directory:
+        root = Path(directory)
+        check_python_starter(root)
+        check_native_recipe(cli, source_skill, guide, root)

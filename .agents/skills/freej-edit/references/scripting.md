@@ -9,7 +9,7 @@ export PYTHONPATH="$SKILL/scripts${PYTHONPATH:+:$PYTHONPATH}"
 python3 -c 'from freej_edit import edit; print(edit("capabilities")["profile"])'
 ```
 
-Use `edit(command, *args, binary=..., cwd=...)` for editor commands that accept `--json`. Pass arguments as separate strings or paths. The helper supplies `--json` and returns the parsed success object. Catch EditError to inspect report["error"] and returncode. Keep large analyze/validate reports on disk and extract the fields needed for the decision. For interactive review, open the saved project with `freej edit play PROJECT`.
+Use `edit(command, *args, binary=..., cwd=...)` for [editor commands that accept JSON](../SKILL.md#json-results-and-patch-recovery). Pass arguments as separate strings or paths. The helper supplies `--json` and returns the parsed success object. Catch `EditError` to inspect `report["error"]` and `returncode`. Keep large analyze and validate reports on disk and extract the fields needed for the decision. Launch `freej edit play PROJECT` directly for interactive review. Its window and timing output do not provide the JSON response that the helper expects.
 
 For a custom edit, compute rational times with Python fractions.Fraction, generate a fresh sequence or patch as JSON, validate it, audition a representative interval and render. A score, MIDI event list, external transcript or a hand-authored beat grid can supply time/value pairs. Convert each time to project seconds, order and deduplicate keys, and apply the parameter domain from capabilities. Use imported word alignments with matching media digest and stream for protected cuts. The editor consumes the resulting data. External project scripts execute under the caller's interpreter.
 

@@ -1,0 +1,16 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "root": {
+    "id": "frame",
+    "children": [
+      {"id": "upper", "height": 620, "image": "source/portrait-layout/upper.png", "imageFit": "contain"},
+      {"id": "stage", "width": 1080, "height": 608},
+      {"id": "lower", "height": 692, "image": "source/portrait-layout/lower.png", "imageFit": "contain"},
+      {
+        "id": "caption-region", "width": 1080, "height": 520,
+        "overlay": {"anchor": "top-left", "x": 0, "y": 1040, "z": 1}
+      }
+    ]
+  }
+}

@@ -31,38 +31,143 @@ and plays the master PCM mix through the default audio device. The device's
 consumption of the queued samples drives the picture clock. Silent sequences
 use a monotonic clock. Playback reads the source media directly.
 
-From the source checkout, generate the keynote fixture in a new directory.
-The fixture uses the bundled illustrated interview and its synthetic speech.
-Use `--portrait` to also generate a marked slide, its frame artwork and both
-revisions of the framed portrait. It creates `layouts.json` and
-`subtitle-layouts.json` with Landscape and Portrait views of one cut.
-`glossary-layouts.json` uses that cut with a transcript for terminology review.
+### Assemble and revise the keynote
+
+Start with raw inputs from the synthetic fixture or the same files from
+another editor. To make the fixture from a source checkout, run the following
+once. Generation uses Python and FFmpeg with `drawtext`. The edit starts with
+the raw files listed below. The fixture's generated project files are optional
+references.
 
 ```sh
-python3 tests/editor/keynote_fixture.py keynote-review --portrait
-freej edit play keynote-review/opening.json --start 00:00:03 --pause-at 00:00:13 --timings
-freej edit play keynote-review/revised.json --start 00:00:03
-freej edit play keynote-review/portrait.json --start 00:00:03 --pause-at 00:00:13 --timings
-freej edit play keynote-review/portrait-revised.json --start 00:00:03
-freej edit play keynote-review/layouts.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
-freej edit play keynote-review/subtitle-layouts.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
+python3 tests/editor/keynote_fixture.py "Keynote source" --portrait
 ```
 
-Generation uses Python and FFmpeg with `drawtext`. Playback uses FreeJ and the
-local files beside the saved project. The Portrait project fits the entire
-slide in the named `stage` box and keeps the lower artwork clear for captions.
-Use the revised project to review the same cut with the title moved down.
-In `layouts.json`, click **Switch layout**, press L, or press Tab and Enter
-to alternate between Landscape and Portrait. The active layout appears above
-the Sequence and Source times below the picture. During speech the picture
-changes at the current playhead while the same device plays the master mix.
-At a pause the same frame and source time stay selected across both pictures.
+Set `SKILL` to the directory containing the `freej-edit` skill's `SKILL.md`.
+Its `guide/editor-demo/keynote` directory contains the project, scene and
+patch templates. In a checkout they are also at `doc/editor-demo/keynote`.
+With the raw files in `Keynote source`, set up a new edit directory.
 
-The opening title lasts five seconds. At the cut the recording starts at
-`01:36:02`. The footer lists the project name, Sequence and Source below the
-picture. At the requested pause it shows Sequence `00:00:13.000` and Source
-`01:36:10.000`. Title-only intervals show `--` for Source. Press Left at the
-pause to revisit Sequence `00:00:08.000` and Source `01:36:05.000`.
+```sh
+KEYNOTE_TEMPLATE="$SKILL/guide/editor-demo/keynote"
+mkdir -p "Keynote edit/source/portrait-layout"
+cp "$KEYNOTE_TEMPLATE/"*.json "Keynote edit/"
+cp "Keynote source/keynote.mkv" "Keynote source/slide.mkv" \
+  "Keynote source/DejaVuSans.ttf" "Keynote source/glossary.srt" "Keynote edit/source/"
+cp "Keynote source/portrait-layout/upper.png" "Keynote source/portrait-layout/lower.png" \
+  "Keynote edit/source/portrait-layout/"
+cd "Keynote edit"
+```
+
+The file layout is:
+
+```text
+Keynote edit/
+  project.json
+  portrait.json
+  trim.patch.json
+  caption.patch.json
+  source/
+    keynote.mkv
+    slide.mkv
+    DejaVuSans.ttf
+    glossary.srt
+    portrait-layout/
+      upper.png
+      lower.png
+```
+
+Run the following commands from `Keynote edit`. FreeJ reads paths in the
+project relative to `project.json` and artwork paths relative to
+`portrait.json`. Use a text editor to change the JSON files.
+
+```sh
+freej edit --help
+freej edit capabilities --json
+freej edit schema --json
+freej edit schema sequence --json
+freej edit schema patch --json
+freej edit probe source/keynote.mkv --json
+freej edit probe source/slide.mkv --json
+freej edit import-srt source/glossary.srt --json
+freej edit layout portrait.json --json
+freej edit validate project.json --json
+```
+
+Check the probe for audio stream 1 in the recording and video stream 0 in
+the marked slide. Set `assets[].path` and `clips[].stream` for different
+inputs. Each clip's `range` chooses a half-open interval on the Source clock
+and its `at` sets its placement on the Sequence clock. Both start at source
+5762 seconds and sequence 5 seconds. The `subtitle_attachments` entry binds
+the SRT to the marked slide and its stream. For a different SRT, copy
+`source_sha256` from the import report and use the new path and digest in the
+attachment. Supply a font path and SHA-256 for each title or role using it.
+
+Dry-run and apply the trim patch to save revision 2. It ends both clips at
+source 5773.4, so the sequence ends at 16.4 seconds and clips the last cue.
+For a different cut, edit the `trim` ranges or add a `move` operation with
+the desired absolute `at` time. Then inspect frame 325, at 13 seconds.
+
+```sh
+freej edit patch project.json --patch trim.patch.json --dry-run --json
+freej edit patch project.json --patch trim.patch.json --json
+freej edit explain project.json --frame 325 --json
+freej edit play project.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
+```
+
+At the pause, use **Switch layout** or L to inspect the same frame in Portrait.
+Portrait fits the whole slide into the named `stage` box and uses Lanczos
+sampling. The first caption appears over the slide in the starting design.
+The layout name is above the Sequence and Source times. Source reads
+`01:36:10.000` at sequence `00:00:13.000` and `--` during the title.
+
+Close the player. In `project.json` change the Portrait entry's
+`title_placements` value for `opening` from `"y": 135` to `"y": 1530`.
+Increment `revision` from 2 to 3 and save. Edit `titles[0].transform` for the
+shared title position or `titles[0]` for its text and type styling. Portrait's
+per-layout position takes precedence. Change `portrait.json`'s
+`caption-region` overlay `y` to 1400 to move the captions below the slide.
+Set the caption's type size, measure and safe margins in
+`design.roles.caption`. Set dialogue level and limiting on `tracks[].mix`
+for `sound`, and the fades on the `Speech` clip. Increment the project
+revision when saving further manual changes, including scene changes.
+
+```sh
+freej edit validate project.json --json
+freej edit explain project.json --frame 75 --json
+freej edit play project.json --layout Portrait --start 00:00:03 --pause-at 00:00:03
+```
+
+In the reopened Portrait view the title is near the bottom. Switch to
+Landscape to see its earlier position. `validate` reports both placements
+under `resolved.layouts`. `explain` uses the project's default layout.
+
+Close the player. Run the glossary review and apply the supplied patch for
+the first suggestion. The patch expects revision 3 and produces revision 4.
+For additional corrections, save selected `operation` objects from the
+suggestions into a patch with the report's `expected_revision`. The original
+SRT stays intact. If `patch` returns `stale_revision`, the project and source
+files retain their bytes. Run `validate` and `suggest-captions` against the
+current project, check each selection against the current cue, and dry-run
+the updated patch before applying it.
+
+```sh
+freej edit suggest-captions project.json --attachment keynote-captions --json
+freej edit patch project.json --patch caption.patch.json --dry-run --json
+freej edit patch project.json --patch caption.patch.json --json
+freej edit explain project.json --frame 325 --json
+freej edit play project.json --layout Portrait --start 00:00:13 --pause-at 00:00:13
+```
+
+Read “BIP SHRINCS and BIP SHRINCS.” at the pause and switch to Landscape to
+see the same frame without captions. The working edit consists of the
+saved JSON files and source assets. Playback needs only FreeJ and the local
+files and creates no intermediate movie.
+
+### Playback controls
+
+Press Left at the 13-second pause to revisit Sequence `00:00:08.000`
+and Source `01:36:05.000`.
 
 | Key | Action |
 | --- | --- |
@@ -91,8 +196,8 @@ the arrow keys stay with the text field. The confirmation shows the note ID
 and the revision you were watching.
 
 ```sh
-freej edit notes keynote-review/subtitle-layouts.json --json
-freej edit note keynote-review/subtitle-layouts.json --id note-1 --json
+freej edit notes project.json --json
+freej edit note project.json --id note-1 --json
 ```
 
 FreeJ writes a UTF-8 JSON sidecar named `PROJECT.notes.json` beside the
@@ -129,8 +234,8 @@ approval**. Escape cancels. An approval refers to the loaded sequence and
 layout, even if another editor has since saved a newer revision.
 
 ```sh
-freej edit play keynote-review/subtitle-layouts.json --layout Portrait --start 00:00:13 --pause-at 00:00:13
-freej edit review-status keynote-review/subtitle-layouts.json --json
+freej edit play project.json --layout Portrait --start 00:00:13 --pause-at 00:00:13
+freej edit review-status project.json --json
 ```
 
 In the status response, each layout has a `status` of `approved`, `pending` or
@@ -145,6 +250,48 @@ On the first approval, FreeJ upgrades the sidecar from version 1 to version
 2 and preserves its notes. Each approval stores a local ID, sequence and
 layout IDs, the loaded revision, `watched_sha256` and the UTC `approved_at`
 time. Confirming the same watched layout again returns the original record.
+
+### Hand off a reviewed revision
+
+At the Landscape pause in the keynote walkthrough, switch to Portrait and
+leave the note “move caption down.” The note belongs to revision 2, frame 325,
+Sequence `00:00:13.000`, Source `01:36:10.000`. Share the edit directory
+with its project, scene, source files and `project.json.notes.json` sidecar.
+Keep the asset paths relative when copying the folder to another machine.
+
+The receiving editor moves the `caption-region` below the slide and saves
+the title placement and first caption correction from the walkthrough. To
+return to the original note on the current revision, run:
+
+```sh
+freej edit play project.json --note note-1
+```
+
+Confirm the remapped Portrait frame and compare the old and current
+revisions shown in the window. Choose **Approve layout**, then **Confirm
+approval**. Query the saved status:
+
+```sh
+freej edit review-status project.json --json
+```
+
+| Observation | Short fixture example |
+| --- | --- |
+| Baseline in the note | `revision.number: 2`, project SHA-256 `66da2f97d07eb2c1c5b509b7f037844ea83c5b795bc0043617faa8a10c56c386` |
+| Reopened edit | `revision.number: 4`, project SHA-256 `dc47cb2b5968c1fb0e6623924f0cc41efa210e699650bdec98ec8b6b0db3ce45` |
+| Approval | `approval-1` for Portrait in revision 4. Landscape is pending. |
+| History after another edit | Save revision 5, then query again. Portrait is pending and `earlier_approval_ids` contains `approval-1`. |
+
+Compare the `watched_sha256` for the layout with the approval's value. That
+digest also reflects the inputs used for the watched layout. Keep the saved
+sidecar when a later edit needs new approval.
+
+The repeatable short test is `edit-keynote-handoff` in CTest. Its optional
+`--output` directory retains the two project revisions, screenshots, note
+and approval status, PCM comparison and final-frame checks. Use the
+[long-form profile](#measure-long-form-review) to measure startup and seeking.
+
+### Measure long-form review
 
 To profile a 30:02.6 sequence, generate the long fixture and run the window
 test against a Release build. The 29:57.6 recording starts at Source
@@ -161,6 +308,14 @@ python3 tests/editor/test_play_long.py /path/to/freej --fixture keynote-long --r
 displayed Sequence and Source endpoints. Each group starts with an advisory
 eviction of the recording's pages and two runs that preread the recording.
 When available, `fincore` measures resident media bytes before launch.
+Use that observation to label candidate runs. If residency is unavailable,
+record the eviction request and leave cold-cache residency unverified. Report
+startup and five-second Left-key seek latencies separately. The player timings
+attribute work such as validation, index, audio and hashing; some stages are
+nested. The tester records launch-to-window and keypress-to-window latency
+from the host clock and per-process peak RSS. Report the recording's actual
+size and the mixer, source window, decoder block and reader cache PCM counters
+with the timing measurements.
 Use `--baseline` for the older player whose live mix exceeds the tap budget.
 
 In the original Release static measurement, the playing title never appeared.
@@ -201,11 +356,11 @@ comparison through a switch.
 
 ## Agent and scripting entry points
 
-Use the [FreeJ edit skill](../.agents/skills/freej-edit/SKILL.md) to create a
-sequence from local media, automate effects and audition cuts. The static release
-includes it in `.agents/skills/freej-edit` inside the extracted directory.
-To use it in another agent workspace, copy the complete skill folder into
-that workspace’s skills directory and put the FreeJ binary on PATH.
+Use the `freej-edit` skill to create a sequence from local media, automate
+effects and audition cuts. The checkout and static release include it under
+`.agents/skills/freej-edit`.
+To use it in another agent workspace, copy the complete skill folder from
+an installation or a static release and put the FreeJ binary on PATH.
 A normal installation places it in `share/doc/freej/skills/freej-edit`.
 
 Run `freej edit schema --json` to list the built-in contract names or
@@ -217,8 +372,9 @@ preserves structured errors for caller-side recovery.
 
 ## Shareable SDR delivery
 
-The installed `editor/demo` directory contains a two-revision interview
-recipe, its media and a compact CLI reference. [River at dawn](editor-demo/README.md)
+The installed `editor/demo` directory contains the River at dawn interview
+recipe, its media and a compact CLI reference. The same files are in
+`doc/editor-demo` in the checkout and `examples/interview` in a static release.
 
 The Linux compatibility package provides `webm-sdr`, an 8-bit VP9 4:2:0 and
 48 kHz Opus preset. Run `freej edit capabilities --json` to see the loaded
@@ -1255,8 +1411,8 @@ middle point. The transform x/y values offset the result. Unanchored titles
 keep absolute placement. Numeric clip and effect controls also accept
 `ease-in-out` interpolation, with progress given by `t*t*(3-2*t)` between keys.
 
-The [two-format interview](editor-demo/design_study.py) renders, verifies and
-samples landscape and portrait deliveries from the same roles and audio signal.
+Run `design_study.py` from the River at dawn example to render, verify and
+sample landscape and portrait deliveries from the same roles and audio signal.
 
 ## Composing text and images with Clay
 
@@ -1272,8 +1428,8 @@ source images. The zlib license is distributed with FreeJ.
 Use `freej edit schema layout --json` for the node contract. Text and image
 paths in a saved scene resolve beside the JSON. In a live script they resolve
 against the working directory. For complete portrait and landscape scripts,
-see the [archive layout templates](editor-demo/layouts/README.md). In a release,
-run the show from `examples/layouts`.
+see `doc/editor-demo/layouts` in a checkout, `share/doc/freej/editor/layouts`
+in a normal installation, or `examples/layouts` in a static release.
 
 To arrange existing live layers, call `measure_layout(scene)` and pass a named
 box from its `boxes` result to any attached visual layer's `place(box, fit)`.
@@ -1281,4 +1437,4 @@ The SDL and software viewports fit the current filtered frame on each draw.
 The default is `contain`. Select `cover` for a center crop or `stretch` for an
 exact fill. A zero-size box hides the picture. The viewport's usual layer
 order determines overlap. `place(null)` releases the slot. Apply new boxes
-after a viewport resize. See the [live inset example](editor-demo/layouts/live-layout.js).
+after a viewport resize. See `live-layout.js` in the layout examples.
