@@ -1,5 +1,6 @@
 #include "render.h"
 #include "analysis.h"
+#include "title_design.h"
 #include "../include/text_layout.h"
 #include <config.h>
 #include <algorithm>
@@ -58,6 +59,10 @@ Json bounds(int l,int t,int r,int b) {
 }
 
 void load_titles(Project &p) {
+  const Json empty_design = Json::Object{};
+  const Json &design = p.document.has("design") ? p.document.at("design") : empty_design;
+  validate_design(design);
+  const char *format = p.width == p.height ? "square" : (p.width > p.height ? "landscape" : "portrait");
   if(!p.document.has("titles")) return;
   auto list=std::get_if<Json::Array>(&p.document.at("titles").value);
   if(!list || list->size()>256) bad("/titles","expected at most 256 titles");
@@ -66,7 +71,12 @@ void load_titles(Project &p) {
   for(auto key:{"assets","tracks","clips"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
   ids.insert(str(p.document.at("id"),"/id"));
   for(std::size_t n=0;n<list->size();++n) {
-    auto f="/titles/"+std::to_string(n);const auto &v=(*list)[n];
+    auto f="/titles/"+std::to_string(n);auto v=resolve_title(design, (*list)[n], format, f);
+    std::string anchor;
+    if (v.has("anchor")) {
+      anchor = str(v.at("anchor"), f+"/anchor");
+      std::get<Json::Object>(v.value).erase("anchor");
+    }
     fields(v,f,{"id","text","begin","end","font","size","wrap_width","align","padding","foreground","background","outline","safe","transform"});
     Title c;c.id=str(v.at("id"),f+"/id");if(!ids.insert(c.id).second) bad(f+"/id","IDs must be globally unique");
     c.text=str(v.at("text"),f+"/text");if(c.text.size()>16384) throw Error("text_overflow",f+"/text","text exceeds 16384 UTF-8 bytes");
@@ -120,6 +130,14 @@ void load_titles(Project &p) {
     int rw=rotation%180 ? h:w,rh=rotation%180 ? w:h;
     c.width=int(ceiling(Rational(rw)*scale));c.height=int(ceiling(Rational(rh)*scale));
     if(c.width>8192 || c.height>8192 || std::uint64_t(c.width)*c.height>16*1024*1024) throw Error("text_overflow",f,"transformed raster exceeds limit");
+    if (!anchor.empty()) {
+      const int free_x = p.width - sl - sr - c.width;
+      const int free_y = p.height - st - sb - c.height;
+      c.anchor_x = anchor.ends_with("left") ? 0 : anchor.ends_with("right") ? 2 : 1;
+      c.x += sl + free_x*c.anchor_x/2;
+      c.anchor_y = anchor.starts_with("top") ? 0 : anchor.starts_with("bottom") ? 2 : 1;
+      c.y += st + free_y*c.anchor_y/2;
+    }
     total_pixels+=std::size_t(c.width)*c.height;
     if(total_pixels>32*1024*1024) throw Error("text_overflow",f,"project title rasters exceed 32 megapixels");
     c.pixels.resize(std::size_t(c.width)*c.height);
@@ -153,6 +171,9 @@ void load_titles(Project &p) {
       {"painted_bounds",bounds(vl,vt,vr,vb)},
       {"safe_overflow_edges",std::move(edges)},{"clipped_edges",std::move(clipped)},
       {"sampling","nearest pixel center; counterclockwise quarter turns; alpha > 0 painted bounds"}};
+    auto &metadata = std::get<Json::Object>(c.metadata.value);
+    if ((*list)[n].has("role")) metadata["role"] = (*list)[n].at("role");
+    if (!anchor.empty()) metadata["anchor"] = anchor;
     p.titles.push_back(std::move(c));
 #else
     throw Error("unavailable_capability",f,"this build has no pinned text rasterizer");
@@ -175,11 +196,13 @@ class TitleSource final : public freej_engine::CompositionSource {
       if(r.begin<c.begin || !(r.begin<c.end)) continue;
       if(!out) out=std::make_shared<freej_engine::Frame>(*input);
       const auto scale=title_control(c,r.begin);
-      int left=std::max(0,c.x),top=std::max(0,c.y),right=std::min(p_.width,c.x+int(std::ceil(c.width*scale))),bottom=std::min(p_.height,c.y+int(std::ceil(c.height*scale)));
+      const int width=int(std::ceil(c.width*scale)), height=int(std::ceil(c.height*scale));
+      const int origin_x=c.x+(c.width-width)*c.anchor_x/2, origin_y=c.y+(c.height-height)*c.anchor_y/2;
+      int left=std::max(0,origin_x),top=std::max(0,origin_y),right=std::min(p_.width,origin_x+width),bottom=std::min(p_.height,origin_y+height);
       for(int y=top;y<bottom;++y) {
         if(check && y%64==0) check();
         for(int x=left;x<right;++x) {
-          int sx=std::min(c.width-1,int((x-c.x+0.5)/scale)),sy=std::min(c.height-1,int((y-c.y+0.5)/scale));
+          int sx=std::min(c.width-1,int((x-origin_x+0.5)/scale)),sy=std::min(c.height-1,int((y-origin_y+0.5)/scale));
           auto src=c.pixels[std::size_t(sy)*c.width+sx];
           auto rgba=((src&0xffffff)<<8)|(src>>24);
           over(out->pixels[std::size_t(y)*p_.width+x],rgba);

@@ -505,7 +505,7 @@ For example, after selecting a real installed brightness ID:
 Every control has `value`, `interpolation` and `keys`, following
 `editor/editor-control.schema.json`. Key times are absolute project times in
 strictly increasing order, within the project duration. `value` holds before
-the first key; values hold after the last key. `linear` interpolates between
+the first key; values hold after the last key. `linear` and `ease-in-out` interpolate between
 explicit numeric keys; boolean, color and position controls use `hold` and
 switch exactly at each key. Missing parameters retain the plugin's actual
 defaults. `bypass:true` skips processing while preserving the ordered entry;
@@ -825,3 +825,23 @@ preview publication. Original `preview --around` behavior remains available;
 `--around-end` also permits EOS, showing only the final picture when no following
 picture exists. An unchanged candidate has no patch/inverse and auditions the
 original directly. Only the explicit `edit patch` command applies the choice.
+
+## Named title styles and safe-area anchors
+
+Version-2 sequences may include a `design` object. Declare colors as named
+`#RRGGBBAA` values and title defaults under `roles`. A cue can name a role,
+supply its own text and interval, and override individual style properties.
+The resolver overlays `design.formats[canvasShape][role]` and then cue fields
+onto the base role. Shape is landscape, portrait or square according to the
+encoded canvas dimensions. Nested objects are replaced as units. Reference
+colors with `$name` in foreground, background or outline.color. The embedded
+sequence and title schemas describe these optional fields.
+
+Anchors place the transformed title box inside its safe rectangle. Choose
+top, center or bottom with left, center or right, using `center` for the
+middle point. The transform x/y values offset the result. Unanchored titles
+keep absolute placement. Numeric clip and effect controls also accept
+`ease-in-out` interpolation, with progress given by `t*t*(3-2*t)` between keys.
+
+The [two-format interview](editor-demo/design_study.py) renders, verifies and
+samples landscape and portrait deliveries from the same roles and audio signal.

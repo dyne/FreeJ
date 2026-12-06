@@ -349,3 +349,13 @@ See `tests/CMakeLists.txt` for their timeouts and the compatibility module
 fixture invocation. Their assertions concern local engine behavior. The
 installed replays, 24-frame provider comparison, and WebAssembly probe
 exercise separate entry points.
+
+## Title design for live scripts
+
+Use `read_file(path, "utf-8")` for JSON containing titles or palette names in
+Unicode. The one-argument form keeps the original byte-string behavior.
+`resolve_title_style(JSON.stringify(design), JSON.stringify(cue), format)`
+returns a JavaScript object with resolved role defaults, format overrides,
+cue overrides and palette colors. Format is landscape, portrait or square.
+The installed freej-edit skill includes `scripts/design_text.js`, which
+applies these values to a TextLayer and reports live rendering differences.

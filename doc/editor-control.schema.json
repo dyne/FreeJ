@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://freej.dyne.org/schema/editor-control.schema.json",
-  "title": "Typed hold or linear timeline control",
+  "title": "Typed timeline control",
   "type": "object", "additionalProperties": false,
   "required": ["value", "interpolation", "keys"],
   "properties": {
     "value": {"type": ["number", "boolean", "array", "string"]},
-    "interpolation": {"enum": ["hold", "linear"]},
+    "interpolation": {"enum": ["hold", "linear", "ease-in-out"]},
     "keys": {"type": "array", "maxItems": 4096, "items": {
       "type": "object", "additionalProperties": false, "required": ["at", "value"],
       "properties": {"at": {"$ref": "#/$defs/time"}, "value": {"type": ["number", "boolean", "array", "string"]}}
@@ -22,5 +22,5 @@
       "opacity": {"$ref": "#/$defs/numeric"}, "x": {"$ref": "#/$defs/numeric"},
       "y": {"$ref": "#/$defs/numeric"}, "scale": {"$ref": "#/$defs/numeric"}}}
   },
-  "$comment": "CLI checks each parameter's installed type/domain and support, strict time order inside project duration, numeric-only linear interpolation, component lengths, opacity 0..1, scale 1/16..16, and x/y -32768..32768. Other types use hold. Strings are reported but unsupported by the native adapter."
+  "$comment": "CLI checks each parameter's installed type/domain and support, strict time order inside project duration, numeric-only linear or smoothstep interpolation, component lengths, opacity 0..1, scale 1/16..16, and x/y -32768..32768. Other types use hold. Strings are reported but unsupported by the native adapter."
 }

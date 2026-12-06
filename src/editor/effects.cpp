@@ -56,8 +56,8 @@ Automation automation(const Json &v,const std::string &type,const std::string &f
   fields(v,f,{"value","interpolation","keys"});Automation a;
   a.value=v.at("value");typed(a.value,type,f+"/value",low,high);
   a.interpolation=str(v.at("interpolation"),f+"/interpolation");
-  if(a.interpolation!="hold" && a.interpolation!="linear") bad(f+"/interpolation","expected hold or linear");
-  if(a.interpolation=="linear" && type!="number") bad(f+"/interpolation","only numeric controls permit linear interpolation");
+  if(a.interpolation!="hold" && a.interpolation!="linear" && a.interpolation!="ease-in-out") bad(f+"/interpolation","expected hold, linear or ease-in-out");
+  if(a.interpolation!="hold" && type!="number") bad(f+"/interpolation","only numeric controls permit interpolation between keys");
   auto keys=std::get_if<Json::Array>(&v.at("keys").value);if(!keys || keys->size()>4096) bad(f+"/keys","expected at most 4096 keyframes");
   for(std::size_t i=0;i<keys->size();++i) {
     auto field=f+"/keys/"+std::to_string(i);const auto &key=(*keys)[i];fields(key,field,{"at","value"});
@@ -75,7 +75,9 @@ Json evaluated(const Automation &a,Rational t) {
   auto elapsed=t-previous->at,span=next->at-previous->at;
   auto ratio=elapsed*Rational(span.den,span.num);
   auto first=real(previous->value,"/control",-1e9,1e9),last=real(next->value,"/control",-1e9,1e9);
-  return first+(last-first)*(double(ratio.num)/ratio.den);
+  double progress=double(ratio.num)/ratio.den;
+  if (a.interpolation=="ease-in-out") progress=progress*progress*(3-2*progress);
+  return first+(last-first)*progress;
 }
 Json read_parameter(FilterInstance &instance,int index) {
   auto p=instance.parameters.pick(index);
@@ -109,7 +111,7 @@ Json parameters(FilterInstance *instance,Freior &prototype) {
     out.emplace_back(Json::Object{{"id","p"+std::to_string(n+1)},{"index",n+1},{"display_name",info.name},{"type",type},
       {"domain",supported ? Json(Json::Object{{"min",0},{"max",1},{"components",info.type==F0R_PARAM_COLOR ? 3:info.type==F0R_PARAM_POSITION ? 2:1}}) : Json()},
       {"default",instance && supported ? read_parameter(*instance,n+1):Json()},
-      {"supported",supported},{"interpolation",info.type==F0R_PARAM_DOUBLE ? Json(Json::Array{"hold","linear"}):Json(Json::Array{"hold"})},
+      {"supported",supported},{"interpolation",info.type==F0R_PARAM_DOUBLE ? Json(Json::Array{"hold","linear","ease-in-out"}):Json(Json::Array{"hold"})},
       {"unavailable_reason",supported ? Json():Json("native string ABI unsupported")}});
   }
   return out;

@@ -3,8 +3,12 @@
   "$id": "https://freej.dyne.org/schema/editor-title.schema.json",
   "title": "Pinned timed UTF-8 title",
   "type": "object", "additionalProperties": false,
-  "required": ["id", "text", "begin", "end", "font", "size", "wrap_width", "align", "padding", "foreground", "background", "outline", "safe", "transform"],
+  "required": ["id", "text", "begin", "end"],
+  "if": {"not": {"required": ["role"]}},
+  "then": {"required": ["font", "size", "wrap_width", "align", "padding", "foreground", "background", "outline", "safe", "transform"]},
   "properties": {
+    "role": {"type": "string", "minLength": 1},
+    "anchor": {"enum": ["top-left","top-center","top-right","center-left","center","center-right","bottom-left","bottom-center","bottom-right"]},
     "id": {"type": "string", "minLength": 1},
     "text": {"type": "string", "minLength": 1, "$comment": "CLI limit is 16384 UTF-8 bytes."},
     "begin": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"},
@@ -26,7 +30,7 @@
       "scale": {"$ref": "#/$defs/time"}, "rotation": {"enum": [0, 90, 180, 270]}}}
   },
   "$defs": {
-    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{8}$"},
+    "color": {"type": "string", "pattern": "^(#[0-9a-fA-F]{8}|[$].+)$"},
     "margin": {"type": "integer", "minimum": 0, "maximum": 16384},
     "time": {"type": "object", "additionalProperties": false, "required": ["num", "den"], "properties": {
       "num": {"type": "integer", "minimum": 0, "maximum": 2147483647},

@@ -5,6 +5,7 @@
   "type": "object", "additionalProperties": false,
   "required": ["format", "version", "id", "revision", "assets", "tracks", "clips", "canvas", "cadence", "audio"],
   "properties": {
+    "design": {"$ref": "#/$defs/design"},
     "analysis_cache": {"type": "string", "minLength": 1},
     "audio_reactions": {"type": "array", "maxItems": 64, "items": {"$ref": "editor-react.schema.json"}},
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
@@ -54,6 +55,31 @@
       "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "design": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "colors": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "string", "pattern": "^#[0-9a-fA-F]{8}$"}},
+        "roles": {"$ref": "#/$defs/roles"},
+        "formats": {"type": "object", "additionalProperties": false, "properties": {
+          "portrait": {"$ref": "#/$defs/roles"}, "landscape": {"$ref": "#/$defs/roles"}, "square": {"$ref": "#/$defs/roles"}
+        }}
+      }, "dependentRequired": {"formats": ["roles"]}
+    },
+    "roles": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {
+      "type": "object", "additionalProperties": false, "properties": {
+        "font": {"$ref": "editor-title.schema.json#/properties/font"},
+        "size": {"$ref": "editor-title.schema.json#/properties/size"},
+        "wrap_width": {"$ref": "editor-title.schema.json#/properties/wrap_width"},
+        "align": {"$ref": "editor-title.schema.json#/properties/align"},
+        "padding": {"$ref": "editor-title.schema.json#/properties/padding"},
+        "foreground": {"$ref": "editor-title.schema.json#/properties/foreground"},
+        "background": {"$ref": "editor-title.schema.json#/properties/background"},
+        "outline": {"$ref": "editor-title.schema.json#/properties/outline"},
+        "safe": {"$ref": "editor-title.schema.json#/properties/safe"},
+        "transform": {"$ref": "editor-title.schema.json#/properties/transform"},
+        "anchor": {"$ref": "editor-title.schema.json#/properties/anchor"}
+      }
+    }},
     "mix": {"type": "object", "additionalProperties": false, "properties": {
       "gain": {"type": "number", "minimum": 0, "maximum": 16}, "mute": {"type": "boolean"},
       "delay": {"$ref": "#/$defs/nonnegativeTime"}, "replace": {"$ref": "#/$defs/id"},

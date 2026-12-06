@@ -57,7 +57,7 @@ def main():
         invert,brightness=named('invert0r'),named('brightness')
         assert brightness['parameters'][0]['id']=='p1' and brightness['parameters'][0]['type']=='number'
         assert brightness['parameters'][0]['default']==0.5 and brightness['parameters'][0]['domain']=={'min':0,'max':1,'components':1}
-        assert brightness['parameters'][0]['interpolation']==['hold','linear']
+        assert brightness['parameters'][0]['interpolation']==['hold','linear','ease-in-out']
         for e in effects:
             assert len(e['build_sha256'])==64 and e['provider_id'] in ['frei0r.directory','frei0r.builtin']
             assert e['plugin_id'] and isinstance(e['parameters'],list)

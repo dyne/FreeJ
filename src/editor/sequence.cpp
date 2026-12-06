@@ -20,7 +20,7 @@ void fields(const Json &v,const std::string &path,std::initializer_list<const ch
   if (!obj) bad(path,"expected an object");
   for (const auto &[k,value]:*obj) {
     (void)value;
-    bool optional=(path.empty() && (k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache")) || (path.ends_with("/transform") && k=="controls") ||
+    bool optional=(path.empty() && (k=="design" || k=="titles" || k=="effects" || k=="audio_reactions" || k=="analysis_cache")) || (path.ends_with("/transform") && k=="controls") ||
         (path.starts_with("/tracks/") && k=="mix") || (path=="/audio" && k=="master_gain");
     if (!optional && std::none_of(keys.begin(),keys.end(),[&](const char *key){return k==key;})) bad(path+"/"+k,"unknown field");
   }
