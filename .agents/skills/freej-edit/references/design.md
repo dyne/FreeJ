@@ -63,6 +63,9 @@ save a new variant and compare those same moments.
 
 ## Use the same design in a live show
 
+For hatching, two-ink printing and a frame-by-frame cue sheet, see
+[Direct a drawing in FreeJ](drawing.md).
+
 Include the installed skill's `scripts/design_text.js` using its absolute
 path. Launch FreeJ from the generated project directory so project-relative
 fonts resolve. The example below belongs in a FreeJ classic script:

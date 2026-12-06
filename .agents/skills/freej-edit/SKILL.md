@@ -1,6 +1,6 @@
 ---
 name: freej-edit
-description: Edit and watch saved FreeJ sequences, review layouts and captions, audition cuts, automate effects, script live shows, and verify deliveries.
+description: Edit and watch saved FreeJ sequences, review layouts and captions, audition cuts, automate effects, script live shows and drawings, and verify deliveries.
 ---
 
 # Edit with FreeJ
@@ -8,6 +8,9 @@ description: Edit and watch saved FreeJ sequences, review layouts and captions, 
 - Watch a saved sequence in its local review window with `freej edit play PROJECT`. Follow the [keynote walkthrough](guide/editor.md#assemble-and-revise-the-keynote) with its [editable project and layout files](guide/editor-demo/keynote).
 - Make a file for an interval or a bundle around a join with `freej edit preview`. For a delivery file, use `freej edit render` and `freej edit verify`.
 - Use the [JavaScript host](references/scripting.md#drive-a-live-show-with-javascript) for a live performance with layers, controllers or capture inputs.
+
+For hatching, two-ink prints, and drawing cues in a live show, start with the
+[drawing guide](references/drawing.md).
 
 ## Start from the media
 
