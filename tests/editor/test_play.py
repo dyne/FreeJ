@@ -1,6 +1,7 @@
 """Observe the production review window, transport and device PCM on an isolated X display."""
 from array import array
 import argparse
+import copy
 import ctypes as C
 import json
 import os
@@ -385,11 +386,64 @@ def check_window_picture(capture, layout):
         assert rgb_pixel(rgb,width,10,area//2) == (0,0,0)
 
 
+def check_window_caption(capture):
+    rgb, width, height = capture
+    picture_height = height-LAYOUT_FOOTER
+    scale = min(width/1080, picture_height/1920)
+    top = (picture_height-1920*scale)/2
+    left = (width-1080*scale)/2
+    # White glyphs stand apart from the blue-gray plate and its pale rules.
+    rows = {y for y in range(int(top+1450*scale), int(top+1824*scale))
+            if any(min(rgb_pixel(rgb,width,x,y))>226
+                   for x in range(int(left+64*scale), int(left+1016*scale)))}
+    assert len(rows)>12 and max(rows)-min(rows)>22, rows
+
+
+def native_caption_frame(cli, fixture, root, saved, layout, offset):
+    # Split the slide at the inspection tick so preview emits native BMPs at
+    # that exact cut. Source time, placement, style and SRT bytes stay fixed.
+    doc = json.loads(saved)
+    doc["default_layout"] = layout
+    before = doc["clips"][0]
+    after = dict(copy.deepcopy(before), id="Probe", at={"num":325+offset,"den":25})
+    cut = {"num":5770*25+offset,"den":25}
+    before["range"]["end"] = after["range"]["start"] = cut
+    doc["clips"].insert(1, after)
+    placement = doc["layouts"][1]["clip_placements"]
+    placement.append(dict(placement[0], clip="Probe"))
+    variant = fixture / f"native-{layout.lower()}-caption-{offset}.json"
+    variant.write_text(json.dumps(doc))
+    target = root / variant.stem
+    report = edit_json(cli,"preview",variant,"--around","Probe","--context-frames",1,"-o",target)
+    assert [frame["frame"] for frame in report["frames"]] == [324+offset,325+offset]
+    def decoded(frame):
+        return run(["ffmpeg","-v","error","-i",target/f"frame-{frame}.bmp","-pix_fmt","rgb24",
+                    "-threads","1","-f","rawvideo","-"]).stdout
+    return decoded(324+offset), decoded(325+offset)
+
+
+def ink_bounds(before, after, width, left, top, right, bottom):
+    min_x,min_y,max_x,max_y = right,bottom,left,top
+    for y in range(top,bottom):
+        start = (y*width+left)*3
+        end = (y*width+right)*3
+        if before[start:end] == after[start:end]:
+            continue
+        for i in range(start,end,3):
+            if before[i:i+3] != after[i:i+3]:
+                x = (i-start)//3+left
+                min_x,min_y = min(min_x,x),min(min_y,y)
+                max_x,max_y = max(max_x,x+1),max(max_y,y+1)
+    return {"x":min_x,"y":min_y,"width":max_x-min_x,"height":max_y-min_y} if min_x<max_x else None
+
+
 def exercise_layouts(cli, root):
     fixture = root / "keynote"
     create(fixture, portrait=True)
-    project = fixture / "layouts.json"
+    project = fixture / "subtitle-layouts.json"
     saved = project.read_bytes()
+    srt = fixture / "keynote.srt"
+    original_srt = srt.read_bytes()
     # Recover the timeline origin from an independent speech landmark. A
     # fixed-device leading or trailing buffer must not hide a missing sample.
     reference = source_speech()
@@ -426,12 +480,15 @@ def exercise_layouts(cli, root):
                         focused = capture_window(display, window, root / "window-paused-portrait.png")
                         check_layout_footer(focused, focused=True)
                         check_window_picture(focused, "Portrait")
+                        check_window_caption(focused)
                         for selected in ("Landscape", "Portrait"):
                             key(display, window, 0xff0d)  # Enter activates the focused control.
                             assert await_title(display, process, f"{selected} |", paused) == window
                             shot = capture_window(display, window, root / f"window-switched-{selected.lower()}.png")
                             check_layout_footer(shot, focused=True)
                             check_window_picture(shot, selected)
+                            if selected == "Portrait":
+                                check_window_caption(shot)
                         assert display.window_title(window).endswith(paused)
                     key(display, window, ord("q"))
                     assert process.wait(timeout=5) == 0
@@ -462,6 +519,7 @@ def exercise_layouts(cli, root):
     invalid = subprocess.run([cli, "edit", "play", project, "--layout", "Missing"], capture_output=True, timeout=10)
     assert invalid.returncode == 2 and b"/layout" in invalid.stderr + invalid.stdout
 
+    source_cues = {}
     for layout in ("Landscape", "Portrait"):
         variant = fixture / f"native-{layout.lower()}.json"
         document = json.loads(saved)
@@ -482,6 +540,31 @@ def exercise_layouts(cli, root):
                       "-f", "rawvideo", "-"]).stdout
         oracle = check_stage if layout == "Portrait" else check_landscape
         oracle(pixels, width, lambda x, y: (x, y))
+        assert not edit_json(cli,"explain",variant,"--frame",324)["subtitles"]
+        cue, = trace["subtitles"]
+        assert cue["visible"] == (layout == "Portrait") and cue["cue"]["id"] == "srt-1"
+        source_cues[layout] = {key: cue[key] for key in ("attachment","clip","source","cue","begin","end")}
+        empty, caption = native_caption_frame(cli,fixture,root,saved,layout,0)
+        assert len(empty) == len(caption) == width*height*3
+        if layout == "Landscape":
+            assert empty == caption and cue["painted_bounds"] is None
+            continue
+        assert cue["box"]["box"] == "caption-region"
+        changed = ink_bounds(empty,caption,width,0,0,width,height)
+        assert changed == cue["painted_bounds"], (changed,cue)
+        assert 64 <= changed["x"] and changed["x"]+changed["width"] <= 1016
+        assert 1450 <= changed["y"] and changed["y"]+changed["height"] <= 1824
+        assert changed["height"] > 100, changed  # Multiple lines of 54 px type.
+        _, overlap = native_caption_frame(cli,fixture,root,saved,layout,10)
+        shared = edit_json(cli,"explain",variant,"--frame",335)["subtitles"]
+        assert [entry["cue"]["id"] for entry in shared] == ["srt-1","srt-2"]
+        a,b = [entry["painted_bounds"] for entry in shared]
+        assert a == changed and a["y"]+a["height"] < b["y"]
+        assert 64 <= b["x"] and b["x"]+b["width"] <= 1016 and b["y"]+b["height"] <= 1824
+        assert ink_bounds(caption,overlap,width,0,0,width,height) == b
+        (root/"native-portrait-caption-ink.json").write_text(json.dumps({"single":changed,"overlap":[a,b]},indent=2)+"\n")
+    assert source_cues["Landscape"] == source_cues["Portrait"] and srt.read_bytes() == original_srt
+    print("PASS source subtitles in paired Xvfb windows, native safe-area ink, overlap and hidden Landscape")
     print("PASS shared-layout launch, live and paused switch in one Xvfb window, focus, native pixels and exact 480000-sample PCM")
 
 

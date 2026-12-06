@@ -116,6 +116,8 @@ def create_portrait(directory, doc):
         {"id": "upper", "height": 620, "image": "upper.png", "imageFit": "contain"},
         {"id": "stage", "width": 1080, "height": 608},
         {"id": "lower", "height": 692, "image": "lower.png", "imageFit": "contain"},
+        {"id": "caption-region", "width": 1080, "height": 520,
+         "overlay": {"anchor": "top-left", "x": 0, "y": 1400, "z": 1}},
     ]}}
     (art / "scene.json").write_text(json.dumps(scene, indent=2) + "\n")
     doc["canvas"] = {"width": 1080, "height": 1920}
@@ -140,14 +142,41 @@ def create_portrait(directory, doc):
                 "title_placements": [{"title": title["id"], "x": 60, "y": 1530}]}
     shared.update(default_layout="Landscape", layouts=[landscape, portrait])
     (directory / "layouts.json").write_text(json.dumps(shared, indent=2) + "\n")
+    add_subtitles(directory, shared)
     title["transform"]["y"] = 1530
     doc["revision"] += 1
     (directory / "portrait-revised.json").write_text(json.dumps(doc, indent=2) + "\n")
 
 
+def add_subtitles(directory, project):
+    source = directory / "keynote.srt"
+    data = ("1\r\n01:36:10,000 --> 01:36:11,200\r\n"
+            "The slide stays whole.\r\nRead the signal where the timing changes.\r\n\r\n"
+            "2\r\n01:36:10,400 --> 01:36:11,600\r\n"
+            "The interval is marked below.\r\n").encode()
+    source.write_bytes(data)
+    project["subtitle_attachments"] = [{"id": "keynote-captions", "asset": "slide", "stream": 0,
+                                        "path": source.name, "sha256": hashlib.sha256(data).hexdigest(),
+                                        "source_time_base": {"num": 1, "den": 1000}}]
+    landscape, portrait = project["layouts"]
+    landscape["subtitle_style"] = {"visible": False}
+    portrait["subtitle_style"] = {"visible": True, "role": "caption", "box": "caption-region"}
+    project["design"] = {
+        "colors": {"caption-ink": "#ffffffff", "clear": "#00000000"},
+        "roles": {"caption": {
+            "font": project["titles"][0]["font"], "size": 54, "wrap_width": 912, "align": "center",
+            "padding": 8, "foreground": "$caption-ink", "background": "$clear",
+            "outline": {"width": 0, "color": "$clear"}, "anchor": "top-center",
+            "safe": {"left": 64, "right": 64, "top": 50, "bottom": 96},
+            "transform": {"x": 0, "y": 0, "scale": {"num": 1, "den": 1}, "rotation": 0},
+        }},
+    }
+    (directory / "subtitle-layouts.json").write_text(json.dumps(project, indent=2) + "\n")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("new_directory", type=Path)
-    parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait and shared-layout examples")
+    parser.add_argument("--portrait", action="store_true", help="also generate the framed portrait and shared-layout subtitle examples")
     args = parser.parse_args()
     create(args.new_directory.resolve(), portrait=args.portrait)

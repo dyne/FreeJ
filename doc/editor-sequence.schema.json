@@ -7,7 +7,7 @@
   "if": {"required": ["layouts"]},
   "then": {
     "required": ["default_layout"],
-    "not": {"anyOf": [{"required": ["canvas"]}, {"required": ["layout_scene"]}]},
+    "not": {"anyOf": [{"required": ["canvas"]}, {"required": ["layout_scene"]}, {"required": ["subtitle_style"]}]},
     "properties": {"clips": {"items": {"properties": {"transform": {"properties": {"box": false}}}}}}
   },
   "else": {"required": ["canvas"], "not": {"required": ["default_layout"]}},
@@ -19,6 +19,8 @@
     "analysis_cache": {"type": "string", "minLength": 1},
     "audio_reactions": {"type": "array", "maxItems": 64, "items": {"$ref": "editor-react.schema.json"}},
     "titles": {"type": "array", "maxItems": 256, "items": {"$ref": "editor-title.schema.json"}},
+    "subtitle_attachments": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/subtitleAttachment"}},
+    "subtitle_style": {"$ref": "#/$defs/subtitleStyle"},
     "effects": {"type": "array", "maxItems": 64, "items": {
       "type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
       "properties": {"id": {"$ref": "#/$defs/id"}, "plugin": {"$ref": "#/$defs/id"}, "bypass": {"type": "boolean"},
@@ -66,6 +68,29 @@
       "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "subtitleStyle": {
+      "type": "object", "additionalProperties": false, "required": ["visible"],
+      "properties": {
+        "visible": {"type": "boolean"},
+        "box": {"$ref": "#/$defs/id", "description": "Named box in the layout scene for captions."},
+        "role": {"$ref": "#/$defs/id", "description": "Design role whose safe margins are relative to the named box."}
+      },
+      "if": {"properties": {"visible": {"const": true}}},
+      "then": {"required": ["box", "role"]},
+      "else": {"not": {"anyOf": [{"required": ["box"]}, {"required": ["role"]}]}}
+    },
+    "subtitleAttachment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "asset", "stream", "path", "sha256", "source_time_base"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "asset": {"$ref": "#/$defs/id", "description": "ID of the asset shared by every matching clip occurrence."},
+        "stream": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Video stream index in the bound asset."},
+        "path": {"$ref": "#/$defs/id", "description": "Project-relative SRT path."},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Digest of the original SRT bytes."},
+        "source_time_base": {"$ref": "#/$defs/time", "description": "SRT timestamps use a 1/1000-second source time base."}
+      }
+    },
     "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
       "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384}, "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
     "layout": {
@@ -73,6 +98,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"}, "canvas": {"$ref": "#/$defs/canvas"},
         "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at this layout's canvas size."},
+        "subtitle_style": {"$ref": "#/$defs/subtitleStyle"},
         "clip_placements": {"type": "array", "maxItems": 4096, "items": {
           "type": "object", "additionalProperties": false, "required": ["clip"],
           "anyOf": [{"required": ["box"]}, {"required": ["sampling"]}],

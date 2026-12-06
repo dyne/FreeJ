@@ -34,8 +34,8 @@ use a monotonic clock. Playback reads the source media directly.
 From the source checkout, generate the keynote fixture in a new directory.
 The fixture uses the bundled illustrated interview and its synthetic speech.
 Use `--portrait` to also generate a marked slide, its frame artwork and both
-revisions of the framed portrait. The same command creates `layouts.json`
-with Landscape and Portrait views of one cut.
+revisions of the framed portrait. It creates `layouts.json` and
+`subtitle-layouts.json` with Landscape and Portrait views of one cut.
 
 ```sh
 python3 tests/editor/keynote_fixture.py keynote-review --portrait
@@ -44,6 +44,7 @@ freej edit play keynote-review/revised.json --start 00:00:03
 freej edit play keynote-review/portrait.json --start 00:00:03 --pause-at 00:00:13 --timings
 freej edit play keynote-review/portrait-revised.json --start 00:00:03
 freej edit play keynote-review/layouts.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
+freej edit play keynote-review/subtitle-layouts.json --layout Landscape --start 00:00:03 --pause-at 00:00:13
 ```
 
 Generation uses Python and FFmpeg with `drawtext`. Playback uses FreeJ and the
@@ -585,6 +586,65 @@ supported. Duplicate IDs, empty/reversed cues, malformed clocks, invalid UTF-8
 and extra timestamp settings are rejected. Overlapping cues remain in file
 order; no implicit translation, markup interpretation or font substitution is
 performed. Font assets are protected against render output replacement.
+
+### Attach source-relative subtitles
+
+In a version 2 saved project, add a `subtitle_attachments` array. Use the
+asset ID and its zero-based video stream index to bind the captions to that
+source. Copy `source_sha256` from `edit import-srt` into `sha256`, and write
+the SRT path relative to the project file. For example, an attachment entry
+for video stream 0 of the `recording` asset has this shape.
+
+```json
+{
+  "id": "keynote-captions",
+  "asset": "recording",
+  "stream": 0,
+  "path": "captions.srt",
+  "sha256": "<source_sha256 from edit import-srt>",
+  "source_time_base": {"num": 1, "den": 1000}
+}
+```
+
+Attach one SRT per asset and video stream. Write cue times on that source's
+media clock, including any nonzero timestamp origin. FreeJ intersects each
+cue with each matching clip's source range, then shifts the intersection to
+that clip's sequence placement. Both ranges begin inclusively and end
+exclusively. For example, source time 01:36:10 becomes sequence 00:00:13
+when the clip starts at source 01:36:02 after a five-second title.
+
+`validate --json` reports the pinned digest and all imported cues under
+`resolved.subtitle_attachments`. `explain --frame N --json` reports active
+occurrences under `subtitles`. Each occurrence identifies the attachment,
+clip and source. Its `cue` contains the stable `srt-N` ID, text and original
+source endpoints. The outer `begin` and `end` are the clipped sequence
+endpoints. Splitting a clip changes the occurrence's clip ID while keeping
+its attachment and cue IDs. Free-standing `titles` use sequence time.
+
+Set `subtitle_style` inside each named layout, or at the project root for a
+single canvas. Use `{"visible":false}` to hide the captions. A visible
+style names the Clay box and the title role.
+
+```json
+{"visible": true, "box": "caption-region", "role": "caption"}
+```
+
+In `design.roles.caption`, pin the font file and its SHA-256 digest and set
+the type size, `wrap_width`, ink, line alignment and safe margins. The role
+uses the same fields and palette syntax as a title. Format overrides resolve
+against the layout canvas. The role's `safe` margins are measured inward
+from the named box. Its default anchor is `top-center`. Concurrent captions
+stack vertically in clip and SRT order, anchored as a group. Paint is
+clipped to the safe rectangle when the stack exceeds its space.
+
+The generated Portrait example uses licensed DejaVu Sans at 54 px.
+Its `caption-region` box begins at y=1400 with 64 px side margins, 50 px
+above the text and 96 px below the safe rectangle. To typeset with
+Liberation Sans, supply a project-relative font file and its digest in the
+role. At 00:00:13, switch between the two layouts to inspect the same cue.
+`validate` reports the layout's `subtitle_style` with its named box and safe
+rectangle. `explain` reports each active cue's `visible`, `box` and
+`painted_bounds`. Hidden captions retain their original source timing and text.
 
 ## Installed effects and timeline controls
 

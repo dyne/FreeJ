@@ -58,15 +58,21 @@ def main():
             if error:
                 assert answer['error']['code'] == error, answer
             return answer
-        imported = srt('7\r\n00:00:00,040 --> 00:00:00,120\r\nÉté à Zürich\r\nÀ bientôt, garçon!\r\n'.encode())
+        original = '7\r\n00:00:00,040 --> 00:00:00,120\r\nÉté à Zürich\r\nÀ bientôt, garçon!\r\n'.encode()
+        imported = srt(original)
         assert imported['cues'] == [{'id':'srt-7','begin':q(F(1,25)),'end':q(F(3,25)),
                                      'text':'Été à Zürich\nÀ bientôt, garçon!'}]
-        assert srt('7\n00:00:00,040 --> 00:00:00,120\nÉté à Zürich\nÀ bientôt, garçon!\n'.encode())['cues'] == imported['cues']
+        for data in [original, original.replace(b'\r\n', b'\n'), b'\xef\xbb\xbf'+original]:
+            answer = srt(data)
+            assert answer['cues'] == imported['cues']
+            assert answer['source_sha256'] == hashlib.sha256(data).hexdigest()
         passed('SRT-stable-IDs-CRLF-UTF8-exact-exclusive-milliseconds')
         for malformed in [b'1\n00:00:00.000 --> 00:00:00,100\nx',
                           b'1\n00:00:00,200 --> 00:00:00,100\nx',
                           b'1\n00:60:00,000 --> 00:60:01,000\nx',
                           b'1\n00:00:00,000 --> 00:00:00,100\n',
+                          b'1\r00:00:00,000 --> 00:00:00,100\nx',
+                          b'1\n00:00:00,000 --> 00:00:00,100 X1:0\nx',
                           b'1\n00:00:00,000 --> 00:00:00,100\nx\n\n1\n00:00:00,200 --> 00:00:00,300\ny']:
             srt(malformed, 'invalid_request')
         srt(b'1\n00:00:00,000 --> 00:00:00,100\n\xff', 'invalid_json')
@@ -197,6 +203,56 @@ def main():
         call('render','-o',root/'font.ttf',error='invalid_request')
         assert (root/'font.ttf').read_bytes() == before
         passed('font-asset-preserved-against-output')
+
+        saved = copy.deepcopy(doc)
+        captions = root/'captions.srt'
+        captions.write_bytes(original_srt := (
+            '7\r\n00:00:00,040 --> 00:00:00,120\r\nÉté à Zürich\r\nÀ bientôt, garçon!\r\n'.encode()))
+        doc['titles'] = []
+        doc['subtitle_attachments'] = [{
+            'id': 'captions', 'asset': 'asset', 'stream': 0, 'path': captions.name,
+            'sha256': hashlib.sha256(original_srt).hexdigest(), 'source_time_base': q(F(1,1000)),
+        }]
+        doc['layout_scene'] = 'caption-box.json'
+        (root/doc['layout_scene']).write_text(json.dumps({
+            'width': width, 'height': height, 'root': {'id': 'canvas', 'children': [{
+                'id': 'caption', 'width': width, 'height': 350,
+                'overlay': {'anchor': 'bottom-left', 'z': 1},
+            }]},
+        }))
+        role = {k:v for k,v in original.items() if k not in ('id','text','begin','end')}
+        role.update(size=54, align='center', background='#00000000', foreground='#ffffffff', anchor='top-center',
+                    safe={'left':64,'right':64,'top':18,'bottom':70},
+                    transform={'x':0,'y':0,'scale':q(F(1)),'rotation':0})
+        doc['design'] = {'roles': {'caption': role}}
+        doc['subtitle_style'] = {'visible': True,'box':'caption','role':'caption'}
+        assert not call('explain','--frame',0)['subtitles']
+        caption, = call('explain','--frame',1)['subtitles']
+        assert caption['cue'] == imported['cues'][0] and caption['visible']
+        assert not call('explain','--frame',3)['subtitles']
+        call('render','-o',output)
+        decoded = run([ffmpeg,'-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough',
+                       '-f','rawvideo','-']).stdout
+        stride = width*height*3
+        frames = [decoded[i:i+stride] for i in range(0,len(decoded),stride)]
+        assert frames[0] == frames[3] == base and frames[1] == frames[2] != base
+        l,t,r,b = width,height,0,0
+        for y in range(height):
+            start = y*width*3
+            if frames[1][start:start+width*3] == base[start:start+width*3]:
+                continue
+            for x in range(width):
+                position = start+x*3
+                if frames[1][position:position+3] != base[position:position+3]:
+                    l,t,r,b = min(l,x),min(t,y),max(r,x+1),max(b,y+1)
+        assert caption['painted_bounds'] == {'x':l,'y':t,'width':r-l,'height':b-t}
+        assert 64 <= l < r <= width-64 and height-332 <= t < b <= height-70
+        call('render','-o',root/'font.ttf',error='invalid_request')
+        role['font'] = dict(role['font'], sha256='0'*64)
+        assert call('validate',error='font_digest_mismatch')['error']['field'] == '/subtitle_style/font/sha256'
+        assert captions.read_bytes() == original_srt
+        doc = saved
+        passed('source-subtitle-native-raster-safe-ink-exclusive-end-and-font-pin')
 
         # Clipping must discard the extrema of glyphs that disappear entirely.
         black = root/'black.rgb'

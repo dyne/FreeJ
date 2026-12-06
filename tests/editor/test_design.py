@@ -16,6 +16,7 @@ sys.path.insert(0, str(repo / "doc/editor-demo"))
 from design_study import make_project
 from freej_edit import EditError, edit
 from interview import q, write
+from keynote_fixture import create
 
 cli = Path(sys.argv[1]).resolve()
 os.environ["FREEJ_BIN"] = str(cli)
@@ -97,6 +98,39 @@ quit();
                           env={**os.environ, "HOME": str(directory), "SDL_VIDEODRIVER": "dummy"},
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     assert live.returncode == 1 and b"Design text frame complete" in live.stdout, live.stdout[-2000:]
+
+    fixture = directory/"keynote"
+    create(fixture, portrait=True)
+    project = fixture/"subtitle-layouts.json"
+    doc = json.loads(project.read_text())
+    layouts = report()["resolved"]["layouts"]
+    assert layouts[0]["subtitle_style"] == {"visible": False}
+    portrait = layouts[1]["subtitle_style"]
+    assert portrait["role"] == "caption" and portrait["size"] == 54 and portrait["wrap_width"] == 912
+    assert portrait["anchor"] == "top-center" and portrait["font"]["path"].endswith("DejaVuSans.ttf")
+    assert portrait["safe_area"] == {"x":64,"y":1450,"width":952,"height":374}
+    doc["default_layout"] = "Portrait"
+    baseline, = report("explain","--frame",325)["subtitles"]
+    doc["design"]["formats"] = {"portrait": {"caption": {
+        "size": 37, "wrap_width": 410, "anchor": "bottom-right", "foreground": "#ffedb9ff",
+    }}}
+    styled = report()["resolved"]["subtitle_style"]
+    assert styled["size"] == 37 and styled["wrap_width"] == 410 and styled["anchor"] == "bottom-right"
+    changed, = report("explain","--frame",325)["subtitles"]
+    assert changed["painted_bounds"]["y"] > baseline["painted_bounds"]["y"]
+    assert (changed["cue"], changed["begin"], changed["end"]) == (baseline["cue"], baseline["begin"], baseline["end"])
+    for key, value in (("role","missing"), ("box","missing")):
+        style = doc["layouts"][1]["subtitle_style"]
+        previous = style[key]
+        style[key] = value
+        try:
+            report()
+        except EditError as error:
+            assert error.report["error"]["field"] == "/layouts/1/subtitle_style/" + key
+        else:
+            raise AssertionError(f"accepted invalid subtitle {key}")
+        style[key] = previous
+    print("PASS per-layout subtitle role, format override, safe anchor and unchanged source cue")
 
 
 with tempfile.TemporaryDirectory() as work:

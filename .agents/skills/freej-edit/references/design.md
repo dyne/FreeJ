@@ -168,6 +168,25 @@ for one timed title. Inspect `resolved.layouts` with `freej edit validate`.
 Open the sequence with `freej edit play PROJECT --layout Landscape` and
 activate **Switch layout** at the same paused time to compare the framing.
 
+### Typeset source-relative captions
+
+Import with `freej edit import-srt FILE --json`. In `subtitle_attachments`,
+bind the project-relative SRT to an asset ID and video stream index. Store
+the returned `source_sha256` in `sha256` and use
+`"source_time_base": {"num": 1, "den": 1000}`. Author cue times on the source
+clock. Trimming and splitting its clip occurrences remap the captions to the
+sequence.
+
+Give each layout a `subtitle_style`. Set `visible: false` to hide captions.
+In a visible layout set `visible: true`, `box` to a named box in
+`layout_scene`, and `role` to a title role in `design.roles`. Use the role's
+`wrap_width`, font pin, palette, anchor and four `safe` margins to typeset the
+caption. Margins are relative to the named box. Compare `painted_bounds` and
+the slide destination at the same frame in both layouts. The
+`subtitle-layouts.json` fixture uses 54 px DejaVu Sans, a top-center anchor
+and 64 px side margins below the Portrait slide. A project can pin a local
+Liberation Sans file in its role.
+
 ### Place live layers in Clay boxes
 
 Use `measure_layout(scene).boxes` when you only need positions and sizes.

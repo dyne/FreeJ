@@ -3,6 +3,7 @@
 #include "title_design.h"
 #include "../include/text_layout.h"
 #include <config.h>
+#include <layout_fit.h>
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -30,8 +31,9 @@ int number(const Json &v,const std::string &f,int low,int high) {
 Rational time(const Json &v,const std::string &f) {
   fields(v,f,{"num","den"});return {number(v.at("num"),f,0,INT_MAX),number(v.at("den"),f,1,INT_MAX)};
 }
-std::vector<std::uint8_t> bytes(const std::filesystem::path &p,const std::string &f,std::size_t limit) {
-  std::ifstream in(p,std::ios::binary);if(!in) throw Error(f=="/srt" ? "invalid_request" : "missing_font",f,"could not open local file: "+p.string());
+std::vector<std::uint8_t> bytes(const std::filesystem::path &p,const std::string &f,std::size_t limit,
+    const char *missing="missing_font") {
+  std::ifstream in(p,std::ios::binary);if(!in) throw Error(missing,f,"could not open local file: "+p.string());
   std::vector<std::uint8_t> data;char c;
   while(in.get(c)) {if(data.size()==limit) bad(f,"file exceeds size limit");data.push_back(static_cast<unsigned char>(c));}
   if(!in.eof()) bad(f,"could not read complete file");return data;
@@ -56,52 +58,30 @@ Json bounds(int l,int t,int r,int b) {
   if(r<=l || b<=t) return nullptr;
   return Json::Object{{"x",l},{"y",t},{"width",r-l},{"height",b-t}};
 }
+Json bounds(TextBounds box) {
+  return bounds(box.left,box.top,box.right,box.bottom);
 }
-
-void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,const std::string &placement_field,
-    std::size_t &total_pixels) {
-  const Json empty_design = Json::Object{};
-  const Json &design = p.document.has("design") ? p.document.at("design") : empty_design;
-  validate_design(design);
-  const int width=layout.width,height=layout.height;
-  const char *format = width == height ? "square" : (width > height ? "landscape" : "portrait");
-  const Json::Array no_titles;
-  const auto *list=p.document.has("titles") ? std::get_if<Json::Array>(&p.document.at("titles").value) : &no_titles;
-  if(!list || list->size()>256) bad("/titles","expected at most 256 titles");
-  std::map<std::string,std::pair<int,int>> positions;
-  if (placements) {
-    const auto *entries=std::get_if<Json::Array>(&placements->value);
-    if (!entries || entries->size()>256) bad(placement_field,"expected at most 256 entries");
-    for (std::size_t n=0;n<entries->size();++n) {
-      const auto &entry=(*entries)[n];
-      const auto field=placement_field+"/"+std::to_string(n);
-      fields(entry,field,{"title","x","y"});
-      const auto id=str(entry.at("title"),field+"/title");
-      if (std::none_of(list->begin(),list->end(),[&](const Json &cue) {
-        const auto *candidate=cue.has("id") ? std::get_if<std::string>(&cue.at("id").value) : nullptr;
-        return candidate && *candidate==id;
-      })) bad(field+"/title","unknown title ID");
-      const auto x=number(entry.at("x"),field+"/x",-32768,32768);
-      const auto y=number(entry.at("y"),field+"/y",-32768,32768);
-      if (!positions.try_emplace(id,x,y).second) bad(field+"/title","duplicate title placement");
-    }
-  }
-  if (list->empty()) return;
-  std::set<std::string> ids;
-  for(auto key:{"assets","tracks","clips"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
-  ids.insert(str(p.document.at("id"),"/id"));
-  for(std::size_t n=0;n<list->size();++n) {
-    auto f="/titles/"+std::to_string(n);auto v=resolve_title(design, (*list)[n], format, f);
+const char *canvas_format(const SequenceLayout &layout) {
+  return layout.width==layout.height ? "square" : (layout.width>layout.height ? "landscape" : "portrait");
+}
+Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int height,
+    std::size_t &total_pixels,const std::map<std::string,std::pair<int,int>> &positions,
+    const SubtitleCue *subtitle=nullptr) {
     std::string anchor;
     if (v.has("anchor")) {
       anchor = str(v.at("anchor"), f+"/anchor");
       std::get<Json::Object>(v.value).erase("anchor");
     }
     fields(v,f,{"id","text","begin","end","font","size","wrap_width","align","padding","foreground","background","outline","safe","transform"});
-    Title c;c.id=str(v.at("id"),f+"/id");if(!ids.insert(c.id).second) bad(f+"/id","IDs must be globally unique");
+    Title c;c.id=str(v.at("id"),f+"/id");
     c.text=str(v.at("text"),f+"/text");if(c.text.size()>16384) throw Error("text_overflow",f+"/text","text exceeds 16384 UTF-8 bytes");
-    c.begin=time(v.at("begin"),f+"/begin");c.end=time(v.at("end"),f+"/end");
-    if(!(c.begin<c.end) || p.finish-p.begin<c.end) bad(f+"/end","expected nonempty cue inside project duration");
+    if (subtitle) {
+      c.begin=subtitle->begin;
+      c.end=subtitle->end;
+    } else {
+      c.begin=time(v.at("begin"),f+"/begin");c.end=time(v.at("end"),f+"/end");
+      if(!(c.begin<c.end) || p.finish-p.begin<c.end) bad(f+"/end","expected nonempty cue inside project duration");
+    }
     fields(v.at("font"),f+"/font",{"path","sha256"});
     auto path=std::filesystem::path(str(v.at("font").at("path"),f+"/font/path"));
     if(path.is_absolute()) bad(f+"/font/path","expected project-relative font asset");
@@ -120,6 +100,7 @@ void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,
     int sl=number(v.at("safe").at("left"),f+"/safe/left",0,width),sr=number(v.at("safe").at("right"),f+"/safe/right",0,width);
     int st=number(v.at("safe").at("top"),f+"/safe/top",0,height),sb=number(v.at("safe").at("bottom"),f+"/safe/bottom",0,height);
     if(sl+sr>=width || st+sb>=height) bad(f+"/safe","safe area must be nonempty");
+    c.safe={sl,st,width-sr,height-sb};
     fields(v.at("transform"),f+"/transform",{"x","y","scale","rotation"});
     c.x=number(v.at("transform").at("x"),f+"/transform/x",-32768,32768);c.y=number(v.at("transform").at("y"),f+"/transform/y",-32768,32768);
     if (const auto position=positions.find(c.id);position!=positions.end()) {
@@ -196,12 +177,58 @@ void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,
       {"safe_overflow_edges",std::move(edges)},{"clipped_edges",std::move(clipped)},
       {"sampling","nearest pixel center; counterclockwise quarter turns; alpha > 0 painted bounds"}};
     auto &metadata = std::get<Json::Object>(c.metadata.value);
-    if ((*list)[n].has("role")) metadata["role"] = (*list)[n].at("role");
     if (!anchor.empty()) metadata["anchor"] = anchor;
-    layout.titles.push_back(std::move(c));
+    if (subtitle) {
+      metadata["size"]=size;
+      metadata["wrap_width"]=wrap;
+    }
+    c.ink={l,t,r,b};
+    return c;
 #else
     throw Error("unavailable_capability",f,"this build has no pinned text rasterizer");
 #endif
+}
+}
+
+void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,const std::string &placement_field,
+    std::size_t &total_pixels) {
+  const Json empty_design = Json::Object{};
+  const Json &design = p.document.has("design") ? p.document.at("design") : empty_design;
+  validate_design(design);
+  const Json::Array no_titles;
+  const auto *list=p.document.has("titles") ? std::get_if<Json::Array>(&p.document.at("titles").value) : &no_titles;
+  if(!list || list->size()>256) bad("/titles","expected at most 256 titles");
+  std::map<std::string,std::pair<int,int>> positions;
+  if (placements) {
+    const auto *entries=std::get_if<Json::Array>(&placements->value);
+    if (!entries || entries->size()>256) bad(placement_field,"expected at most 256 entries");
+    for (std::size_t n=0;n<entries->size();++n) {
+      const auto &entry=(*entries)[n];
+      const auto field=placement_field+"/"+std::to_string(n);
+      fields(entry,field,{"title","x","y"});
+      const auto id=str(entry.at("title"),field+"/title");
+      if (std::none_of(list->begin(),list->end(),[&](const Json &cue) {
+        const auto *candidate=cue.has("id") ? std::get_if<std::string>(&cue.at("id").value) : nullptr;
+        return candidate && *candidate==id;
+      })) bad(field+"/title","unknown title ID");
+      const auto x=number(entry.at("x"),field+"/x",-32768,32768);
+      const auto y=number(entry.at("y"),field+"/y",-32768,32768);
+      if (!positions.try_emplace(id,x,y).second) bad(field+"/title","duplicate title placement");
+    }
+  }
+  if (list->empty()) return;
+  std::set<std::string> ids;
+  for(auto key:{"assets","tracks","clips"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
+  for (const auto &attachment:p.subtitles) ids.insert(attachment.id);
+  ids.insert(str(p.document.at("id"),"/id"));
+  for(std::size_t n=0;n<list->size();++n) {
+    const auto f="/titles/"+std::to_string(n);
+    const auto &cue=(*list)[n];
+    auto v=resolve_title(design,cue,canvas_format(layout),f);
+    if (v.has("id") && !ids.insert(str(v.at("id"),f+"/id")).second) bad(f+"/id","IDs must be globally unique");
+    auto title=rasterize_title(p,std::move(v),f,layout.width,layout.height,total_pixels,positions);
+    if (cue.has("role")) std::get<Json::Object>(title.metadata.value)["role"]=cue.at("role");
+    layout.titles.push_back(std::move(title));
   }
 }
 Json title_report(const SequenceLayout &layout) {Json::Array out;for(auto &c:layout.titles) out.push_back(c.metadata);return out;}
@@ -209,20 +236,121 @@ Json title_explain(const SequenceLayout &layout,Rational t) {Json::Array out;for
   auto report=c.metadata;if(!c.controls.empty()) std::get<Json::Object>(report.value)["audio_scale"]=title_control(c,t);out.push_back(report);
 }return out;}
 
+void load_subtitle_style(const Project &p,SequenceLayout &layout,SequenceBox box,const std::string &role,
+    const std::string &field,std::size_t &total_pixels) {
+  if (p.subtitles.empty()) bad(field,"a visible subtitle style requires a subtitle attachment");
+  const Json empty_design=Json::Object{};
+  const auto &design=p.document.has("design") ? p.document.at("design") : empty_design;
+  const auto rect=round_layout_edges(box.x,box.y,box.width,box.height);
+  SubtitleStyle style{std::move(box),{},rect.x,rect.y,role,{}};
+  for (const auto &attachment:p.subtitles) {
+    auto &rasters=style.rasters.emplace_back();
+    for (const auto &cue:attachment.srt.cues) {
+      auto input=cue.json();
+      std::get<Json::Object>(input.value)["role"]=role;
+      auto resolved=resolve_title(design,input,canvas_format(layout),field);
+      std::get<Json::Object>(resolved.value).try_emplace("anchor","top-center");
+      rasters.push_back(rasterize_title(p,std::move(resolved),field,rect.w,rect.h,total_pixels,{},&cue));
+    }
+  }
+  const auto &safe=style.rasters.front().front().safe;
+  style.safe_area={rect.x+safe.left,rect.y+safe.top,rect.x+safe.right,rect.y+safe.bottom};
+  layout.subtitles=std::move(style);
+}
+
+Json subtitle_style_report(const SequenceLayout &layout) {
+  if (!layout.subtitles) return Json::Object{{"visible",false}};
+  const auto &style=*layout.subtitles;
+  const auto &box=style.box;
+  const auto &metadata=style.rasters.front().front().metadata;
+  return Json::Object{{"visible",true},{"role",style.role},{"anchor",metadata.at("anchor")},
+      {"font",metadata.at("font")},{"size",metadata.at("size")},{"wrap_width",metadata.at("wrap_width")},
+      {"box",Json::Object{{"box",box.name},{"x",box.x},{"y",box.y},{"width",box.width},{"height",box.height}}},
+      {"safe_area",bounds(style.safe_area)}};
+}
+
 namespace {
+struct ActiveSubtitle {
+  const SubtitleAttachment &attachment;
+  const SequenceClip &clip;
+  const SubtitleCue &cue;
+  Rational begin, end;
+  const Title *raster;
+  int x=0, y=0;
+};
+
+std::vector<ActiveSubtitle> active_subtitles(const Project &p,const SequenceLayout &layout,Rational tick) {
+  std::vector<ActiveSubtitle> active;
+  std::int64_t stack_height=0;
+  for (const auto &clip:p.clips) {
+    if (clip.kind!="video" || !clip.active_at(tick)) continue;
+    const auto subtitle=std::find_if(p.subtitles.begin(),p.subtitles.end(),[&](const auto &entry) {
+      return entry.asset==clip.asset && entry.stream==clip.stream;
+    });
+    if (subtitle==p.subtitles.end()) continue;
+    const auto source_tick=clip.source_time(tick);
+    for (std::size_t i=0;i<subtitle->srt.cues.size();++i) {
+      const auto &cue=subtitle->srt.cues[i];
+      const auto begin=std::max(cue.begin,clip.begin),end=std::min(cue.end,clip.end);
+      if (source_tick<begin || !(source_tick<end)) continue;
+      const Title *raster=layout.subtitles ? &layout.subtitles->rasters[subtitle-p.subtitles.begin()][i] : nullptr;
+      active.push_back({*subtitle,clip,cue,clip.at+(begin-clip.begin),clip.at+(end-clip.begin),raster});
+      if (raster) stack_height+=raster->height;
+    }
+  }
+  if (!layout.subtitles) return active;
+  const auto &style=*layout.subtitles;
+  const auto safe_height=style.safe_area.bottom-style.safe_area.top;
+  std::int64_t offset=0;
+  for (auto &entry:active) {
+    const auto &raster=*entry.raster;
+    // Anchor the entire active stack. Keep the role's authored offset.
+    const auto individual_shift=(safe_height-raster.height)*raster.anchor_y/2;
+    const auto stack_shift=(safe_height-stack_height)*raster.anchor_y/2;
+    const auto y=style.y+raster.y-individual_shift+stack_shift+offset;
+    offset+=raster.height;
+    if (y>=style.safe_area.bottom || y+raster.height<=style.safe_area.top) {
+      entry.raster=nullptr;
+      continue;
+    }
+    entry.x=style.x+raster.x;
+    entry.y=int(y);
+  }
+  return active;
+}
+
+Json subtitle_ink(const ActiveSubtitle &entry,TextBounds safe) {
+  if (!entry.raster) return nullptr;
+  const auto &raster=*entry.raster;
+  const auto &ink=raster.ink;
+  const TextBounds canvas{entry.x+ink.left,entry.y+ink.top,entry.x+ink.right,entry.y+ink.bottom};
+  if (canvas.left>=safe.left && canvas.top>=safe.top && canvas.right<=safe.right && canvas.bottom<=safe.bottom)
+    return bounds(canvas);
+  TextBounds visible{safe.right,safe.bottom,safe.left,safe.top};
+  for (int y=std::max(canvas.top,safe.top);y<std::min(canvas.bottom,safe.bottom);++y)
+    for (int x=std::max(canvas.left,safe.left);x<std::min(canvas.right,safe.right);++x)
+      if (raster.pixels[std::size_t(y-entry.y)*raster.width+(x-entry.x)]>>24) {
+        visible.left=std::min(visible.left,x);visible.top=std::min(visible.top,y);
+        visible.right=std::max(visible.right,x+1);visible.bottom=std::max(visible.bottom,y+1);
+      }
+  return bounds(visible);
+}
+
 class TitleSource final : public freej_engine::CompositionSource {
+  const Project &project_;
   const SequenceLayout &layout_;
   std::shared_ptr<freej_engine::CompositionSource> source_;
   freej_engine::FrameLease paint(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,
       const std::function<void()> &check) {
     std::shared_ptr<freej_engine::Frame> out;
-    for(auto &c:layout_.titles) {
-      if(r.begin<c.begin || !(r.begin<c.end)) continue;
-      if(!out) out=std::make_shared<freej_engine::Frame>(*input);
-      const auto scale=title_control(c,r.begin);
+    const auto overlay=[&](const Title &c,int origin_x,int origin_y,double scale,TextBounds clip) {
       const int width=int(std::ceil(c.width*scale)), height=int(std::ceil(c.height*scale));
-      const int origin_x=c.x+(c.width-width)*c.anchor_x/2, origin_y=c.y+(c.height-height)*c.anchor_y/2;
-      int left=std::max(0,origin_x),top=std::max(0,origin_y),right=std::min(layout_.width,origin_x+width),bottom=std::min(layout_.height,origin_y+height);
+      origin_x+=(c.width-width)*c.anchor_x/2;
+      origin_y+=(c.height-height)*c.anchor_y/2;
+      const int left=std::max(clip.left,origin_x),top=std::max(clip.top,origin_y);
+      const int right=std::min(clip.right,origin_x+width),bottom=std::min(clip.bottom,origin_y+height);
+      if (right<=left || bottom<=top) return;
+      if (!out) out=std::make_shared<freej_engine::Frame>(*input);
       for(int y=top;y<bottom;++y) {
         if(check && y%64==0) check();
         for(int x=left;x<right;++x) {
@@ -232,12 +360,18 @@ class TitleSource final : public freej_engine::CompositionSource {
           over(out->pixels[std::size_t(y)*layout_.width+x],rgba);
         }
       }
+    };
+    for (const auto &c:layout_.titles) {
+      if (r.begin<c.begin || !(r.begin<c.end)) continue;
+      overlay(c,c.x,c.y,title_control(c,r.begin),{0,0,layout_.width,layout_.height});
     }
+    if (layout_.subtitles) for (const auto &entry:active_subtitles(project_,layout_,r.begin))
+      if (entry.raster) overlay(*entry.raster,entry.x,entry.y,1,layout_.subtitles->safe_area);
     return out ? out : input;
   }
 public:
-  TitleSource(const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source)
-    :layout_(layout),source_(std::move(source)) {}
+  TitleSource(const Project &p,const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source)
+    :project_(p),layout_(layout),source_(std::move(source)) {}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override {return source_->resolve(r);}
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s) override {
     return paint(r,source_->prepare(r,s),{});
@@ -251,35 +385,65 @@ public:
   freej_engine::MissingPicture missing(freej_engine::SourceSnapshot::Availability a) const override {return source_->missing(a);}
 };
 }
-std::shared_ptr<freej_engine::CompositionSource> title_source(const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source) {
-  if(layout.titles.empty()) return source;
-  return std::make_shared<TitleSource>(layout,std::move(source));
+Json subtitle_explain(const Project &p,const SequenceLayout &layout,Rational tick) {
+  Json::Array entries;
+  for (const auto &entry:active_subtitles(p,layout,tick)) {
+    const auto box=layout.subtitles ? subtitle_style_report(layout).at("box") : Json();
+    entries.emplace_back(Json::Object{{"attachment",entry.attachment.id},{"clip",entry.clip.id},
+        {"source",entry.attachment.source_json()},{"cue",entry.cue.json()},
+        {"begin",entry.begin.json()},{"end",entry.end.json()},{"visible",bool(layout.subtitles)},{"box",box},
+        {"painted_bounds",layout.subtitles ? subtitle_ink(entry,layout.subtitles->safe_area) : Json()}});
+  }
+  return entries;
+}
+std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &p,const SequenceLayout &layout,
+    std::shared_ptr<freej_engine::CompositionSource> source) {
+  if (layout.titles.empty() && !layout.subtitles) return source;
+  return std::make_shared<TitleSource>(p,layout,std::move(source));
 }
 
-Json import_srt(const std::filesystem::path &path) {
-  auto data=bytes(path,"/srt",4*1024*1024);std::string text(data.begin(),data.end());
+Json SubtitleCue::json() const {
+  return Json::Object{{"id",id},{"begin",begin.json()},{"end",end.json()},{"text",text}};
+}
+
+SrtFile read_srt(const std::filesystem::path &path,const std::string &field) {
+  const auto data=bytes(path,field,4*1024*1024,"invalid_request");
+  std::string text(data.begin(),data.end());
   if(text.compare(0,3,"\xef\xbb\xbf")==0) text.erase(0,3);
   // Normalize CRLF, reject stray CR and unsupported SRT settings instead of guessing.
   for(std::size_t at=0;(at=text.find("\r\n",at))!=std::string::npos;) text.replace(at,2,"\n");
-  if(text.find('\r')!=std::string::npos) bad("/srt","stray carriage return");
-  std::istringstream input(text);std::string line;std::set<std::string> ids;Json::Array cues;
+  if(text.find('\r')!=std::string::npos) bad(field,"stray carriage return");
+  std::istringstream input(text);std::string line;std::set<std::string> ids;
+  SrtFile result;
   std::regex clock("^([0-9]{2,6}):([0-5][0-9]):([0-5][0-9]),([0-9]{3}) --> ([0-9]{2,6}):([0-5][0-9]):([0-5][0-9]),([0-9]{3})$");
   std::regex ordinal("^[1-9][0-9]{0,8}$");
   while(std::getline(input,line)) {
     if(line.empty()) continue;
-    if(!std::regex_match(line,ordinal)) bad("/srt","expected positive numeric cue ID");
-    auto id="srt-"+line;if(!ids.insert(id).second) bad("/srt","duplicate cue ID");
-    if(!std::getline(input,line)) bad("/srt","missing cue time");std::smatch m;
-    if(!std::regex_match(line,m,clock)) bad("/srt","expected exact HH:MM:SS,mmm --> HH:MM:SS,mmm");
-    auto stamp=[&](int i) {return Rational(std::stoll(m[i])*3600000+std::stoi(m[i+1])*60000+std::stoi(m[i+2])*1000+std::stoi(m[i+3]),1000);};
-    auto begin=stamp(1),end=stamp(5);if(!(begin<end)) bad("/srt","cue must have a nonempty half-open interval");
+    if(!std::regex_match(line,ordinal)) bad(field,"expected positive numeric cue ID");
+    auto id="srt-"+line;if(!ids.insert(id).second) bad(field,"duplicate cue ID");
+    if(!std::getline(input,line)) bad(field,"missing cue time");std::smatch m;
+    if(!std::regex_match(line,m,clock)) bad(field,"expected exact HH:MM:SS,mmm --> HH:MM:SS,mmm");
+    auto stamp=[&](int i) {
+      const auto milliseconds=std::stoll(m[i])*3600000+std::stoi(m[i+1])*60000+std::stoi(m[i+2])*1000+std::stoi(m[i+3]);
+      return Rational(milliseconds)*srt_time_base;
+    };
+    auto begin=stamp(1),end=stamp(5);if(!(begin<end)) bad(field,"cue must have a nonempty half-open interval");
     std::string content;while(std::getline(input,line) && !line.empty()) {if(!content.empty()) content+='\n';content+=line;}
-    if(content.empty() || content.size()>16384 || cues.size()>=256) bad("/srt","empty cue or cue size/count limit exceeded");
+    if(content.empty() || content.size()>16384 || result.cues.size()>=256) bad(field,"empty cue or cue size/count limit exceeded");
     // The strict JSON reader validates UTF-8 independently of the chosen font.
-    content=str(Json::parse(Json(content).dump()),"/srt");
-    cues.emplace_back(Json::Object{{"id",id},{"begin",begin.json()},{"end",end.json()},{"text",content}});
+    try { content=str(Json::parse(Json(content).dump()),field); }
+    catch (Error &e) { if (field!="/srt") e.field=field; throw; }
+    result.cues.push_back({std::move(id),std::move(content),begin,end});
   }
-  if(cues.empty()) bad("/srt","no subtitle cues");
-  return Json::Object{{"ok",true},{"source_sha256",digest_bytes(data.data(),data.size())},{"cues",std::move(cues)}};
+  if(result.cues.empty()) bad(field,"no subtitle cues");
+  result.digest=digest_bytes(data.data(),data.size());
+  return result;
+}
+
+Json import_srt(const std::filesystem::path &path) {
+  const auto srt=read_srt(path,"/srt");
+  Json::Array cues;
+  for (const auto &cue:srt.cues) cues.push_back(cue.json());
+  return Json::Object{{"ok",true},{"source_sha256",srt.digest},{"cues",std::move(cues)}};
 }
 }

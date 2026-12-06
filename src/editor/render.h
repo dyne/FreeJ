@@ -7,7 +7,8 @@ std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &pr
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,
     std::shared_ptr<freej_engine::CompositionSource> source,int width,int height);
 Json swatch(const Project &project,const std::filesystem::path &output,std::int64_t frame);
-std::shared_ptr<freej_engine::CompositionSource> title_source(const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source);
+std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &project,const SequenceLayout &layout,
+    std::shared_ptr<freej_engine::CompositionSource> source);
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &project,
     const SequenceLayout &layout,bool delivery_color,bool include_audio=true);
 std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout);

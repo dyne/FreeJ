@@ -12,8 +12,138 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+from keynote_fixture import create
 from test_probe import run
 from test_resolve import workspace, document_time as q
+
+
+def check_source_subtitles(cli, env, root, passed):
+    keynote = root / "subtitle-keynote"
+    create(keynote)
+    project = keynote / "opening.json"
+    doc = json.loads(project.read_text())
+    source = keynote / "captions.srt"
+    blocks = [
+        ("1", "01:36:01,960", "01:36:02,000", "Ends at the trim"),
+        ("2", "01:36:01,980", "01:36:02,040", "Crosses the in point"),
+        ("7", "01:36:10,000", "01:36:10,080", "Été à Zürich\nÀ bientôt, garçon!"),
+        ("8", "01:36:10,039", "01:36:10,121", "Overlaps and crosses the split"),
+        ("9", "01:36:10,080", "01:36:10,160", "Starts at the split"),
+        ("10", "01:36:13,960", "01:36:14,080", "Crosses the out point"),
+        ("11", "01:36:14,000", "01:36:14,080", "Starts at the out point"),
+    ]
+    data = "\n\n".join(f"{n}\n{begin} --> {end}\n{text}" for n, begin, end, text in blocks)
+    data = (data + "\n").replace("\n", "\r\n").encode()
+    source.write_bytes(data)
+    attachment = {"id": "captions", "asset": "recording", "stream": 0, "path": source.name,
+                  "sha256": hashlib.sha256(data).hexdigest(), "source_time_base": q(F(1,1000))}
+    doc["subtitle_attachments"] = [attachment]
+    original, speech = doc["clips"]
+    repeated = copy.deepcopy(original)
+    repeated.update(id="repeated", at=q(F(18)))
+    repeated["range"].update(start=q(F("5769.96")), end=q(F("5770.16")))
+    unrelated = dict(copy.deepcopy(repeated), id="unrelated", asset="different-asset", at=q(F(20)))
+    doc["assets"].append(dict(doc["assets"][0], id="different-asset"))
+    doc["clips"] += [repeated, unrelated]
+
+    def call(command, *args, error=None):
+        project.write_text(json.dumps(doc))
+        result = subprocess.run([str(cli), "edit", command, str(project), *map(str,args), "--json"],
+                                capture_output=True, env=env, cwd=root, timeout=30)
+        answer = json.loads(result.stdout)
+        if error is None:
+            assert result.returncode == 0 and answer["ok"], (answer, result.stderr)
+        else:
+            assert result.returncode != 0 and (answer["error"]["code"], answer["error"]["field"]) == error, answer
+        return answer
+
+    def explain(n):
+        return call("explain", "--frame", n)
+
+    def expect(n, *ids):
+        active = explain(n)["subtitles"]
+        assert [entry["cue"]["id"] for entry in active] == [f"srt-{i}" for i in ids], active
+        return active
+
+    resolved = call("validate")["resolved"]["subtitle_attachments"][0]
+    original_cue = {"id": "srt-7", "text": blocks[2][3], "begin": q(F(5770)), "end": q(F("5770.08"))}
+    assert resolved["id"] == "captions" and resolved["sha256"] == attachment["sha256"]
+    assert resolved["source_time_base"] == q(F(1,1000)) and resolved["cues"][2] == original_cue
+    assert resolved["source"] == {"asset": "recording", "stream": 0,
+                                  "sha256": hashlib.sha256((keynote / "keynote.mkv").read_bytes()).hexdigest()}
+    title = explain(124)
+    assert not title["subtitles"] and [entry["id"] for entry in title["titles"]] == ["opening"]
+    opening, = expect(125, 2)
+    assert (opening["begin"], opening["end"]) == (q(F(5)), q(F("5.04")))
+    expect(126)
+    expect(324)
+    first, = expect(325, 7)
+    assert first == {"attachment": "captions", "clip": "Keynote", "cue": original_cue, "source": resolved["source"],
+                     "begin": q(F(13)), "end": q(F("13.08")),
+                     "visible": False, "box": None, "painted_bounds": None}
+    _, off_grid = expect(326, 7, 8)
+    assert (off_grid["begin"], off_grid["end"]) == (q(F("13.039")), q(F("13.121")))
+    expect(327, 8, 9)
+    expect(328, 8, 9)
+    expect(329)
+    last, = expect(424, 10)
+    assert (last["begin"], last["end"]) == (q(F("16.96")), q(F(17)))
+    expect(425)
+    next_use, = expect(451, 7)
+    assert next_use == dict(first, clip="repeated", begin=q(F("18.04")), end=q(F("18.12")))
+    expect(501)
+    passed("source-subtitle-intersections-overlaps-exact-ticks-and-repeated-asset")
+
+    tail = copy.deepcopy(original)
+    tail.update(id="tail", at=q(F("13.08")))
+    tail["range"]["start"] = original["range"]["end"] = q(F("5770.08"))
+    doc["clips"].insert(1, tail)
+    assert all(cue["clip"] == "Keynote" for cue in expect(326, 7, 8))
+    after_split = expect(327, 8, 9)
+    assert all(cue["clip"] == "tail" and cue["begin"] == q(F("13.08")) for cue in after_split)
+    assert after_split[0]["cue"] == off_grid["cue"]
+    passed("source-subtitle-cue-identity-and-adjacency-survive-split")
+
+    for edited in (original, tail, speech):
+        at = edited["at"]
+        edited["at"] = q(F(at["num"], at["den"]) + 2)
+    doc["titles"][0]["end"] = q(F(7))
+    expect(374)
+    delayed, = expect(375, 7)
+    assert delayed == dict(first, begin=q(F(15)), end=q(F("15.08")))
+    original["range"]["start"] = q(F("5762.12"))
+    expect(371)
+    retrimmed, = expect(372, 7)
+    assert retrimmed == dict(first, begin=q(F("14.88")), end=q(F("14.96")))
+    passed("source-subtitle-seven-second-opening-and-retrim-remap-source-clock")
+
+    invalid = "invalid_request"
+    prefix = "/subtitle_attachments/0/"
+    for key, value, code in [
+        ("id", doc["id"], invalid),
+        ("asset", "missing", invalid),
+        ("stream", 1, invalid),
+        ("stream", 99, invalid),
+        ("source_time_base", q(F(1,25)), invalid),
+        ("sha256", "0"*64, "subtitle_digest_mismatch"),
+        ("sha256", "bad", invalid),
+        ("path", str(source), invalid),
+        ("path", "missing.srt", invalid),
+    ]:
+        doc["subtitle_attachments"][0] = dict(attachment, **{key: value})
+        call("validate", error=(code, prefix + key))
+    doc["subtitle_attachments"] = [attachment, dict(attachment, id="duplicate-binding")]
+    call("validate", error=(invalid, "/subtitle_attachments/1/stream"))
+    doc["subtitle_attachments"] = [attachment]
+    malformed = b"1\n00:00:00,000 --> 00:00:00,100\n\xff"
+    doc["subtitle_attachments"][0] = dict(attachment, sha256=hashlib.sha256(malformed).hexdigest())
+    source.write_bytes(malformed)
+    call("validate", error=("invalid_json", prefix + "path"))
+    source.write_bytes(data)
+    doc["subtitle_attachments"][0] = attachment
+    call("render", "-o", source, error=(invalid, "/output"))
+    assert source.read_bytes() == data
+    passed("source-subtitle-attachment-validation-and-input-protection")
 
 
 def main():
@@ -558,6 +688,7 @@ def main():
                                       for y in range(15) for x in range(13))
         assert pixels() == expected
         passed("bound-paint-clips-animated-geometry-and-preserves-fade-opacity-order")
+        check_source_subtitles(cli, env, root, passed)
     print(f"PASS edit-tracks: {count} cases")
 
 
