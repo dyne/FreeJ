@@ -1,9 +1,9 @@
 Name:		freej
-Summary:	Linux video DJ and mixing
+Summary:	FreeJ video mixer for live composition, mixing and titling
 Version:	2.0.0
 Release:	1%{?dist}
 Source:		freej-%{version}.tar.gz
-URL:		http://freej.dyne.org
+URL:		https://dyne.org/freej/
 License:	GPLv3
 Group:		Applications/Multimedia
 BuildRequires:  cmake >= 3.24

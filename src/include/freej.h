@@ -16,11 +16,11 @@
  * Free Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-/** @mainpage FreeJ - vision mixer
+/** @mainpage FreeJ video mixer
  
     @section sec_intro Introduction
 
-    FreeJ is a GNU/Linux command-line vision mixer. Multimedia applications
+    FreeJ video mixer is a GNU/Linux live video editor and compositor. Multimedia applications
     can also embed its engine through the libfreej C++ API.
 
     @section sec_architecture Architecture

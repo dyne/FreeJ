@@ -1,3 +1,5 @@
+Historical scripting introduction. For current show scripts see
+doc/scripting-contracts.md and https://dyne.org/freej/guide/live.html.
 
 FREEJ SCRIPT INTRODUCTION
 

@@ -12,7 +12,7 @@ else()
     set(freej_version 2.0.0)
 endif()
 project(freej VERSION "${freej_version}" LANGUAGES C CXX
-    HOMEPAGE_URL "https://freej.dyne.org")
+    HOMEPAGE_URL "https://dyne.org/freej/")
 
 include(GNUInstallDirs)
 include(CTest)

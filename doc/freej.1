@@ -1,32 +1,16 @@
-.\" Process this file with
-.\" groff -man -Tascii foo.1
-.\"
-.TH FREEJ 1 "August 2005" UNIX "User Manuals"
+.TH FREEJ 1 "December 2026" "FreeJ video mixer" "User Manuals"
 .SH NAME
-FreeJ - vision mixer
+FreeJ video mixer \- live video editor, compositor and post-production mixer
 .SH SYNOPSIS
-.B freej [
-.I options
-.B ] [
-.I streaming options
-.B ] [
-.I layer files and video devices
-.B ]
-
+.B freej
+.RI "[options] [-j show.js] [layer files]"
+.br
+.B freej edit
+.I command arguments
 .SH DESCRIPTION
-\fBFreeJ\fP is a vision mixer: an instrument for realtime video
-manipulation used in the fields of dance teather, veejaying, medical
-visualisation and TV.
-
-With FreeJ multiple layers can be filtered thru effect chains and then
-mixed together. The supported layer inputs are images, movies, live
-cameras, particle generators, text scrollers and more.
-All the resulting video mix can be shown on multiple and remote
-screens, encoded into a movie and streamed live to the internet.
-
-FreeJ can be automated via JavaScript and controlled via MIDI and joystick.
-
-
+FreeJ video mixer composes layers for live shows and renders saved sequences
+with picture, audio and timed titles. Run freej -h for the live CLI options
+or freej edit --help for the commands in your installed build.
 .SH OPTIONS
 .IP "--scheduler live|timeline"
 Select one playback policy at startup. The default is live, preserving
@@ -51,11 +35,6 @@ set resolution to \fBW\fPidthx\fBH\fPeight, default is 400x300
 start with all layers deactivated
 .IP "-j [\fI javascript.js \fP]"
 run the \fBjavascript.js\fP script file
-.IP "-e [\fI file.ogg \fP]"
-set the filename of the local encoded ogg-theora movie (default is: freej.ogg),
-files already existing are not overwritten, instead filename-2.ogg is used;
-if a number is given, the corresponding file descriptor is used.
-
 .SH EXACT EDITING
 freej edit preview PROJECT -o FILE [--scheduler timeline]
 .br
@@ -83,75 +62,21 @@ atomic revision-checked move, trim and split operations by stable clip IDs.
 Dry-run reports conservative affected ranges and an inverse patch. Stale
 revisions, including retries, are rejected without applying twice. Assets
 remain read only. See editor.md and the installed JSON schemas for details.
-.SH FILES AND DEVICES
-\fBFreeJ\fP can run with an infinite number of layers, as much as your
-CPU can handle. Layer types are recognized from file extensions.
-
-\fBSupported layers types\fP include:
-.IP "\fImovies\fP (*.avi|*.asf|*.asf|*.wma|*.wmv|*.mov|*.mpeg)"
-.IP "\fItext\fP (*.txt)"
-depends from \fBfreetype\fP library \fIhttp://freetype.org\fR
-.IP "\fIcameras\fP thru the Video4Linux device (/dev/v4l/*)"
-.IP "\fIimages\fP (*.png|*.jpg and more)"
-.IP "\fIparticle generator\fP"
-can be created from the command line as \fBlayer_gen\fP
-to create a layer that doesn't needs any input, just draws nice particles
-.IP "\fIany file type\fP"
-if not recognized will be threated as a text scrolling layer showing
-its contents scrolling them vertically on the screen
-
 .SH EXAMPLES
-
-Scripting examples are available in the documentation, usually found locally
-in /usr/share/doc/freej and online on freej.dyne.org/docs/scripting
-
-For example this freej script will start a stream right away:
-
-   // create a video encoder object - values [1-100]
-
-   //                 video qlty   video bit  audio qlty  audio bit
-   encoder =
-    new VideoEncoder( 10,          64000,     5,          24000);
-   encoder.stream_host("giss.tv");
-   encoder.stream_port(8000);
-   encoder.stream_title("testing new freej");
-   encoder.stream_username("source");
-   encoder.stream_password("2t645");
-   encoder.stream_mountpoint("freej-test.ogg");
-
-   register_encoder(encoder);
-   encoder.start_stream();
-   // encoder.start_filesave("prova.ogg");
-
-but be sure to actually play something in it: open a camera or movie layer.
-
-Don't stop reading  documentation, this manual is not  the only source
-of information.
-
+From the extracted static package's examples/layouts directory:
+.PP
+../../bin/freej -s 960x540 -j live-layout.js
+.PP
+For an interview edit with captions and ducked music, run the packaged
+examples/interview/interview.py recipe. See its README for arguments.
 .SH DOCUMENTATION
-
-Please have a look at http://lab.dyne.org/FreejTutorial for a 
-guide with nice examples about using Freej.
-
+https://dyne.org/freej/
 .SH AUTHORS
-.nf
-Denis "Jaromil" Rojo - author and mantainer
-<\fIhttp://rastasoft.org\fR>
-
-Silvano "Kysucix" Galliani - truetype text layer
-
-A full list of developers and contributors can be found in the AUTHOR
-file distributed with the source package.
-
-\fBFreeJ\fP development is supported by the Nederlands Instituut voor
-Mediakunst - Montevideo/Time Based Arts.
-
-This manual page was written and is mantained by Jaromil & Asbesto.
-
-Write to the mailinglist on <\fIhttp://lists.dyne.org/freej\fR> to
-contact developers.
-.fi
-
+Copyright (C) 2001-2026 by Dyne.org foundation
+.br
+Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+.br
+Original manual by Jaromil and Asbesto. See AUTHORS for contributors.
 .SH COPYING
 Permission is granted to copy, distribute and/or modify this manual
 under the terms of the GNU Free Documentation License, Version 1.1 or
@@ -159,8 +84,3 @@ any later version published by the Free Software Foundation; with no
 Invariant Sections. Permission is granted to make and distribute
 verbatim copies of this manual page provided the above copyright
 notice and this permission notice are preserved on all copies.
-
-.SH AVAILABILITY
-The most recent version of \fIFreeJ\fR can be attained from its
-homepage at \fIhttp://freej.dyne.org\fR and from the \fIftp.dyne.org\fR
-software repository.

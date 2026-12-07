@@ -1,195 +1,44 @@
-
- -=:[ dyne.org software foundry ]:=--- -  -- -   proudly presents:
-
-
-  o__ __o__/_                                            __o__
- <|    v                                                   |
- < >                                                      / \
-  |         \o__ __o     o__  __o     o__  __o            \o/
-  o__/_      |     |>   /v      |>   /v      |>            |
-  |         / \   < >  />      //   />      //            < >
- <o>        \o/        \o    o/     \o    o/      \        |
-  |          |          v\  /v __o   v\  /v __o    o       o
- / \        / \          <\/> __/>    <\/> __/>    <\__ __/>
-
-              [[[  FreeJ 2.0  ]]]
-
-                      https://github.com/dyne/FreeJ
-
-:: BUILD ON LINUX
-
-FreeJ builds with CMake 3.24 or newer and Ninja on Debian 13 amd64.
-See INSTALL for the build commands and doc/native-profiles.md for the
-pinned SDKs. Choose the compatibility profile to load third-party frei0r
-plugins or the static profile for a standalone CLI with built-in effects.
-
-:: OVERVIEW
-
-FreeJ  is a  vision mixer:  a  digital instrument  for realtime  video
-manipulation used  in the fields  of dance teather,  veejaying, online
-streaming, medical visualisation and TV.
-
-It runs a  video engine in which multiple layers  can be filtered thru
-effect  chains  and then  mixed  together  with  images, movies,  live
-cameras, particle generators, text scrollers and vector graphics.  All
-the resulting video mix can be shown on a screen, encoded into a movie
-and streamed live to the internet.
-
-FreeJ can be controlled locally or remotely, also from multiple places
-at the same time, using its ascii console interface; operations can be
-scripted in  javascript and triggered  live via keyboard,  mouse, MIDI
-controllers,  Joysticks,  OSC  clients,  Wiimotes and more devices.
-
-FreeJ is released free under the GNU General Public License (v3).
-
-
-
-:: FEATURES
-
-++ reads and renders layers from multiple sources:
-   webcams, TV, divx/avi movies, images, txt files and more
-++ can encode in Ogg/Theora video, recording on local file
-   and streaming live to an online Icecast server
-++ can be controlled from remote: VJoE - VeeJay over Ethernet
-++ can be scripted in object oriented javascript
-++ supports frei0r video plugins
-++ very efficient video engine with multithreaded layers
-++ Emacs/Vi style console with hotkeys and completion
-++ multiple controllers at the same time (Midi,Joystick etc.)
-
-
-
-
-:: HISTORY
-
-This software started being  developed as a digital instrument Jaromil
-used  in dance-theater  performances. Since  2001  ongoing development
-took  inspiration  from   various  artists  and  programmers:  Andreas
-Schiffler,  Roberto Paci Dalo',  Tom Demeyer,  Francescopaolo Isidoro,
-Kentaro Fukuchi,  Luigi Pagliarini, Isabella  Bordoni, to name  just a
-few.
-
-Set the VeeJay Free! was the first motto for this software.
-
-In 2003 Kysucix joined  development contributing the streaming feature
-and helping  to include  the javascript parser.  He employed  FreeJ in
-interactive installations while working with Studio Azzurro.
-
-Since 2004 Jaromil has been employed by Montevideo / Time Based Arts
-(NIMK) and his research  and development  activity also converged in
-FreeJ development.
-
-In 2005 Mr.Goil  joined development, writing programmable controllers,
-reviewing the scripting environment and adding more features.
-
-In 2007  the austrian initiative Netculture.lab  supported Jaromil and
-Mr.Goil  developing the  BeTV release:  it enhanced  scriptability and
-streaming, with a major cleanup of the code and wider support of video
-plugins.
-
-After revamping their enthusiasm in the Chaos Computer Camp, in 2008
-both Jaromil and  Mr.Goil met  regularly in  code sessions , rapidly
-driving the  project  towards a  stable  javascript  API.  Meanwhile
-Blender2Crystal  developer  Caedes  has  joined implementing  python
-bindings and using the FreeJ engine in a 3d environment.
-
-In  2009 FreeJ  development  is  sponsored  by  Digitale Pioneers  and
-almost  the  entire  team had  the opportunity to  join the Wintercamp
-organised by  the  Institute of Network Cultures in Amsterdam; here, a
-week  of  coding  &  sharing  gave  a  significant push  to the entire
-project, leading  to  many  bug  fixes  and  some  really  interesting
-rewriting and optimization into the code. Those magical  days  saw the
-presence of Jaromil, Acracia, Xant  & V@nex living  in Amsterdam, Vlax
-from Oaxaca (Mexico), Kobaiashi &  Shammash from Italy, Crash, Tomak &
-Asbesto  from  Sicilia  (Italy),  Mr.Goil  from  Germany,   Andy  from 
-Australia, Adnan from Switzerland, Lluis  from  France,  and Rama from 
-Argentina. What a nice family! :)
-
-For the time  being, FreeJ is employed in  various video performances,
-interactive  installations and  online TV  streams, as  well  used for
-visualisations in medical analysis.
-
-Developers are  keen to accept  projects and propositions in  order to
-sustain the  development activity and involve  more developers, please
-join our  mailinglist on  http://lists.dyne.org to collaborate  and be
-part of our history :)
-
-
-
-
-
-:: GET STARTED
-
-To start rolling with FreeJ you can have a look to the online
-documentation on http://freej.dyne.org
-
-Most  powerful uses of  FreeJ involve  scripting for  live interaction
-with devices and video compositing,  still a first look at the console
-controller can give an initial picture of how the software works.
-
-A nice tutorial to start is: http://lab.dyne.org/FreejTutorial 
-
-Tutorials,  examples and  scripting reference  are available  from the
-website as well along with the distributed sourcecode, in the doc/ and
-scripts/ directories. GNU/Linux distributions usually ship these files
-inside /usr/share/freej and /usr/doc/FreeJ*
-
-As development  unrolls suggestions and feedback are  welcome, join us
-on the freej mailinglist on http://lists.dyne.org and let us know your
-impressions and ideas.
-
-
-
-:: TEAM
-
- Denis "Jaromil" Roio        - FreeJ author and mantainer
-
- Silvano "Kysucix" Galliani  - Scriptability, encoding and layers
-
- Christoph "Mr.Goil" Rudorff - Scriptability and several controllers
-
- Luca "Shammash" Bigliardi   - Debian packaging and core development
-
- Andrea "Xant" Guzzo         - OSX porting and core development
-
- parts of  included code are  written by Andreas  Schiffler (sdl_gfx),
- Jan  Gerber  (theorautils),  Dave  Griffiths  (audio  bus),  Nemosoft
- (ccvt), Charles  Yates (yuv2rgb), Steve Harris  (liblo), Sam Lantinga
- (sdl_*),  Jean-Christophe  Hoelt (goom),  L.   Donnie Smith  (cwiid),
- Olivier Debon (flash).
- 
-
- documentation, testing and user case studies have bee contributed by:
- Anne-Marie Skriver, Marloes de Valk, Piotr Sobolewski
-
- refer to the AUTHORS file for a full list of contributions
-
-
-
-
-
-:: DISCUSSION
-
-A mailinglist for further discussion about FreeJ is running on
-
-                  http://lists.dyne.org
-
-For chat we hang around the  channel #dyne on irc.dyne.org - access is
-free via  SSL on port 9999,  connection IP is kept  anonymous for your
-own privacy.
-
-
-
-
-
-
-:: DEVELOPMENT
-
-Source, issues and pull requests are at https://github.com/dyne/FreeJ.
-
-
-:: DISCLAIMER
-
+FreeJ video mixer
+=================
+
+FreeJ video mixer is a live video editor and compositor, and a post-production
+tool for mixing and titling. Denis “Jaromil” Roio started it in 2001 as an
+instrument for dance theatre. V2 development focuses on the video mixer:
+perform a layered composition live or return to an exact edit for review.
+
+Website and guide: https://dyne.org/freej/
+Releases: https://github.com/dyne/FreeJ/releases
+Source, issues and contributions: https://github.com/dyne/FreeJ
+
+Getting started
+---------------
+
+On Linux amd64, extract the static release and run ./freej/bin/freej -v.
+From a checkout, ./install.sh verifies the latest release and installs it
+in ~/.local/share/freej/current. It links the CLI into ~/.local/bin and the
+editing skill into ~/.agents/skills/freej-edit. Include ~/.local/bin on PATH.
+
+Run a live JavaScript show with freej -j show.js. For post-production,
+freej edit --help lists the commands supported by your installed binary.
+Try doc/editor-demo/README.md for an interview with two alternate cuts,
+titles, captions and a music mix. USAGE provides entry points for both modes.
+
+The compatibility build loads external frei0r modules. The static release
+includes Brightness, Invert0r and onecol0r. See INSTALL and
+doc/native-profiles.md for the CMake build on Debian 13 amd64.
+
+The website sources and local preview instructions are in docs/.
+For the project history see docs/guide/history.md. AUTHORS records the
+contributions to the engine, ports, plugins, documentation and tests.
+
+Copyright (C) 2001-2026 by Dyne.org foundation
+Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+
+Free software under the GNU General Public License, version 3 or later.
+See COPYING. Individual contributors and bundled libraries retain their
+copyright and licence notices.
+
+Historical copyright notices:
 FreeJ is (c) 2001 - 2009 by Denis Roio
          (c) 2004 - 2005 by Silvano Galliani
 	 (c) 2005 - 2008 by Christoph Rudorff
@@ -197,33 +46,3 @@ FreeJ is (c) 2001 - 2009 by Denis Roio
 	 (c) 2008 - 2009 by Pablo Martin
 
 Statically included libraries are copyright of the respective authors.
-
-This  source code  is free  software; you  can redistribute  it and/or
-modify it  under the terms of  the GNU Public License  as published by
-the Free Software Foundation; either  version 3 of the License, or (at
-your option) any later version.
-
-This source  code is distributed in  the hope that it  will be useful,
-but  WITHOUT  ANY  WARRANTY;  without  even the  implied  warranty  of
-MERCHANTABILITY or FITNESS FOR  A PARTICULAR PURPOSE.  Please refer to
-the GNU Public License for more details.
-
-You should have  received a copy of the GNU  Public License along with
-this source  code; if not,  write to: Free Software  Foundation, Inc.,
-675 Mass Ave, Cambridge, MA 02139, USA.
-
-
-Agent-assisted editing
-----------------------
-
-Run ./install.sh from a FreeJ checkout to download and verify the latest
-prebuilt release for your platform. Linux amd64 is currently available.
-The installer keeps the complete package in ~/.local/share/freej/current/, exposes
-the executable at ~/.local/bin/freej and the skill at ~/.agents/skills/freej-edit.
-Add ~/.local/bin to PATH if needed. Each run replaces the previous package, including same-version reinstalls.
-For a release that predates the bundled skill, the installer uses the skill
-from the checkout. Use freej edit --help to check which commands that binary supports.
-
-See .agents/skills/freej-edit/SKILL.md for the headless editing workflow,
-Python recipes and live JavaScript controls. Run freej edit --help for the
-commands supported by your installed binary.

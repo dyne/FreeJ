@@ -7,7 +7,7 @@ abi_version=@FREEJ_LIBRARY_ABI@
 spidermonkey_version=@FREEJ_MOZJS_VERSION@
 
 Name: freej
-Description: FreeJ vision mixer library
+Description: FreeJ video mixer library
 Version: @PROJECT_VERSION@
 Libs: @FREEJ_PC_LIBS@
 Cflags: -I${includedir} -I${includedir}/freej @FREEJ_PC_CFLAGS@
