@@ -240,14 +240,6 @@ bool JsExecutionContext::init_class() {
     image_layer_methods,
     object_proto);
 
-#ifdef WITH_FLASH
-  REGISTER_CLASS("FlashLayer",
-    flash_layer_class,
-    (js_construct<&flash_layer_class, flash_layer_constructor>),
-    NULL,
-    flash_layer_methods,
-    object_proto);
-#endif
 
 #ifdef WITH_AUDIO
   REGISTER_CLASS("AudioJack",

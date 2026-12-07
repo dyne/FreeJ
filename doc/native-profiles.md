@@ -103,6 +103,104 @@ Configure prints the enabled selections and exports them through the installed
 These are build selections. The historical movie factory and other runtime
 limitations are recorded in the [capability ledger](capabilities.md).
 
+## Build for this Debian machine
+
+Use the compatibility profile with Debian's glibc and shared libraries.
+This recipe builds FreeJ's C and C++ code with GCC's `-O3`,
+`-march=native`, `-mtune=native`, and link-time optimization, with the
+x86-64 SIMD paths enabled. Build on the machine that will run it. The
+result can use instructions unavailable on other CPUs. Libraries from
+Debian retain their package build options.
+
+On Debian 13 amd64, install the compiler and shared development packages.
+Debian's FFmpeg 7.1 packages supply `libavfilter-dev` and the other media
+libraries for this build.
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake ninja-build ccache pkg-config python3 git \
+    libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+    libswresample-dev libavfilter-dev libpipewire-0.3-dev \
+    libogg-dev libvorbis-dev libtheora-dev libfftw3-dev \
+    libsamplerate0-dev liblo-dev libshout-dev \
+    libfreetype-dev libfontconfig-dev libcairo2-dev libasound2-dev \
+    libx11-dev libxss-dev
+```
+
+For optional screenshots, ASCII output, or Wii remote input, add
+`libgd-dev`, `libaa1-dev`, or `libcwiid-dev libbluetooth-dev`, respectively.
+
+Debian 13's SDL3 and SDL3_image packages are older than FreeJ's minimums
+of 3.4.20 and 3.4.8. Use the shared SDL SDK from FreeJ's lock file and the
+pinned standalone SpiderMonkey build. FreeJ checks the exact SpiderMonkey
+source revision as well as the version. If you have those builds already,
+set `sdl_sdk` to the SDL install prefix and `mozjs_obj` to the SpiderMonkey
+object directory. Both paths should remain available when you build.
+
+To prepare them from the checkout, install the SDK build prerequisites and
+use a persistent directory without spaces. The compiler extracted by the
+legacy helper is used to bootstrap SpiderMonkey. FreeJ itself uses Debian's
+system GCC and G++.
+
+```bash
+sudo apt install curl xz-utils patch m4 llvm zlib1g-dev \
+    libxext-dev libxrender-dev libxrandr-dev libxcursor-dev libxi-dev \
+    libxinerama-dev libxfixes-dev libxkbcommon-dev libgl-dev libegl-dev \
+    libpng-dev libjpeg-dev libtiff-dev libwebp-dev
+
+sdk_dir="$HOME/.local/opt/freej-native-sdk"
+mkdir -p "$sdk_dir"
+python3 tests/legacy-linux-sdk.py "$sdk_dir/compiler" --skip-historical-media
+tests/mozjs-linux-sdk.sh "$sdk_dir/mozjs" "$sdk_dir/compiler/gcc12"
+CC=gcc CXX=g++ tests/sdl-linux-sdk.sh compatibility "$sdk_dir/sdl"
+mozjs_obj="$sdk_dir/mozjs/obj"
+sdl_sdk="$sdk_dir/sdl/sdk"
+```
+
+From the source checkout, keep `sdl_sdk` and `mozjs_obj` set as above.
+Select that SDL prefix and let pkg-config resolve the other libraries from
+Debian. Use a fresh build directory and a separate install prefix for the
+tuned executable.
+
+```bash
+unset CPPFLAGS CFLAGS CXXFLAGS LDFLAGS LD_LIBRARY_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
+export PKG_CONFIG_PATH="$sdl_sdk/lib/pkgconfig"
+pkg-config --print-errors --exists \
+    'sdl3 >= 3.4.20' 'sdl3-image >= 3.4.8' 'sdl3-ttf >= 3.2.2' \
+    'libavfilter >= 10.5.100' 'libpipewire-0.3 >= 0.3.65'
+
+build="$PWD/build-native-shared"
+prefix="$HOME/.local/opt/freej-native"
+opt_flags='-O3 -DNDEBUG -march=native -mtune=native'
+cmake -S . -B "$build" -G Ninja \
+    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+    -DCMAKE_BUILD_TYPE=Release \
+    "-DCMAKE_C_FLAGS_RELEASE=$opt_flags" "-DCMAKE_CXX_FLAGS_RELEASE=$opt_flags" \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -DFREEJ_WITH_CPU_ACCEL=ON \
+    -DFREEJ_NATIVE_PROFILE=compatibility "-DFREEJ_MOZJS_OBJDIR=$mozjs_obj" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
+    "-DCMAKE_INSTALL_PREFIX=$prefix"
+cmake --build "$build" --parallel "$(nproc)"
+ctest --test-dir "$build" --output-on-failure --no-tests=error \
+    -R '^(freej-script-scene|frame-step-test)$'
+cmake --install "$build"
+```
+
+The install includes `libfreej.so.1` and the pinned SpiderMonkey shared
+library. Its loader path includes the local SDL SDK. Keep the SDL prefix
+in place while using this install. Check the dependencies on the installed
+engine, where FFmpeg and PipeWire are linked:
+
+```bash
+"$prefix/bin/freej" -v
+ldd "$prefix/lib/libfreej.so.1"
+readelf -d "$prefix/lib/libfreej.so.1" | grep -E 'NEEDED|RUNPATH'
+```
+
+The FFmpeg and PipeWire entries should resolve to Debian's system library
+directory, and the SDL entries to the shared SDL prefix. All entries
+should resolve to a file.
+
 ## Build the SDKs
 
 Use Debian 13 amd64 and a scratch path without spaces. The compiler, development

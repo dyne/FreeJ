@@ -2,16 +2,16 @@
 
 ## Writing a show
 
-Both Linux profiles use SpiderMonkey from Firefox Release 161.0.1. Show
-files and console commands can use `let` and `const`, destructuring, arrow
-functions, template literals, optional chaining, nullish coalescing,
+Both Linux profiles use SpiderMonkey from Firefox Release 161.0.1. Show files
+and commands submitted through the native API can use `let` and `const`,
+destructuring, arrow functions, template literals, optional chaining, nullish coalescing,
 `BigInt`, `Intl` and Promises. FreeJ supplies the host functions and
 objects. Browser and Node APIs such as `document`, `fetch`, `setTimeout`,
 `require` and `process` are outside the embedding. Show files are classic
 scripts; load shared definitions with `include(path)`.
 
-Use `freej -j show.js`, a positional `.js` file, or the interactive
-console. FreeJ evaluates `include` in the current realm, looking first
+Use `freej -j show.js` or pass a positional `.js` file. FreeJ evaluates
+`include` in the current realm, looking first
 from the working directory and then in its compiled script library.
 `GeometryLayer`, `ImageLayer`, `Layer` and `Screen` expose the scene.
 Configure it with `add_layer`, `set_fps`, `set_clear_all`, `run` and
@@ -240,10 +240,11 @@ means an assertion about behavior, not merely a call in an example.
 | `rand`, `srand`, `strstr`, `scandir`, `read_file`, `file_to_strings` | Examples use helpers; no focused assertion. Finite `file_to_strings` input supports L1.2; deterministic random/file/error semantics remain gaps. |
 | `exec` | No assertion; starts an external process. Excluded from the small device-free baseline. |
 
-## Interactive sessions and show files
+## Native command evaluation and show files
 
 `Context::parse_js_cmd` and `JsParser::parse` share one lazily created
-console realm per engine. A command returns 1 for successful evaluation
+realm per engine, called the console realm in the implementation. A command
+returns 1 for successful evaluation
 and 0 for an error. Syntax errors leave the realm available. On an
 uncaught exception, changes to JavaScript globals completed before the
 throw remain in place, and the engine releases the controller listeners
@@ -453,7 +454,7 @@ the new headless cases with their own frei0r providers.
 | AudioJack and VideoEncoder | L1 used synthetic PipeWire PCM and native teardown. L3 checked JS encoder registration/unload and a borrowed audio attachment. | The additions use no audio source. Physical capture, recording synchronization, latency and streaming need the audio graph, endpoint or device that supplies those signals. |
 | Reset, reload and quit | L1 exercised deferred reset and quit. L3 checked repeated unload with a survivor, exact frames, callbacks, stale IDs and bounded runtime counts. | The recovery case adds failure → retry → unload → reset with a live peer, then destroys either engine before polling and unloading the survivor. It runs three cycles in each of four creation/destruction orders. |
 | Camera and XGrab | Registration is conditional. | Pixel values, permission errors, and capture lifetime still need a V4L2 source or X11 drawable. |
-| Joystick, MIDI, ViMo, Wii and Flash | Registration depends on the selected backend. | Physical event handling needs devices or backend-specific emulators. Flash is disabled in these profiles. |
+| Joystick, MIDI, ViMo and Wii | Registration depends on the selected backend. | Physical event handling needs devices or backend-specific emulators. |
 
 | Global functions | Covered through L3 | L4 evidence and remaining limits |
 | --- | --- | --- |

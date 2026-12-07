@@ -150,7 +150,7 @@ symbols retain the legacy flag interface. Engine interruption is handled by
 
 The Linux profile checks exercise software viewports, filters, triggers and
 OSC loopback. Physical input devices and build-conditional camera, CWiid,
-ViMo, Flash, and screenshot backends still require their own verification.
+ViMo and screenshot backends still require their own verification.
 The existing `use()` stub reports an error for an existing file.
 
 ### Frame and stop contracts to establish before extraction

@@ -1,4 +1,5 @@
 # SHA256 and URL for the reference SDK archives.
+70589f831ca11aadf000a9f20240f17785072f0f48d68b61f1ab7b198c3830b6 https://snapshot.debian.org/archive/debian/20250202T030201Z/pool/main/s/slang2/libslang2-dev_2.3.3-5%2Bb2_amd64.deb
 d282d53d1c98c3e1319ba87ab26a4b99ad72c6711e5357691ea7133dc8353667 https://ffmpeg.org/releases/ffmpeg-0.8.15.tar.bz2
 6198f5611e97a2f41b80e210a3fb918b8b32d0da07e340a5922de0b691a8edca https://snapshot.debian.org/archive/debian/20250316T085253Z/pool/main/g/gcc-12/cpp-12_12.4.0-5_amd64.deb
 6132dd2ecd744be40cfbd4aea146cf1ec7284c515158edc18d44e8bc40f4ec94 https://snapshot.debian.org/archive/debian/20250316T085253Z/pool/main/g/gcc-12/g%2B%2B-12_12.4.0-5_amd64.deb

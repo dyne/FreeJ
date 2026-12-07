@@ -22,7 +22,7 @@ LAYER = 1
 FILTER = 2
 SCREEN = 3
 
-class MyConsole(freej.ConsoleController):
+class MyConsole(object):
     def __init__(self, statuslist, statusbar):
         self.statuslist = statuslist
         #self.scrolledwindow = scroll
@@ -35,13 +35,6 @@ class MyConsole(freej.ConsoleController):
         self.statusbar = statusbar
         self.status_id = self.statusbar.get_context_id('freej')
         self.statusbar.push(self.status_id, "FreeJ started")
-        freej.ConsoleController.__init__(self)
-
-    def poll(self):
-        return 0
-
-    def dispatch(self):
-        return 0
 
     def notice(self, msg):
         """
@@ -75,12 +68,6 @@ class MyConsole(freej.ConsoleController):
         self.statusbar.push(self.status_id, msg)
         path = self.statuslist.get_model().get_path(iter)
         self.statuslist.scroll_to_cell(path, None)
-
-    def refresh(self, msg):
-        print " X*", msg
-
-    def old_printlog(self, msg):
-        self.advance(self.infoicon, msg)
 
 # -----------------------------------------------------
 
@@ -215,7 +202,6 @@ class App(FreeJ):
         self.console = MyConsole(self.statustree, self.statusbar)
         self.popup = ContextMenu(self, ["delete"])
         self.pyctx = PythonExecutionContext()
-        freej.set_console(self.console)
         # init freej
         FreeJ.__init__(self)
         # setup python execution context main engine pointers

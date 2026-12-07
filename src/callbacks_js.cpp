@@ -167,9 +167,6 @@ void *js_get_native(JSContext *, JS::Value value, const JSClass *base) {
     {&generator_layer_class, &layer_class},
     {&image_layer_class, &layer_class},
     {&cam_layer_class, &layer_class},
-#ifdef WITH_FLASH
-    {&flash_layer_class, &layer_class},
-#endif
 #ifdef WITH_FFMPEG
     {&video_layer_class, &layer_class},
 #endif

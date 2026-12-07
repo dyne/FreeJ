@@ -83,7 +83,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             autoconf automake build-essential ca-certificates ccache cmake curl git \
             libtool llvm m4 meson ninja-build patch perl pkgconf python3 xz-utils zip zstd \
-            libslang2-dev libogg-dev libvorbis-dev liblo-dev \
+            libogg-dev libvorbis-dev liblo-dev \
             libfftw3-dev libsamplerate0-dev libasound2-dev libfontconfig-dev \
             libfreetype-dev libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxi-dev \
             libxcursor-dev libxfixes-dev libxss-dev libgl-dev libglu1-mesa-dev \

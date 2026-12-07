@@ -24,9 +24,7 @@ cameras, particle generators, text scrollers and more.
 All the resulting video mix can be shown on multiple and remote
 screens, encoded into a movie and streamed live to the internet.
 
-FreeJ can be controlled locally or remotely, also from multiple places
-at the same time, using its slick console interface; can be automated
-via javascript and operated via MIDI and Joystick.
+FreeJ can be automated via JavaScript and controlled via MIDI and joystick.
 
 
 .SH OPTIONS
@@ -51,15 +49,12 @@ set debug verbosity level to (1 to 3), default is 1
 set resolution to \fBW\fPidthx\fBH\fPeight, default is 400x300 
 .IP "-n"
 start with all layers deactivated
-.IP "-c"
-start without any interactive text console interface
 .IP "-j [\fI javascript.js \fP]"
 run the \fBjavascript.js\fP script file
 .IP "-e [\fI file.ogg \fP]"
 set the filename of the local encoded ogg-theora movie (default is: freej.ogg),
 files already existing are not overwritten, instead filename-2.ogg is used;
 if a number is given, the corresponding file descriptor is used.
-To start/stop the recording and streaming use ctrl-w while running.
 
 .SH EXACT EDITING
 freej edit preview PROJECT -o FILE [--scheduler timeline]
@@ -98,11 +93,8 @@ CPU can handle. Layer types are recognized from file extensions.
 depends from \fBfreetype\fP library \fIhttp://freetype.org\fR
 .IP "\fIcameras\fP thru the Video4Linux device (/dev/v4l/*)"
 .IP "\fIimages\fP (*.png|*.jpg and more)"
-.IP "\fIflash animations\fP (*.swf)"
-only the vectorial animation is supported (flash v.3),
-no scripting nor streaming, but that's in FreeJ anyway ;)
 .IP "\fIparticle generator\fP"
-can be crated from commandline as \fBlayer_gen\fP (or ctrl-g while running)
+can be created from the command line as \fBlayer_gen\fP
 to create a layer that doesn't needs any input, just draws nice particles
 .IP "\fIany file type\fP"
 if not recognized will be threated as a text scrolling layer showing

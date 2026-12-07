@@ -217,12 +217,6 @@ function MovieLayer() { };
 MovieLayer.prototype		= new Layer();
 
 ///////////////////////////////////////////////////
-// FLASH LAYER
-
-function FlashLayer() { };
-FlashLayer.prototype		= new Layer();
-
-///////////////////////////////////////////////////
 // CAMERA LAYER
 
 function CamLayer() { };

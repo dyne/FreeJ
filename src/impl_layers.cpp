@@ -190,22 +190,6 @@ Layer *create_layer(Context *env, char *file) {
       return(NULL);
 
   }
-#ifdef WITH_FLASH
-  else if(strncasecmp(end_file_ptr-4,".swf",4)==0) {
-
-	    nlayer = new FlashLayer();
-      if(!nlayer->init( env )) {
-	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	delete nlayer; return NULL;
-      }
-
-	    if(!nlayer->open(file_ptr)) {
-	      error("create_layer : SWF open failed");
-	      delete nlayer; nlayer = NULL;
-	    }
-
-  }
-#endif
 //   else { /* FALLBACK TO SCROLL LAYER */
 
 //     func("opening scroll layer on generic file type for %s",file_ptr);

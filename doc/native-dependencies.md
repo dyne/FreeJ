@@ -21,7 +21,6 @@ Staging only rewrites absolute prefixes in Debian pkg-config files.
 | SDL3_image 3.4.8 | `image_layer.cpp` uses `IMG_Load` and converts the result to the engine's native pixel format. | PNG/zlib, TIFF and WebP plus the TIFF and WebP private libraries. JPEG decoding is enabled. | SDL_image release `LICENSE.txt` and codec package copyrights |
 | Bundled SDL_gfx | `geo_layer.cpp` uses the primitives and `sdl_screen.cpp` uses the rotate/zoom implementation. | FreeJ builds the bundled algorithms against SDL3 surfaces. | Bundled source banners |
 | SDL3_ttf 3.2.2 | `text_layer.cpp` uses TrueType rasterization on SDL3 surfaces. | FreeType and its codec dependencies. Fonts are runtime files. | SDL_ttf release `LICENSE.txt` and FreeType package copyright |
-| S-Lang 2.3.3 and bundled slw | `console_ctrl.cpp` uses `SLangConsole`, whose implementation calls `SLang_init_tty`, `SLkp` and `SLsmg` functions. | Debian S-Lang archive with libdl/libm. The bundled slw archive also uses FreeJ's Entry, Linklist and logging objects plus the C++ runtime and pthreads. The interactive console uses a terminal and terminfo. | S-Lang package copyright and `lib/slw/COPYING` |
 | Bundled CCVT | YUV conversion entry points such as `ccvt_420p_bgr32`, with a portable C path. | The Make graph builds `libccvt.a` for the video, capture and encoding paths. | `lib/ccvt/COPYING` |
 | SpiderMonkey from Firefox Release 161.0.1 | `jsparser.cpp` hosts the standalone JSAPI on its script owner thread. | The [engine lock](../tests/mozjs-probe/engine.lock) pins the source and build tools. Compatibility links the staged `libmozjs-161.so`. Strict-static groups the packaged engine, Rust and pure-virtual support archives with the pinned native closure. | Mozilla's build and source license notices are installed under `share/doc/freej/spidermonkey`. |
 | FFmpeg 7.1.5 | The movie decoder and editor use libavformat, libavcodec, libavutil, libswscale and libswresample. The dialogue limiter uses libavfilter. | The [pinned movie SDK](../tests/movie-linux-sdk.lock) builds shared or static decoder libraries, FFV1/float32 PCM encoding, Matroska muxing and the alimiter and aresample filters. | FFmpeg source notices |
@@ -49,11 +48,11 @@ The bundled source pins are from commit
 | Path | SHA-256 | Alternative |
 | --- | --- | --- |
 | `lib/ccvt` | `a5d7b686256b96c3ef7c726406e6e74ea5ba3b88c7c45da76f69bf1558efe9bb` | No parallel system provider |
-| `lib/slw` | `20b82fc2d5453d9996d9d7940282831ef61fa01c8984b0e7f5f913062c4af93a` | No system slw, uses system S-Lang |
+| `lib/slw` | `20b82fc2d5453d9996d9d7940282831ef61fa01c8984b0e7f5f913062c4af93a` | Removed with the S-Lang console. |
 | `lib/javascript` | `c075ed9fb3f25d2d4be7333da823d17adc6aee35900b7c505c598d01f0fb8a69` | Old JSAPI, with configure's system probes retained |
 | `lib/sdl_gfx` | `dbcb7cad243c59683819cb12d82c94043dd7ffb81dc9d6531a81aa57fbf0d903` | Original system provider was SDL_gfx 2.0.25. |
 | `lib/sdl_ttf` | `088559b857464d82e5538a0913ec278a1aabdf516f0291361d5f4df41a627276` | Removed. The current text layer uses SDL3_ttf. |
-| `lib/flash` | `52c8ec0efcbdd68820ca5ee3ed55faa60e88f6272483d929c329f8fb3e707805` | Optional bundled library only |
+| `lib/flash` | `52c8ec0efcbdd68820ca5ee3ed55faa60e88f6272483d929c329f8fb3e707805` | Removed with the Flash layer. |
 
 ## Other frontend and opt-in dependencies
 
@@ -68,7 +67,6 @@ selection and an archive check using its existing options and probes.
 | GL/GLU experimental screens, `gluNewQuadric` via `--enable-opengl` | GLU 9.0.2, `24effdfb952453cc00e275e1c82ca9787506aba0282145fff054498e60e19a65`. | Archive selection is open. Runtime needs an OpenGL ABI provider and compatible display/driver. The default display uses SDL software rendering. |
 | Alternate cameras, libunicap `unicap_open` | `--enable-unicap` selects a compatible SDK. The host's source index has no candidate. | Static flags and archive pin are open. Capture device and drivers match the selected unicap backend. The default Linux camera implementation is V4L2. |
 | Alternate cameras, legacy OpenCV C API `cvCaptureFromCAM` | `--enable-opencv` probes `opencv`. Debian's 4.10.0+dfsg source `4ca619efbad524c550771ab110332fc81293fb720bd03980fe58bc15f9ca3be8` is an inventory candidate. Compatibility with the legacy package name and capture API is unverified. | No static flags or archive pin established. Requires the selected OpenCV video I/O backend and a device. Linux V4L2 remains selectable. |
-| SWF v3, `FlashNew` | `--enable-flash` selects the bundled 0.4.12 pin. GPL source notices are in `lib/flash`. | Conditional `libflash.la` plus its C++/math inputs. Show supplies the SWF file. |
 | Dmalloc instrumentation | `--with-dmalloc`, candidate 5.5.2 source `d3be5c6eec24950cb3bd67dbfbcdf036f1278fae5fd78655ef8cdf9e911e428a`. | `dmalloc.h` and `dmallocthcxx` when selected. No archive selected in the reference. |
 | Historical Cocoa/QuickTime frontend | Retired with the Xcode project. | The pinned reference checkout preserves the original sources. |
 
@@ -142,7 +140,7 @@ records the context for features and examples that predate these profiles.
 | --- | --- |
 | Top-level Autoconf program probes dating to `95e8599d` | `AM_INIT_AUTOMAKE` requires `AC_PROG_AWK`, `AC_PROG_INSTALL` and `AC_PROG_MAKE_SET`. Its results feed the generated Makefiles, including the test and install rules. `configure.ac` now relies on these existing checks. The deleted awk and make calls only repeated earlier checks, and Autoconf already expanded the install check once. The bundled JS subconfigure keeps its own checks. To roll back this change, restore the three calls in the top-level `configure.ac` and regenerate with `./autogen.sh`. |
 | Historical source under `src/obsolete/` | The old Avifile, GOOM, GTK, OSD, scrolling/text, V4L1, font and scaling implementations were removed along with the Xcode project. The reference revision preserves them. |
-| Shipped libraries under `lib/` and the source pins above | The native build selects bundled SDL_gfx and the pinned SDL3_ttf SDK. CCVT and slw remain bundled. |
+| Shipped libraries under `lib/` and the source pins above | The native build selects bundled SDL_gfx and the pinned SDL3_ttf SDK. CCVT remains bundled. |
 | Package and link metadata | CMake configures `freej.pc` for the selected profile. Static consumers need the staged archive group and retained factory initializers. The RPM recipe uses CMake. |
 | Scripting bindings and parameter conversions in `src/parameter*.cpp`, `src/frei0r.cpp` and `scripts/javascript/lib/param.js` | Keep each conversion at its caller's ABI. The native frei0r loader and built-in descriptor registry already share the host conversion path from `ae56e52a`. The JS wrappers pass values to the engine and expose script-facing names and ranges. The SWIG build directory was removed in `3fb0744b`. The Python and Ruby samples provide historical context. |
 
