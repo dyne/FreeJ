@@ -172,6 +172,12 @@ def check_native_recipe(cli, skill, guide, root):
     assert project.read_bytes() == revision_four
     assert call(retry)["revision"] == 5
     assert fileset(source) == source_before and fileset(raw) == assets_before
+    # Existing file-preview values and project filenames are not selectors.
+    literal_project = work / "--show"
+    literal_project.write_bytes(project.read_bytes())
+    preview = call(["freej", "edit", "preview", literal_project.name, "--around", "Slide",
+                    "--context-frames", "1", "-o", "--screen", "--json"])
+    assert preview["ok"] and (work / "--screen" / "preview.mkv").is_file()
     print("Native recipe, layout and caption observations, and stale-revision recovery passed")
 
 def check_embedded_schemas():
@@ -287,12 +293,54 @@ def check_drawing_recipes(cli, script_test, directory):
     assert "references/drawing.md#play-the-installed-fingerprint-show" in handbook
     fingerprint = scripts / "fingerprint-show.js"
     show = subprocess.run(
-        [cli, "-c", "-D", "1", "-s", "640x360", "-j", fingerprint],
+        [cli, "edit", "preview", "--show", fingerprint, "--screen"],
         cwd=directory, env=env, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, timeout=15,
     )
     assert show.returncode == 1, show.stdout
     assert "Fingerprint show rendered 80 frames" in show.stdout.splitlines(), show.stdout
+    assert "encoder" not in show.stdout.lower(), show.stdout
+
+    guard = directory / "recording-request.js"
+    guard.write_text('''
+const enc = new VideoEncoder(50, 64000, 0, 0);
+if (register_encoder(enc)) throw new Error("encoder activated in rehearsal");
+if (enc.start_filesave("forbidden.ogg")) throw new Error("recording activated in rehearsal");
+if (enc.start_stream()) throw new Error("stream activated in rehearsal");
+echo("Rehearsal output guards observed");
+quit();
+''')
+    guarded = subprocess.run([cli, "edit", "preview", "--show", guard, "--screen"],
+                             cwd=directory, env=env, capture_output=True, text=True, timeout=15)
+    assert guarded.returncode == 1, (guarded.stdout, guarded.stderr)
+    assert "Rehearsal output guards observed" in guarded.stdout, (guarded.stdout, guarded.stderr)
+    for operation in ("encoder activation", "file recording", "streaming"):
+        assert f"Screen rehearsal: native {operation} is disabled" in guarded.stderr, guarded.stderr
+    assert not (directory / "forbidden.ogg").exists()
+    assert "starting stream" not in guarded.stderr and "initializing encoder" not in guarded.stderr
+    for arguments in (["missing.json", "--screen", "-o", "forbidden.mkv"],
+                      ["--show", "missing.js", "--screen", "-o", "forbidden.ogg"],
+                      ["--show", "missing.js", "--screen", "--layout", "Portrait"],
+                      ["missing.json", "--screen", "--screen"]):
+        conflict = subprocess.run([cli, "edit", "preview", *arguments], cwd=directory,
+                                  env=env, capture_output=True, text=True, timeout=5)
+        report = json.loads(conflict.stdout)
+        assert conflict.returncode == 2 and report["error"]["field"] == "/arguments", report
+    assert not (directory / "forbidden.mkv").exists()
+    long_directory = directory
+    for _ in range(3):
+        long_directory /= "long-rehearsal-" + "x" * 170
+    long_directory.mkdir(parents=True)
+    long_show = long_directory / "exact-show.js"
+    assert len(str(long_show).encode()) > 511
+    long_show.write_text('echo("Exact long rehearsal path"); quit();\n')
+    truncated_show = Path(str(long_show)[:511])
+    truncated_show.write_text('echo("WRONG truncated rehearsal path"); quit();\n')
+    exact = subprocess.run([cli, "edit", "preview", "--show", long_show, "--screen"],
+                           cwd=directory, env=env, capture_output=True, text=True, timeout=15)
+    assert exact.returncode == 1 and "Exact long rehearsal path" in exact.stdout, (exact.stdout, exact.stderr)
+    assert "WRONG truncated rehearsal path" not in exact.stdout, exact.stdout
+    print("PASS trusted show rehearsal, recording/stream guards and incompatible options before input loading")
 
     source = fingerprint.read_text()
 

@@ -34,6 +34,16 @@
 #include <convertvid.h>
 #include "engine/frame_storage.h"
 
+namespace {
+std::atomic<bool> rehearsal_mode{false};
+}
+void VideoEncoder::set_rehearsal_mode(bool enabled) { rehearsal_mode.store(enabled); }
+bool VideoEncoder::output_allowed(const char *operation) {
+  if (!rehearsal_mode.load()) return true;
+  error("Screen rehearsal: native %s is disabled",operation);
+  return false;
+}
+
 /* function below taken from ccvt_misc.c
    CCVT: ColourConVerT: simple library for converting colourspaces
    Copyright (C) 2002 Nemosoft Unv. */
@@ -281,6 +291,7 @@ void VideoEncoder::thread_teardown() {
 }
 
 bool VideoEncoder::set_filedump(const char *filename) {
+  if (filename && !output_allowed("file recording")) return false;
   std::lock_guard<VideoEncoder> lock(*this);
   if (filedump_fd)
     filedump_close();

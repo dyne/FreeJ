@@ -31,6 +31,21 @@ and plays the master PCM mix through the default audio device. The device's
 consumption of the queued samples drives the picture clock. Silent sequences
 use a monotonic clock. Playback reads the source media directly.
 
+`freej edit preview PROJECT --screen` opens this same player with `--layout`,
+`--start`, `--pause-at` and the normal review controls. It displays the current
+picture and plays the master mix without starting an encoder or creating a
+preview file. File preview remains `freej edit preview PROJECT -o FILE`.
+Output options, `--json` and file-preview options cannot accompany `--screen`.
+
+To rehearse a live show, run `freej edit preview --show SHOW.js --screen`.
+Shows are trusted local JavaScript programs, with the same layers and
+controllers as `freej -j SHOW.js`. Relative show assets resolve from the
+working directory. Rehearsal disables native encoder activation, file
+recording and streaming, including calls made by the script, and reports
+each denied operation. It does not sandbox arbitrary script filesystem or
+network operations. Use the classic live command for recording a performance.
+The host retains its startup-script quit status of 1.
+
 ### Assemble and revise the keynote
 
 Start with raw inputs from the synthetic fixture or the same files from
@@ -175,10 +190,24 @@ and Source `01:36:05.000`.
 | Left | Go back five sequence seconds and retain the current play or pause state. |
 | Right | Advance one frame while paused. |
 | L | Switch to the next named layout. |
+| R | Reload the saved project and local inputs at the playhead. Named layouts also have a **Reload** button. |
 | N | Open **Add note** on the paused frame. |
 | A | Open **Approve layout** when a named layout is paused. |
 | Tab, Enter | Move focus through the available review controls and activate the focused control. |
 | Q or Escape | Close the window. |
+
+After saving an edit, press R or activate **Reload**. FreeJ validates a new
+composition and master mix before replacing either. It preserves the selected
+layout, sequence position and playing or paused state; a shortened edit clamps
+to its last frame. A missing selected layout is reported without replacing the
+loaded edit: switch to a surviving layout and reload again. Invalid JSON or
+unavailable inputs leave the last loaded picture and mix usable.
+
+The window identifies the reloaded revision, or the revision retained after a
+failure. Notes and approvals use the loaded document and opened inputs, rather
+than a newer file that has not been reloaded. Save local media by replacing the
+file atomically when keeping an older review open; modifying an opened media
+inode in place can invalidate its existing input verification.
 
 `--start` and the optional one-shot `--pause-at` select the frame containing
 the requested time. `--layout NAME` selects a saved layout ID at launch.
