@@ -222,6 +222,79 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  musl:
+    name: Linux amd64 musl source-built SpiderMonkey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+    defaults:
+      run:
+        shell: bash
+    env:
+      FREEJ_CI_JOBS: '4'
+      FREEJ_MOZJS_PROFILE: musl
+      FREEJ_MOZJS_DOWNLOAD_CACHE: /tmp/mozjs-downloads
+    steps:
+      - name: Provision native build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl git llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Install pinned target SDK
+        id: musl
+        uses: dyne/musl-action@abc4ba007dfe8305b78ca772445db4418090e64f
+        with:
+          target_arch: x86_64
+          version: v3.2.0
+      - name: Restore verified engine downloads
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: /tmp/mozjs-downloads
+          key: freej-mozjs-musl-inputs-${{ hashFiles('tests/mozjs-probe/*.lock', 'tests/mozjs-inputs.sh', 'tests/mozjs-linux-sdk.sh', 'tests/mozjs-musl-build.sh', 'tests/mozjs-stage-provenance.py', '.github/workflows/build.yml') }}
+      - name: Build and verify standalone musl SpiderMonkey
+        env:
+          CC: ${{ steps.musl.outputs.CC }}
+          CXX: ${{ steps.musl.outputs.CXX }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+          MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
+        run: |
+          printf 'musl-action=abc4ba007dfe8305b78ca772445db4418090e64f sdk=%s sha256=%s\n' "$MUSL_VERSION" "$MUSL_SHA256"
+          bash tests/test-mozjs-inputs.sh
+          # GCC 12 is a native compiler; musl-action outputs compile target objects.
+          python3 tests/legacy-linux-sdk.py /tmp/freej-musl-host --skip-historical-media
+          tests/mozjs-linux-sdk.sh /tmp/freej-musl-engine /tmp/freej-musl-host/gcc12
+          python3 tests/test-mozjs-musl.py /tmp/freej-musl-engine
+          mkdir -p "$FREEJ_MOZJS_DOWNLOAD_CACHE"
+          cp /tmp/freej-musl-engine/inputs/* "$FREEJ_MOZJS_DOWNLOAD_CACHE/"
+      - name: Link production FreeJ and evaluate JavaScript once
+        env:
+          CC: ${{ steps.musl.outputs.CC }}
+          CXX: ${{ steps.musl.outputs.CXX }}
+        run: |
+          sdk=$(realpath "$(dirname "$CC")/../..")
+          python3 tests/test-mozjs-stage-select.py /tmp/freej-musl-engine/stage "$sdk"
+          bash tests/freej-musl-build.sh /tmp/freej-musl /tmp/freej-musl-engine "$CC" "$CXX"
+          python3 tests/freej-musl-smoke.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk"
+      - name: Retain musl provenance and final link evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: freej-musl-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/freej-musl/src/freej.map
+            /tmp/freej-musl/*.json
+            /tmp/freej-musl/freej.readelf*.txt
+            /tmp/freej-musl/smoke/
+            /tmp/freej-musl-engine/stage/share/mozjs-161/
+            /tmp/freej-musl-engine/archive.mri
+            /tmp/freej-musl-engine/archive-members.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 1
+
   frei0r-parity:
     name: frei0r directory and built-in parity
     needs: native

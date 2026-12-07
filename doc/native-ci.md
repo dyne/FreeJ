@@ -45,6 +45,63 @@ python3 tests/version-workflow.py "$scratch/semver-action"
 
 ## Native build jobs
 
+The separate musl job pins `dyne/musl-action` at
+`abc4ba007dfe8305b78ca772445db4418090e64f`, SDK `v3.2.0`, and x86_64.
+Its target CC/CXX and Rust linker come from that action; native GCC 12.4.0,
+rustc/cargo 1.95.0 and cbindgen 0.29.4 execute on the Debian host. The engine
+input lock includes both GNU host and musl target Rust standard libraries.
+GNU builds select only the host component. Download cache keys bind the lock
+and recipe, and every restored archive is checked again before extraction.
+The extracted Firefox release stamp must match the lock before patching.
+`FREEJ_MOZJS_PROFILE=musl FREEJ_MOZJS_PREPARE_ONLY=1` exercises input and
+toolchain preparation without configuring or building an engine. The
+`mozjs-inputs` CTest checks cache hit/miss validation and rejects a corrupt
+cached archive and a mismatched release stamp.
+
+The musl engine build follows the SDK v3.2.0 standalone recipe and its locked
+patches. FreeJ's existing native-stack patch is identical to that upstream
+patch and is applied once. Target zlib must supply its header, archive and
+pkg-config metadata inside the SDK. Target pkg-config and CMake searches
+exclude host libraries while native build programs remain available. The
+recipe builds with explicit GNU host and musl target triples, then combines
+the C++ engine, standalone support objects, Rust archive and pure-virtual
+support. It excludes dynamic environment interposers and localizes the
+remaining environment symbols as in the tagged recipe.
+
+The job-owned `stage/` contains `lib/libmozjs-161.a`, dereferenced headers in
+`include/mozjs-161`, the release stamp and `share/mozjs-161/provenance.json`.
+That manifest binds the archive and headers to their source stamp, compiler,
+target zlib, configuration and aggregation recipe. SDK archives and engine
+build outputs use distinct paths. To check a completed engine workspace, run
+`python3 tests/test-mozjs-musl.py WORK`; this also checks that missing target
+zlib is rejected while a host copy is present.
+
+FreeJ consumes this stage through `FREEJ_MOZJS_STAGE`, which requires the
+static profile and checks the locked version, standalone mode, musl target,
+source stamp and source/configuration/archive digests. The merged engine is
+linked once with its staged headers. All other static dependencies resolve
+inside the target SDK or compiler sysroot. The existing GNU object-directory
+and shared-library choices keep their original paths.
+
+After preparing an engine workspace, the musl production gate runs:
+
+```bash
+bash tests/freej-musl-build.sh NEW_FREEJ_WORK ENGINE_WORK TARGET_CC TARGET_CXX
+python3 tests/freej-musl-smoke.py FREEJ_WORK ENGINE_WORK DYNE_SDK_ROOT
+```
+
+The smoke check attributes `JS_NewContext` to a member of the canonical
+FreeJ-built archive in the final link map and rejects any SDK engine member.
+It also rejects missing or substituted trace evidence, checks x86-64 ELF
+identity with no interpreter or dynamic dependencies, and invokes that exact
+binary once with dummy SDL drivers. Its startup script evaluates and asserts
+42, emits `FREEJ_SOURCE_BUILT_MUSL_JS_42`, then exits through the documented
+startup-script `quit()` status of 1. The proof records both that status and
+the successful checker exit separately. The workflow retains the map,
+binary/engine digests, evaluation output and staged provenance in an artifact
+named with the checkout SHA, run ID and attempt. This job adds no release
+package variant.
+
 The job installs Debian build tools and runtime packages, records the exact
 package versions, and builds the SDKs using the same checksummed source inputs
 listed in [Native profiles](native-profiles.md). The SpiderMonkey recipe

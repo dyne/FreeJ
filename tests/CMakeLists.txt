@@ -1,4 +1,5 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME mozjs-inputs COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test-mozjs-inputs.sh")
 add_test(NAME edit-layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_layout.py" "$<TARGET_FILE:freej>")
 set_tests_properties(edit-layout PROPERTIES TIMEOUT 60)
 add_test(NAME edit-design COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_design.py" "$<TARGET_FILE:freej>")

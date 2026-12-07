@@ -1,0 +1,4 @@
+# Additional upstream v3.2.0 standalone patches; native-stack-static.patch is
+# byte-identical to FreeJ's existing copy and is applied once by the GNU recipe.
+2e3726ea20798793622af589f35bb4127d8d9be5a88a0303d9e1fad6207fde8e https://raw.githubusercontent.com/dyne/musl/v3.2.0/libs/patches/firefox-161.0.1.source/alpine-standalone-cargo-linker.patch
+0527b1979e894cd456c2659b7ee360ecbcd81fac384e5473b1442d0d1d096af4 https://raw.githubusercontent.com/dyne/musl/v3.2.0/libs/patches/firefox-161.0.1.source/standalone-static-libstdcxx.patch
