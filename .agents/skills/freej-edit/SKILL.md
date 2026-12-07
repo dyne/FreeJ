@@ -42,6 +42,21 @@ Keep rational times as integer numerator/denominator pairs. A frame number refer
 
 ## Review a saved sequence
 
+`freej edit preview PROJECT --screen` opens the same player as `play`, including
+`--layout`, `--start` and `--pause-at`. Rehearse a trusted local live script with
+`freej edit preview --show show.js --screen`. Native encoder activation,
+recording and streaming are disabled in this explicit rehearsal mode. Scripts
+retain arbitrary program access; rehearsal is not a sandbox. Use `preview
+PROJECT -o FILE` for an encoded file.
+
+After saving, press R or choose **Reload** in a named layout. The player validates
+the new picture and mix together, retains the playhead and transport state, and
+identifies the loaded revision. A shortened edit clamps to its last frame. A
+missing selected layout or invalid input leaves the loaded edit usable; select
+a surviving layout before retrying. Notes and approvals refer to the loaded
+revision and inputs. Replace media files atomically to retain older opened media
+for review; in-place writes can invalidate input verification.
+
 Open the version-2 project with FreeJ and its local source assets. Launch
 `play` directly. The `scripts/freej_edit.py` helper expects a JSON response.
 Use `--start` to open at a chosen Sequence time and `--pause-at` to stop at
@@ -108,6 +123,8 @@ Use a fresh destination for a preview bundle. Give the user the playable output,
 `capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
 `patch` require `--json`. `preview` and `render` accept it as an option.
 Use `play` for the interactive window without `--json`.
+The `preview --screen` forms also run interactively without `--json` or output
+options; `--show` accepts only the trusted local script and `--screen`.
 
 Commands run with `--json` return one object on stdout and diagnostics on
 stderr. Inspect `error.code`, `error.field` and `error.message` on failure.

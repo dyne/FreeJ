@@ -23,6 +23,7 @@
 #ifdef WITH_OGGTHEORA
 
 #include <shouter.h>
+#include <video_encoder.h>
 #include <jutils.h>
 
 extern bool got_sigpipe;
@@ -76,6 +77,7 @@ Shouter::~Shouter() {
 }
 
 bool Shouter::start() {
+  if (!VideoEncoder::output_allowed("streaming")) return false;
   if (running)
     return true;
   int res;

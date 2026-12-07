@@ -281,6 +281,7 @@ void ViewPort::remove_encoder(VideoEncoder *encoder) {
 
 bool ViewPort::add_encoder(VideoEncoder *enc) {
   func("%s",__PRETTY_FUNCTION__);
+  if (!VideoEncoder::output_allowed("encoder activation")) return false;
  
   if(enc->list) {
     error("moving an encoder from one screen to another is not supported");

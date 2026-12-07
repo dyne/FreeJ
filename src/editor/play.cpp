@@ -126,7 +126,7 @@ std::string visible_prefix(const std::string &text,std::size_t limit) {
   return text.substr(0,end)+"...";
 }
 
-enum class ReviewControl { none, layout, note, approve };
+enum class ReviewControl { none, layout, note, approve, reload };
 enum class ApprovalControl { none, confirm, cancel };
 
 struct ApprovalPrompt {
@@ -141,7 +141,8 @@ struct Devices {
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
   Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
   std::string name_line,sequence_line,source_line,title,review_status;
-  const bool named,switchable;
+  bool named,switchable;
+  bool initialized_audio=false;
   bool hovered=false,paused=false;
   ReviewControl focused=ReviewControl::none,pressed=ReviewControl::none;
   bool show_returned_note=false;
@@ -150,8 +151,8 @@ struct Devices {
   std::optional<NoteFont> note_font;
   std::optional<ReturnedNote> returned_note;
   int width=0,height=0;
-  const int footer,min_width;
-  SDL_FRect switch_button{},note_button{},approve_button{},save_button{},confirm_button{},cancel_button{};
+  int footer,min_width;
+  SDL_FRect switch_button{},note_button{},approve_button{},reload_button{},save_button{},confirm_button{},cancel_button{};
 
   Devices(const Project &p,const SequenceLayout &layout)
     :named(!layout.id.empty()),switchable(p.layouts.size()>1),footer(named ? 72 : 40),
@@ -171,21 +172,25 @@ struct Devices {
       check(bool(audio),"open audio playback device");
     }
   }
+  ~Devices() {
+    audio.reset();
+    if (initialized_audio) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+  }
   void set_note_window_minimum(bool editing) {
     const auto min_w=editing ? std::max(min_width,240) : (named ? min_width : 0);
     const auto min_h=editing ? footer+136 : (named ? footer+32 : 0);
     check(SDL_SetWindowMinimumSize(window.get(),min_w,min_h),"set review window minimum size");
   }
   void show(const Frame &picture,const std::string &label,const std::string &name,
-      std::string sequence,std::string source,bool is_paused,bool show_note) {
+      std::string sequence,std::string source,bool is_paused,bool show_note,std::string status={}) {
     name_line=name;
     sequence_line=std::move(sequence);
     source_line=std::move(source);
     title=label;
     paused=is_paused;
     show_returned_note=show_note;
-    review_status.clear();
-    if (!paused && focused!=ReviewControl::layout) focused=ReviewControl::none;
+    review_status=std::move(status);
+    if (!paused && focused!=ReviewControl::layout && focused!=ReviewControl::reload) focused=ReviewControl::none;
     if (width!=int(picture.layout.width) || height!=int(picture.layout.height)) {
       width=int(picture.layout.width);
       height=int(picture.layout.height);
@@ -243,6 +248,7 @@ struct Devices {
     return switchable && hits(event,switch_button);
   }
   ReviewControl control_at(const SDL_Event &event) const {
+    if (named && hits(event,reload_button)) return ReviewControl::reload;
     if (hits_switch(event)) return ReviewControl::layout;
     if (paused && hits(event,note_button)) return ReviewControl::note;
     if (paused && named && hits(event,approve_button)) return ReviewControl::approve;
@@ -408,6 +414,10 @@ struct Devices {
           && SDL_RenderDebugText(r,5,area+15,sequence_line.c_str())
           && SDL_RenderDebugText(r,5,area+27,source_line.c_str()),"draw review footer");
     }
+    if (named) {
+      reload_button={float(w-204),area+55,70,15};
+      button(reload_button,"Reload",focused==ReviewControl::reload);
+    }
     if (paused) {
       note_button=named ? SDL_FRect{float(w-126),area+55,114,15} :
           SDL_FRect{float(w-122),area+2,114,14};
@@ -427,8 +437,8 @@ struct Devices {
 
 class Player {
 public:
-  Player(const Project &p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
-    :p_(p),devices_(devices),mix_(p),layout_(layout),clock_(picture_clock()),stop_(stop),timings_(timings) {}
+  Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
+    :p_(std::make_unique<Project>(std::move(p))),devices_(devices),mix_(std::make_unique<AudioWindow>(*p_)),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {}
 
   void run(std::int64_t start,Clock::time_point opened,Clock::time_point loaded) {
     auto ready=Clock::now();
@@ -478,6 +488,7 @@ public:
             case SDLK_L:
               if (devices_.switchable) switch_layout();
               break;
+            case SDLK_R: reload(); break;
             case SDLK_RETURN: case SDLK_KP_ENTER:
               activate(devices_.focused);
               break;
@@ -502,7 +513,7 @@ public:
               break;
             }
             case SDLK_RIGHT:
-              if (paused_) locate(std::min(current_->request.frame+1,p_.output_count()-1),true);
+              if (paused_) locate(std::min(current_->request.frame+1,p_->output_count()-1),true);
               break;
           }
         } while (SDL_PollEvent(&event));
@@ -512,11 +523,108 @@ public:
   }
 
 private:
+  void reload() {
+    const auto began=Clock::now();
+    bool committed=false;
+    try {
+      // Suspend consumption without discarding the old queue. Validation may
+      // fail; the loaded composition, readers and PCM then remain usable.
+      if (devices_.audio) check(SDL_PauseAudioStreamDevice(devices_.audio.get()),"suspend reload audio");
+      const auto position=current_->request.begin;
+      auto project=std::make_unique<Project>(load_project(p_->project_path,ProjectLoadMode::regular,true));
+      if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
+      auto selected=project->default_layout;
+      const auto &id=p_->layouts[layout_].id;
+      if (!id.empty()) {
+        const auto found=std::find_if(project->layouts.begin(),project->layouts.end(),[&](const auto &layout){return layout.id==id;});
+        if (found==project->layouts.end()) throw Error("invalid_request","/layout","layout "+id+" is missing; select a surviving layout before reloading");
+        selected=found-project->layouts.begin();
+      }
+      validate_subtitle_rasters(*project);
+      const auto last=project->output_count()-1;
+      auto at=position*project->cadence;
+      const auto frame=std::min(last,at.num/at.den);
+      const bool clamped=!(position<project->finish);
+      auto stop=stop_;
+      if (stop) {
+        auto value=Rational(*stop)*Rational(p_->cadence.den,p_->cadence.num)*project->cadence;
+        stop=std::min(last,value.num/value.den);
+      }
+      bool pause=paused_ || clamped;
+      if (stop && *stop<=frame) { pause=true; stop.reset(); }
+      auto mix=std::make_unique<AudioWindow>(*project);
+      auto clock=picture_clock(*project,selected);
+      auto picture=clock->evaluate(project->request(frame,epoch_+1));
+      const auto first=picture->request.first_sample;
+      const auto limit=stop ? project->request(*stop).first_sample : project->sample_at(project->finish);
+      const auto end=std::min(limit,first+project->sample_rate/4);
+      auto pcm=mix->read("master",first,end);
+      // Validate opened inputs after preparing both outputs, before any swap.
+      for (const auto &clip:project->clips) if (clip.source.review_input) clip.source.review_input->verify();
+      for (const auto &layout:project->layouts) if (layout.scene)
+        for (const auto &[name,input]:layout.scene->review_inputs) input->verify();
+      const auto &image=*picture->views.front();
+      Handle<SDL_Texture,SDL_DestroyTexture> texture{SDL_CreateTexture(devices_.renderer.get(),
+          SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,image.layout.width,image.layout.height),SDL_DestroyTexture};
+      check(texture && SDL_UpdateTexture(texture.get(),nullptr,image.pixels.data(),image.layout.stride_bytes),"prepare reload picture");
+      const bool change_audio=project->audio_channels!=p_->audio_channels || project->sample_rate!=p_->sample_rate;
+      Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
+      if (change_audio && project->audio_channels) {
+        if (!SDL_WasInit(SDL_INIT_AUDIO)) {
+          check(SDL_InitSubSystem(SDL_INIT_AUDIO),"initialize reload audio");
+          devices_.initialized_audio=true;
+        }
+        SDL_AudioSpec spec{SDL_AUDIO_F32,project->audio_channels,project->sample_rate};
+        audio.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr));
+        check(bool(audio),"prepare reload audio device");
+      }
+      reset_audio();
+      // These nonthrowing swaps publish the same candidate to picture, PCM,
+      // and note/approval identity. Locals destroy old readers before Project.
+      p_.swap(project); mix_.swap(mix); clock_.swap(clock); current_.swap(picture);
+      devices_.texture.swap(texture);
+      if (change_audio) devices_.audio.swap(audio);
+      committed=true;
+      layout_=selected; stop_=stop; paused_=pause; ended_=clamped; ++epoch_;
+      origin_=submitted_=first;
+      devices_.width=image.layout.width; devices_.height=image.layout.height;
+      devices_.named=!p_->layouts[layout_].id.empty(); devices_.switchable=p_->layouts.size()>1;
+      devices_.footer=devices_.named ? 72 : 40;
+      devices_.min_width=devices_.switchable ? 460 : devices_.named ? 360 : 190;
+      devices_.returned_note.reset(); devices_.focused=ReviewControl::none; devices_.pressed=ReviewControl::none;
+      devices_.set_note_window_minimum(false);
+      reload_status_="Reloaded revision "+p_->document.at("revision").dump()+(clamped ? " | Clamped to end" : "");
+      if (!paused_ && devices_.audio) {
+        check(SDL_PutAudioStreamData(devices_.audio.get(),pcm.data(),int(pcm.size()*sizeof(float))),"queue reload PCM");
+        submitted_=end;
+        if (end==limit) check(SDL_FlushAudioStream(devices_.audio.get()),"flush reload PCM");
+      }
+      display();
+      anchored_=Clock::now();
+      if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume reload audio");
+      std::cerr<<reload_status_<<" | Sequence "<<timecode(current_->request.begin)<<'\n';
+    } catch (const Error &error) {
+      if (committed) throw;
+      anchored_+=Clock::now()-began;
+      if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
+      reload_status_="Reload failed: "+error.message+" | Loaded revision "+p_->document.at("revision").dump();
+      std::cerr<<reload_status_<<" ["<<error.code<<" "<<error.field<<"]\n";
+      display();
+    } catch (const std::exception &error) {
+      if (committed) throw;
+      anchored_+=Clock::now()-began;
+      if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
+      reload_status_="Reload failed: "+std::string(error.what())+" | Loaded revision "+p_->document.at("revision").dump();
+      std::cerr<<reload_status_<<'\n';
+      display();
+    }
+  }
   void focus_next() {
     auto &focus=devices_.focused;
     if (focus==ReviewControl::none && devices_.switchable) focus=ReviewControl::layout;
     else if (paused_ && (focus==ReviewControl::none || focus==ReviewControl::layout)) focus=ReviewControl::note;
     else if (paused_ && devices_.named && focus==ReviewControl::note) focus=ReviewControl::approve;
+    else if (devices_.named && (focus==ReviewControl::layout || focus==ReviewControl::approve || focus==ReviewControl::none)) focus=ReviewControl::reload;
     else focus=ReviewControl::none;
     devices_.redraw();
   }
@@ -525,12 +633,14 @@ private:
       case ReviewControl::layout: switch_layout(); break;
       case ReviewControl::note: if (paused_) begin_note(); break;
       case ReviewControl::approve: if (paused_) begin_approval(); break;
+      case ReviewControl::reload: reload(); break;
       case ReviewControl::none: break;
     }
   }
   void begin_approval() {
+    reload_status_.clear();
     devices_.review_status.clear();
-    devices_.approval=ApprovalPrompt{p_.layouts[layout_].id,p_.document.at("revision").dump()};
+    devices_.approval=ApprovalPrompt{p_->layouts[layout_].id,p_->document.at("revision").dump()};
     devices_.set_note_window_minimum(true);
     devices_.refresh();
   }
@@ -543,7 +653,7 @@ private:
     const auto began=Clock::now();
     const auto &prompt=*devices_.approval;
     try {
-      const auto approval=approve_review_layout(p_,p_.layouts[layout_]);
+      const auto approval=approve_review_layout(*p_,p_->layouts[layout_]);
       devices_.review_status=std::string(approval.created ? "Approved " : "Already approved ")+
           prompt.layout+" | Revision "+prompt.revision+" | "+approval.id;
       if (timings_) std::cerr<<"approval_ms="<<ms(began,Clock::now())<<" approval="<<approval.id<<'\n';
@@ -572,9 +682,10 @@ private:
     }
   }
   void begin_note() {
-    const auto &layout=p_.layouts[layout_];
+    reload_status_.clear();
+    const auto &layout=p_->layouts[layout_];
     if (!devices_.note_font) devices_.note_font.emplace(layout);
-    auto position=review_position(p_,layout,current_->request,review_revision(p_));
+    auto position=review_position(*p_,layout,current_->request,review_revision(*p_));
     devices_.set_note_window_minimum(true);
     check(SDL_StartTextInput(devices_.window.get()),"start note input");
     devices_.review_status.clear();
@@ -593,7 +704,7 @@ private:
     if (!draft.composition.empty()) return;
     std::string id;
     try {
-      id=append_review_note(p_.project_path,draft.position,draft.text);
+      id=append_review_note(p_->project_path,draft.position,draft.text);
     } catch (const Error &error) {
       draft.error=error.message;
       devices_.refresh();
@@ -623,11 +734,11 @@ private:
     } else return;
     devices_.refresh();
   }
-  std::unique_ptr<CompositionClock> picture_clock() const {
-    const auto &layout=p_.layouts[layout_];
+  std::unique_ptr<CompositionClock> picture_clock(const Project &p,std::size_t selected) const {
+    const auto &layout=p.layouts[selected];
     CompositionOptions options;
-    options.request_at=[this](auto n,const auto &r){return p_.request(n,r.epoch);};
-    std::vector<std::shared_ptr<CompositionSource>> sources{review_picture_source(p_,layout)};
+    options.request_at=[&p](auto n,const auto &r){return p.request(n,r.epoch);};
+    std::vector<std::shared_ptr<CompositionSource>> sources{review_picture_source(p,layout)};
     std::vector<CompositionView> views{{unsigned(layout.width),unsigned(layout.height),{0}}};
     return std::make_unique<CompositionClock>(std::move(sources),std::move(views),options);
   }
@@ -635,18 +746,18 @@ private:
     return std::chrono::duration<double,std::milli>(b-a).count();
   }
   std::int64_t frame_at(Rational time) const {
-    auto scaled=time*p_.cadence;
+    auto scaled=time*p_->cadence;
     return scaled.num/scaled.den;
   }
   void display() {
     const auto t=current_->request.begin;
-    const auto &layout=p_.layouts[layout_];
-    const auto &project=std::get<std::string>(p_.document.at("id").value);
+    const auto &layout=p_->layouts[layout_];
+    const auto &project=std::get<std::string>(p_->document.at("id").value);
     const auto &name=layout.id.empty() ? project : layout.id;
     std::string label=name+" | Sequence "+timecode(t);
     // Clip order is compositor order. The uppermost active video is the review reference.
     std::string source="--";
-    if (const auto *clip=review_video_clip(p_,t)) {
+    if (const auto *clip=review_video_clip(*p_,t)) {
       source=timecode(clip->source_time(t));
       label+=" | "+clip->id+" source "+source;
     }
@@ -654,7 +765,7 @@ private:
     if (paused_) label+=ended_ ? " | End" : " | Paused";
     const auto &note=devices_.returned_note;
     const bool show_note=note && paused_ && note->frame==current_->request.frame && note->layout==layout_;
-    devices_.show(*current_->views.front(),label,name,"Sequence "+timecode(t),"Source   "+source,paused_,show_note);
+    devices_.show(*current_->views.front(),label,name,"Sequence "+timecode(t),"Source   "+source,paused_,show_note,reload_status_);
     if (timings_ && paused_) std::cerr<<label<<'\n';
   }
   void reset_audio() {
@@ -666,7 +777,7 @@ private:
     ended_=false;
     if (stop_ && frame==*stop_) { pause=true; stop_.reset(); }
     paused_=pause;
-    current_=clock_->evaluate(p_.request(frame,++epoch_));
+    current_=clock_->evaluate(p_->request(frame,++epoch_));
     origin_=current_->request.first_sample;
     submitted_=origin_;
     if (!paused_) queue_audio(origin_);
@@ -678,20 +789,20 @@ private:
   void queue_audio(std::int64_t played) {
     auto *audio=devices_.audio.get();
     if (!audio) return;
-    const auto limit=stop_ ? p_.request(*stop_).first_sample : p_.sample_at(p_.finish);
-    const auto end=played+std::min(limit-played,std::int64_t(p_.sample_rate/4));
+    const auto limit=stop_ ? p_->request(*stop_).first_sample : p_->sample_at(p_->finish);
+    const auto end=played+std::min(limit-played,std::int64_t(p_->sample_rate/4));
     if (end<=submitted_) return;
     const auto pcm=[&]() {
       auto *profile=PlayProfile::active;
-      if (!profile || profile->mix_attempted) return mix_.read("master",submitted_,end);
+      if (!profile || profile->mix_attempted) return mix_->read("master",submitted_,end);
       profile->mix_attempted=true;
-      profile->tap_request_bytes=std::uint64_t(end-submitted_)*p_.audio_channels*sizeof(float);
+      profile->tap_request_bytes=std::uint64_t(end-submitted_)*p_->audio_channels*sizeof(float);
       PlayTimer timer(&profile->first_mix_ms);
-      auto tap=mix_.read("master",submitted_,end);
+      auto tap=mix_->read("master",submitted_,end);
       profile->mix_ready=true;
       return tap;
     }();
-    const auto bytes=(end-submitted_)*p_.audio_channels*sizeof(float);
+    const auto bytes=(end-submitted_)*p_->audio_channels*sizeof(float);
     check(SDL_PutAudioStreamData(audio,pcm.data(),int(bytes)),"queue timeline PCM");
     submitted_=end;
     if (submitted_==limit) check(SDL_FlushAudioStream(audio),"flush final audio samples");
@@ -700,13 +811,13 @@ private:
     if (auto *audio=devices_.audio.get()) {
       int bytes=SDL_GetAudioStreamQueued(audio);
       check(bytes>=0,"read playback clock");
-      return submitted_-bytes/(p_.audio_channels*int(sizeof(float)));
+      return submitted_-bytes/(p_->audio_channels*int(sizeof(float)));
     }
-    return origin_+std::int64_t(std::chrono::duration<double>(Clock::now()-anchored_).count()*p_.sample_rate);
+    return origin_+std::int64_t(std::chrono::duration<double>(Clock::now()-anchored_).count()*p_->sample_rate);
   }
   void switch_layout() {
-    layout_=(layout_+1)%p_.layouts.size();
-    clock_=picture_clock();
+    layout_=(layout_+1)%p_->layouts.size();
+    clock_=picture_clock(*p_,layout_);
     if (paused_) {
       current_=clock_->evaluate(current_->request);
       display();
@@ -715,25 +826,25 @@ private:
   void advance(bool layout_changed=false) {
     const auto sample=played();
     queue_audio(sample);
-    const auto last=p_.output_count()-1;
-    auto frame=std::min(stop_.value_or(last),frame_at(Rational(sample,p_.sample_rate)));
+    const auto last=p_->output_count()-1;
+    auto frame=std::min(stop_.value_or(last),frame_at(Rational(sample,p_->sample_rate)));
     // Keep effect history sequential during ordinary playback when presentation
     // falls behind. A switched view evaluates at the actual transport position.
-    if (!layout_changed && !p_.effects.empty()) frame=std::min(frame,current_->request.frame+1);
+    if (!layout_changed && !p_->effects.empty()) frame=std::min(frame,current_->request.frame+1);
     if (stop_ && frame==*stop_) {
       stop_.reset();
       paused_=true;
-    } else if (frame==last && sample>=p_.sample_at(p_.finish)) {
+    } else if (frame==last && sample>=p_->sample_at(p_->finish)) {
       paused_=ended_=true;
     }
     if (layout_changed || frame!=current_->request.frame || paused_) {
-      current_=clock_->evaluate(p_.request(frame,epoch_));
+      current_=clock_->evaluate(p_->request(frame,epoch_));
       display();
     }
   }
-  const Project &p_;
+  std::unique_ptr<Project> p_;
   Devices &devices_;
-  AudioWindow mix_;
+  std::unique_ptr<AudioWindow> mix_;
   std::size_t layout_;
   std::unique_ptr<CompositionClock> clock_;
   CompositionLease current_;
@@ -742,6 +853,7 @@ private:
   std::uint64_t epoch_=0;
   std::int64_t origin_=0,submitted_=0;
   Clock::time_point anchored_;
+  std::string reload_status_;
 };
 }
 
@@ -831,7 +943,7 @@ int play_command(int argc,char **argv) {
     devices.note_font.emplace(p.layouts[selected]);
     devices.returned_note=std::move(returned);
   }
-  Player(p,devices,selected,pause,timings).run(begin,opened,loaded);
+  Player(std::move(p),devices,selected,pause,timings).run(begin,opened,loaded);
   return 0;
 }
 }

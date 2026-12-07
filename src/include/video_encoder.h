@@ -72,6 +72,11 @@ class VideoEncoder: public Entry, public JSyncThread {
   VideoEncoder ();
   virtual ~VideoEncoder ();
 
+  // Process startup policy for explicit screen rehearsal. Scripts remain
+  // trusted local programs; this only disables native encoder outputs.
+  static void set_rehearsal_mode(bool enabled);
+  static bool output_allowed(const char *operation);
+
   double getStreamRate();
 
   virtual bool init (ViewPort *scr) = 0;  ///< pure virtual function to implement

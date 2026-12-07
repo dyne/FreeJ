@@ -7,6 +7,7 @@ import ctypes as C
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 sys.dont_write_bytecode = True
 from keynote_fixture import create, REPO
@@ -138,7 +140,7 @@ def exercise(cli, root):
                               subprocess.check_output(["fincore", "-bnro", "RES,SIZE", fixture / "keynote.mkv"],
                                                       text=True).strip())
                 launch = time.monotonic()
-                command = [cli, "edit", "play", project, "--start", "00:00:03", "--pause-at", "00:00:13", "--timings"]
+                command = [cli, "edit", "preview", project, "--screen", "--start", "00:00:03", "--pause-at", "00:00:13", "--timings"]
                 with owned(command, root, env, revision) as p:
                     # SDL probes transient windows during initialization. Inspect only the review window.
                     await_first_picture(root, revision, p)
@@ -172,12 +174,48 @@ def exercise(cli, root):
                     key(display, win, ord("q"))
                     assert p.wait(timeout=5) == 0
                 for line in (root / (revision + ".log")).read_text().splitlines():
+                    assert "encoder" not in line.lower(), line
                     if line.startswith(("first_picture_ms=", "backward_seek_ms=", "Portrait |")):
                         print(line)
         finally:
             display.x.XCloseDisplay(display.ptr)
 
     compare_speech(root, "opening", cut_sample)
+    assert not list(root.glob("*.mkv")) and not list(root.glob("*.ogg"))
+    exercise_screen_show(cli, root)
+
+
+def exercise_screen_show(cli, root):
+    rehearsal = root / "rehearsal"
+    rehearsal.mkdir()
+    fingerprint = REPO / ".agents/skills/freej-edit/scripts/fingerprint-show.js"
+    show = rehearsal / "fingerprint-live.js"
+    show.write_text(fingerprint.read_text().replace("const live = false;", "const live = true;"))
+    with x11(rehearsal, os.environ.copy()) as name:
+        display = xlib["Display"](name)
+        try:
+            env = dict(os.environ, DISPLAY=name, SDL_VIDEO_DRIVER="x11", SDL_RENDER_DRIVER="software",
+                       HOME=str(rehearsal))
+            with owned([cli, "edit", "preview", "--show", show, "--screen"], rehearsal, env, "show") as p:
+                win = await_title(display, p, "freej ")
+                deadline = time.monotonic() + 10
+                while not display.contains_image(0xe8dbc4):
+                    assert p.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.01)
+                key(display, win, 0xff57)  # End reveals all ridges.
+                deadline = time.monotonic() + 5
+                while not display.contains_image(0x182b31):
+                    assert p.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.01)
+                capture_window(display, win, rehearsal / "fingerprint.png")
+                key(display, win, 0xff1b)  # Script's Esc controller ends rehearsal.
+                assert p.wait(timeout=5) == 1  # Documented startup-script quit status.
+            log = (rehearsal / "show.log").read_text()
+            assert "Fingerprint keys:" in log and "encoder" not in log.lower(), log
+            assert not list(rehearsal.glob("*.ogg")) and not list(rehearsal.glob("*.mkv"))
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    print("PASS screen rehearsal displays fingerprint ink and retains live keyboard controls without an encoder")
 
 
 def capture_window(display, window, path):
@@ -593,6 +631,196 @@ def exercise_layouts(cli, root):
     assert source_cues["Landscape"] == source_cues["Portrait"] and srt.read_bytes() == original_srt
     print("PASS source subtitles in paired Xvfb windows, native safe-area ink, overlap and hidden Landscape")
     print("PASS shared-layout launch, live and paused switch in one Xvfb window, focus, native pixels and exact 480000-sample PCM")
+    exercise_reload(cli, root / "reload", fixture)
+
+
+def exercise_reload(cli, root, fixture):
+    root.mkdir()
+    original = json.loads((fixture / "subtitle-layouts.json").read_bytes())
+    q = lambda n: {"num": n, "den": 1}
+    project = fixture / "reload.json"
+    tone = fixture / "reload.wav"
+
+    def save(document):
+        pending = project.with_suffix(".pending")
+        pending.write_text(json.dumps(document))
+        pending.replace(project)
+
+    def audio(value):
+        pending = tone.with_suffix(".pending")
+        with wave.open(str(pending), "wb") as stream:
+            stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            stream.writeframes(array("h", [value] * (48000 * 16)).tobytes())
+        pending.replace(tone)
+
+    def white_picture(shot):
+        rgb, width, height = shot
+        return {i for i in range(0, width * (height-LAYOUT_FOOTER-40) * 3, 3)
+                if rgb[i:i+3] == b"\xff\xff\xff"}
+
+    observations = []
+    for desktop in ("1280x900x24", "800x600x24"):
+        screen_root = root / desktop
+        screen_root.mkdir()
+        with x11(screen_root, os.environ.copy(), screen=desktop) as name:
+            display = xlib["Display"](name)
+            try:
+                for layout in ("Landscape", "Portrait"):
+                    for running in (False, True):
+                        case = f"{layout}-{'playing' if running else 'paused'}"
+                        audio(8192)
+                        document = copy.deepcopy(original)
+                        document["titles"][0]["text"] = "BEFORE"
+                        document["assets"].append({"id": "reload-tone", "path": tone.name})
+                        sound = next(clip for clip in document["clips"] if clip["track"] == "sound")
+                        sound.update(asset="reload-tone", stream=0, at=q(0), range={"unit":"time","start":q(0),"end":q(16)}, fade_in=q(0), fade_out=q(0))
+                        save(document)
+                        pcm = screen_root / f"{case}.raw"
+                        env = playback_environment(name, pcm)
+                        command = [cli, "edit", "preview", project, "--screen", "--layout", layout,
+                                   "--start", "00:00:01", "--pause-at", "00:00:01"]
+                        with owned(command, screen_root, env, case) as process:
+                            window = await_title(display, process, layout, "Sequence 00:00:01.000", "Paused")
+                            before = capture_window(display, window, screen_root / f"{case}-before.png")
+                            if running:
+                                key(display, window, 0x20)
+                                time.sleep(0.20)
+                            audio(-4096)  # Replace a local input, not just its JSON reference.
+                            revised = copy.deepcopy(document)
+                            revised["revision"] = document["revision"] + 1
+                            revision = revised["revision"]
+                            revised["titles"][0]["text"] = "AFTER RELOAD"
+                            next(clip for clip in revised["clips"] if clip["track"] == "sound")["range"]["start"] = q(1)
+                            save(revised)
+                            position = lambda label: float(re.search(r"Sequence 00:00:(\d+\.\d+)", label)[1])
+                            prior_position = position(display.window_title(window))
+                            if desktop.startswith("1280") and layout == "Landscape" and not running:
+                                for right, y in ((209,20),(126,55),(172,2),(204,55)):
+                                    key(display, window, 0xff09)
+                                    await_footer_focus(display, window, right, y)
+                                key(display, window, 0xff0d)
+                            else:
+                                key(display, window, ord("r"))
+                            assert await_title(display, process, layout, f"Reloaded revision {revision}") == window
+                            label = display.window_title(window)
+                            assert ("Paused" not in label) == running, label
+                            assert abs(position(label)-prior_position) <= 0.12, (prior_position,label)
+                            if not running:
+                                assert "Sequence 00:00:01.000" in label, label
+                            after = capture_window(display, window, screen_root / f"{case}-after.png")
+                            assert white_picture(before) != white_picture(after), "reloaded title ink did not change"
+                            if running:
+                                time.sleep(0.15)
+                                key(display, window, 0x20)
+                                await_title(display, process, "Paused")
+                            else:
+                                key(display, window, 0x20)
+                                time.sleep(0.20)
+                                key(display, window, 0x20)
+                                await_title(display, process, "Paused")
+                            paused = display.window_title(window).split(" | Reloaded")[0]
+                            # Notes and approvals bind to the newly loaded document and inputs.
+                            if desktop.startswith("1280") and layout == "Landscape" and not running:
+                                key(display, window, ord("n"))
+                                await_title(display, process, "Add note")
+                                for char in "reload": key(display, window, ord(char))
+                                key(display, window, 0xff0d)
+                                await_title(display, process, "Saved note-1")
+                                note = edit_json(cli, "note", project, "--id", "note-1")["note"]
+                                assert note["position"]["revision"]["number"] == revision
+                                key(display, window, ord("a"))
+                                await_title(display, process, f"Revision {revision}", "Confirm approval")
+                                key(display, window, 0xff0d)
+                                await_title(display, process, "Approved Landscape")
+                                status = edit_json(cli, "review-status", project)
+                                assert next(row for row in status["layouts"] if row["layout"] == layout)["status"] == "approved"
+                                (screen_root / "loaded-review-identity.json").write_text(json.dumps(status, indent=2))
+                            project.write_text("{malformed")
+                            if running: key(display, window, 0x20)
+                            key(display, window, ord("r"))
+                            await_title(display, process, "Reload failed", f"Loaded revision {revision}")
+                            if not running:
+                                assert display.window_title(window).startswith(paused), display.window_title(window)
+                            failed = capture_window(display, window, screen_root / f"{case}-failed.png")
+                            assert white_picture(failed) == white_picture(after)
+                            cut = pcm.stat().st_size
+                            if not running: key(display, window, 0x20)
+                            time.sleep(0.20)
+                            key(display, window, 0x20)
+                            await_title(display, process, "Paused", "Reload failed")
+                            samples = array("f", pcm.read_bytes()[cut:])
+                            assert any(value == -0.125 for value in samples), "failed reload lost previous master mix"
+                            assert not any(value > 0 for value in samples), "old mix returned after failed reload"
+                            missing = copy.deepcopy(revised)
+                            missing["layouts"] = [entry for entry in missing["layouts"] if entry["id"] != layout]
+                            missing["default_layout"] = missing["layouts"][0]["id"]
+                            save(missing)
+                            key(display, window, ord("r"))
+                            await_title(display, process, f"layout {layout} is missing", f"Loaded revision {revision}")
+                            if desktop.startswith("1280") and layout == "Landscape" and not running:
+                                unavailable = copy.deepcopy(revised)
+                                next(asset for asset in unavailable["assets"] if asset["id"] == "reload-tone")["path"] = "missing-reload.wav"
+                                save(unavailable)
+                                key(display, window, ord("r"))
+                                await_title(display, process, "Reload failed", f"Loaded revision {revision}")
+                                short = copy.deepcopy(revised)
+                                short["revision"] += 1
+                                for clip in short["clips"]:
+                                    clip["at"] = q(0)
+                                    start = clip["range"]["start"]["num"]
+                                    clip["range"]["end"] = q(start+1)
+                                short["titles"][0]["end"] = q(1)
+                                save(short)
+                                key(display, window, ord("r"))
+                                await_title(display, process, "Sequence 00:00:00.960", "Clamped to end", "End")
+                            observations.append({"case":case,"desktop":desktop,"loaded":label,"failed":display.window_title(window)})
+                            key(display, window, ord("q"))
+                            assert process.wait(timeout=5) == 0
+                        samples = array("f", pcm.read_bytes())
+                        assert any(value == -0.125 for value in samples), "revised device PCM absent"
+                        if running: assert any(value == 0.25 for value in samples), "original device PCM absent"
+            finally:
+                display.x.XCloseDisplay(display.ptr)
+    unnamed = copy.deepcopy(revised)
+    landscape = next(entry for entry in unnamed.pop("layouts") if entry["id"] == "Landscape")
+    unnamed.pop("default_layout")
+    unnamed["canvas"] = landscape["canvas"]
+    audio(-4096)
+    save(unnamed)
+    unnamed_root = root / "unnamed"
+    unnamed_root.mkdir()
+    with x11(unnamed_root, os.environ.copy()) as name:
+        display = xlib["Display"](name)
+        try:
+            pcm = unnamed_root / "retained.raw"
+            env = playback_environment(name, pcm)
+            with owned([cli,"edit","preview",project,"--screen","--start","00:00:01","--pause-at","00:00:01"],
+                       unnamed_root,env,"retained") as process:
+                window = await_title(display,process,"Sequence 00:00:01.000","Paused")
+                # No old mixer read has happened yet. Its unopened reader must
+                # still resolve the loaded inode after a pathname replacement.
+                audio(8192)
+                project.write_text("{malformed")
+                key(display,window,ord("r"))
+                await_title(display,process,"Reload failed","Loaded revision")
+                key(display,window,0x20)
+                time.sleep(0.25)
+                key(display,window,0x20)
+                await_title(display,process,"Paused")
+                key(display,window,ord("q"))
+                assert process.wait(timeout=5) == 0
+            samples = array("f",pcm.read_bytes())
+            assert any(value == -0.125 for value in samples) and not any(value > 0 for value in samples)
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    (root / "observations.json").write_text(json.dumps({"cases":observations,"unnamed_retained_mix":True,"ui_text_scaling":"fixed built-in UI; no independent text-size setting"}, indent=2))
+    print("PASS reload matrix: two desktops, both layouts, paused/playing, title and replaced PCM input, malformed input, missing layout, clamp and loaded review identity")
+
+
+def exercise_reload_only(cli, root):
+    fixture = root / "keynote"
+    create(fixture, portrait=True)
+    exercise_reload(cli, root / "reload", fixture)
 
 
 def await_note_input_ink(display, window):
@@ -926,9 +1154,10 @@ if __name__ == "__main__":
     modes.add_argument("--layouts", action="store_true")
     modes.add_argument("--notes", action="store_true")
     modes.add_argument("--note-return", action="store_true")
+    modes.add_argument("--reload", action="store_true")
     parser.add_argument("--evidence-dir", type=Path, help="retain the review artifacts in this new directory")
     args = parser.parse_args()
-    test = (exercise_note_return if args.note_return else exercise_notes if args.notes else exercise_layouts if args.layouts
+    test = (exercise_reload_only if args.reload else exercise_note_return if args.note_return else exercise_notes if args.notes else exercise_layouts if args.layouts
             else exercise_portrait if args.portrait else exercise)
     cli = args.freej.resolve()
     if args.evidence_dir:

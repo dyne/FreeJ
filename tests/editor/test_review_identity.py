@@ -110,6 +110,22 @@ def verify(driver, root):
     assert mix["identity"] != portrait["identity"] and mix["pcm"] != portrait["pcm"]
     save(reopened, base)
 
+    revised = json.loads(project.read_text())
+    revised["revision"] += 1
+    revised["audio"]["master_gain"] = 0.25
+    revised["titles"][0].update(text="Reloaded title", end={"num":17,"den":1})
+    save(reopened, revised)
+    with watch(driver, reopened) as display:
+        loaded = display()
+        assert loaded["revision"] == revised["revision"]
+        assert loaded["identity"] != portrait["identity"]
+        assert loaded["picture"] != portrait["picture"] and loaded["pcm"] != portrait["pcm"]
+        reopened.write_text("{malformed")
+        retained = display()
+        assert all(retained[key] == loaded[key] for key in ("revision","identity","picture","pcm"))
+        save(reopened, revised)
+    save(reopened, base)
+
     # Keep the original inode pinned, replace only the pathname binding.
     slide = moved / "slide.mkv"
     pinned = moved / "shown.mkv"

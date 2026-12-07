@@ -282,6 +282,7 @@ def dialogue_playback(cli, fixture, work, display, name):
 def check_finished_clips(cli, fixture, work, display, name):
     # Each cut refers to the same recording. Only the displayed clip needs a
     # live decoder, even after traversing many source handles in one process.
+    # Playback also pins one input inode for a recoverable reload snapshot.
     directory = work / "cuts"
     directory.mkdir()
     project = json.loads((fixture / "opening.json").read_text())
@@ -302,14 +303,17 @@ def check_finished_clips(cli, fixture, work, display, name):
         try:
             win = await_title(display, p, "Sequence 00:00:02.000", "clip10 source", "Paused")
             handles = [fd for fd in Path(f"/proc/{p.pid}/fd").iterdir() if fd.resolve() == movie.resolve()]
-            assert len(handles) <= 1, f"{len(handles)} open recording handles after ten cuts"
+            pinned = [fd for fd in handles if int((fd.parent.parent/"fdinfo"/fd.name).read_text().split("flags:\t")[1].splitlines()[0],8) & os.O_NONBLOCK]
+            assert len(pinned) == 1, f"{len(pinned)} pinned recording inputs after ten cuts"
+            assert len(handles)-len(pinned) <= 1, f"{len(handles)-len(pinned)} decoder handles after ten cuts"
             key(display, win, ord("q"))
             assert p.wait(timeout=5) == 0
         finally:
             if p.poll() is None:
                 p.kill()
     return {"command": command, "cwd": str(directory), "exit": 0, "completed_cuts": 10,
-            "open_recording_handles": len(handles)}
+            "open_recording_handles": len(handles), "pinned_input_handles":len(pinned),
+            "decoder_handles":len(handles)-len(pinned)}
 
 
 def check_caption_capacity(cli, fixture, work, display, name):

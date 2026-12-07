@@ -320,9 +320,7 @@ int scripts(char *path) {
 }
 //[js]
 
-int main (int argc, char **argv) {
-  if (argc > 1 && strcmp(argv[1], "edit") == 0)
-    return freej_edit::cli(argc - 1, argv + 1);
+static int live_main(int argc,char **argv,const std::string *rehearsal_script=nullptr) {
   try {
     freej = new Context();
   } catch (const std::exception& failure) {
@@ -402,9 +400,10 @@ int main (int argc, char **argv) {
   freej->config_check("keyboard.js");
 
   /* execute javascript */
-  if( javascript[0] ) {
+  if(rehearsal_script || javascript[0]) {
+    std::string script=rehearsal_script ? *rehearsal_script : javascript;
     freej->interactive = false;
-    freej->open_script(javascript); // TODO: quit here when script failed??
+    freej->open_script(script.data()); // TODO: quit here when script failed??
     freej->interactive = true;
   }
 
@@ -497,4 +496,17 @@ int main (int argc, char **argv) {
 #endif
 
   return 1;
+}
+
+int main(int argc,char **argv) {
+  if (argc>1 && strcmp(argv[1],"edit")==0)
+    return freej_edit::cli(argc-1,argv+1,[](const std::string &show) {
+      VideoEncoder::set_rehearsal_mode(true);
+      char program[]="freej";
+      char *arguments[]{program,nullptr};
+      // The new route forwards its exact validated path instead of passing
+      // through the legacy -j option's fixed-size filename buffer.
+      return live_main(1,arguments,&show);
+    });
+  return live_main(argc,argv);
 }

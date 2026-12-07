@@ -521,7 +521,9 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   };
   id(d.at("id"),"/id");
   const bool named=d.has("layouts");
-  p.watching_inputs=named && watch_inputs;
+  // Playback snapshots also need pinned inputs for unnamed layouts, so a
+  // failed reload can continue reading an atomically replaced local asset.
+  p.watching_inputs=watch_inputs;
   if (named) {
     if (d.has("canvas")) bad("/canvas","use the canvas inside each named layout");
     if (d.has("layout_scene")) bad("/layout_scene","use layout_scene inside a named layout");

@@ -141,6 +141,10 @@ JS(vid_enc_start_filesave) {
   if (!js_get_string(cx, argv[0], file))
     return false;
 
+  if (!VideoEncoder::output_allowed("file recording")) {
+    rval.set(JS::BooleanValue(false));
+    return true;
+  }
   if(!enc->is_running()) enc->start();
 
   enc->set_filedump(file.c_str());
@@ -167,6 +171,11 @@ JS(vid_enc_stop_filesave) {
 
 JS(start_stream) {
   func("%u:%s:%s",__LINE__,__FILE__,__FUNCTION__);
+
+  if (!VideoEncoder::output_allowed("streaming")) {
+    rval.set(JS::BooleanValue(false));
+    return true;
+  }
 
   VideoEncoder *enc = (VideoEncoder*)js_private(obj);
   if(!enc) {

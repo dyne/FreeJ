@@ -291,7 +291,7 @@ Json Project::explain(std::int64_t index) const {
   return result;
 }
 
-int cli(int argc,char **argv) {
+int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
   try {
     if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
       std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
@@ -314,6 +314,9 @@ int cli(int argc,char **argv) {
           "       freej edit note PROJECT --id ID --json\n"
           "       freej edit review-status PROJECT --json\n"
           "       freej edit preview PROJECT -o FILE [--json]\n"
+          "       freej edit preview PROJECT --screen [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]\n"
+          "       freej edit preview --show SHOW.js --screen   rehearse a trusted local script; native recording/streaming disabled\n"
+          "       screen player: R reloads saved revision at the playhead; failed reload keeps the loaded edit\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
@@ -343,6 +346,43 @@ int cli(int argc,char **argv) {
       std::cout<<edit_capabilities().dump()<<'\n';return 0;
     }
     if (std::string(argv[1])=="play") return play_command(argc,argv);
+    if (std::string(argv[1])=="preview") {
+      int screen_option=-1;
+      // Input and option values may themselves be named --screen. Respect
+      // the arity of both preview grammars before selecting the screen route.
+      for (int i=3;i<argc;++i) {
+        const std::string option=argv[i];
+        if (option=="--screen") {
+          if (screen_option>=0) invalid("/arguments","repeated --screen option");
+          screen_option=i;
+        } else if (option=="-o" || option=="--around" || option=="--around-end" ||
+                   option=="--proposal" || option=="--context-frames" || option=="--scheduler" ||
+                   option=="--layout" || option=="--start" || option=="--pause-at" ||
+                   option=="--note" || option=="--frame") {
+          if (i+1<argc) ++i;
+        }
+      }
+      if (screen_option>=0 && std::string(argv[2])=="--show") {
+        if (argc!=5 || screen_option!=4 ||
+            std::string(argv[3]).empty() || std::string(argv[3]).starts_with("-"))
+          invalid("/arguments","expected preview --show SHOW.js --screen; output and sequence options are incompatible");
+        if (!std::filesystem::is_regular_file(argv[3]))
+          invalid("/show","expected a trusted local regular JavaScript file");
+        if (!rehearse) throw Error("unavailable_capability","/show","live rehearsal requires the FreeJ host");
+        return rehearse(argv[3]);
+      }
+      if (screen_option>=0) {
+        if (argc<4 || std::string(argv[2]).starts_with("-"))
+          invalid("/project","screen preview requires a saved sequence");
+        // The player validates every option before opening the project. Its
+        // transport and composition path never creates an encoded preview.
+        std::vector<std::string> arguments{argv[0],"play",argv[2]};
+        for (int i=3;i<argc;++i) if (i!=screen_option) arguments.emplace_back(argv[i]);
+        std::vector<char *> pointers;
+        for (auto &arg:arguments) pointers.push_back(arg.data());
+        return play_command(int(pointers.size()),pointers.data());
+      }
+    }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
@@ -491,4 +531,6 @@ int cli(int argc,char **argv) {
     return 3;
   }
 }
+
+int cli(int argc,char **argv) { return cli(argc,argv,nullptr); }
 }
