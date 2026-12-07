@@ -13,7 +13,6 @@ BuildRequires:  python3
 BuildRequires:  pkgconfig(sdl3) >= 3.4.20
 BuildRequires:  pkgconfig(sdl3-image) >= 3.4.8
 BuildRequires:  pkgconfig(sdl3-ttf) >= 3.2.2
-BuildRequires:  pkgconfig(slang)
 BuildRequires:  pkgconfig(ogg)
 BuildRequires:  pkgconfig(vorbis)
 BuildRequires:  pkgconfig(vorbisenc)

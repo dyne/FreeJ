@@ -52,7 +52,7 @@ def main():
         if not line or line.startswith("#"):
             continue
         expected, url = line.split()
-        if args.skip_historical_media and ("libsdl-" in url or "ffmpeg-" in url):
+        if args.skip_historical_media and any(name in url for name in ("libsdl-", "ffmpeg-", "/slang2/")):
             continue
         archive = download(url, expected, archives)
         if archive.suffix == ".deb":

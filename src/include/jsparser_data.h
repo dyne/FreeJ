@@ -56,7 +56,6 @@ JS(layer_constructor);
 JS(geometry_layer_constructor);
 JS(generator_layer_constructor);
 JS(image_layer_constructor);
-JS(flash_layer_constructor);
 JS(movie_layer_constructor);
 
 #ifdef WITH_AUDIO
@@ -175,10 +174,6 @@ extern JSFunctionSpec generator_layer_methods[];
 // ImageLayer
 extern JSClass image_layer_class;
 extern JSFunctionSpec image_layer_methods[];
-
-// FlashLayer
-extern JSClass flash_layer_class;
-extern JSFunctionSpec flash_layer_methods[];
 
 #ifdef WITH_AUDIO
 // Audio collector
@@ -374,10 +369,6 @@ JS(image_layer_open);
 JS(image_layer_layout);
 JS(measure_layout);
 JS(layer_place);
-
-////////////////////////////////
-// Flash Layer methods
-JS(flash_layer_open);
 
 ////////////////////////////////
 // Geometry Layer methods

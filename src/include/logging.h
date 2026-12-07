@@ -33,7 +33,7 @@
  * filedescriptor, but it's possible to register a Logger on it.
  *
  * For backward compatibility old logging functions from jutils have been
- * reimplemented and a ConsoleController is allowed inside GlobalLogger.
+ * reimplemented.
  *
  */
 
@@ -41,6 +41,7 @@
 #define __LOGGING_H__
 
 #include <exceptions.h>
+#include <pthread.h>
 #include <stdarg.h>
 
 #define MAX_LOG_MSG 1024
@@ -53,8 +54,6 @@ enum LogLevel { // ordered by increasing verbosity
   WARNING,
   DEBUG
 };
-
-class ConsoleController;
 
 // Base class to implement for providing a logging service
 class Logger {
@@ -90,7 +89,7 @@ class Loggable {
     pthread_mutex_t logger_mutex_;
 };
 
-// Static log system. Allowing ConsoleController for backward compatibility.
+// Static log system.
 class GlobalLogger {
   public:
     static int printlog(LogLevel level, const char *format, ...);
@@ -99,12 +98,10 @@ class GlobalLogger {
     static bool unregister_logger(Logger *l);
     static LogLevel get_loglevel();
     static void set_loglevel(LogLevel level);
-    static void set_console(ConsoleController *c);
   private:
     static LogLevel loglevel_;
     static Logger *logger_;
     static pthread_mutex_t logger_mutex_;
-    static ConsoleController *console_; // accessed under logger_mutex_
     static char logbuf_[];
 };
 
@@ -131,7 +128,6 @@ class WrapperLogger : public Logger {
 #define MAX_ERR_MSG MAX_LOG_MSG
 void set_debug(int lev);
 int get_debug();
-void set_console(ConsoleController *c);
 void error(const char *format, ...);
 void warning(const char *format, ...);
 void notice(const char *format, ...);

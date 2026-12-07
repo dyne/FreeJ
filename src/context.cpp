@@ -129,9 +129,6 @@ Context::Context() : initialized(false) {
 #if defined WITH_TEXTLAYER
 " .  - TextLayer for text rendered with freetype2 library\n"
 #endif
-#ifdef WITH_FLASH
-" .  - FlashLayer for SWF flash v.3 animations\n"
-#endif
 #ifdef WITH_OPENCV
 " .  - OpenCV for camera capture\n"
 #endif
@@ -840,22 +837,6 @@ Layer *Context::open(char *file, int w, int h) {
       return(NULL);
 
   } 
-#ifdef WITH_FLASH
-  else if(strncasecmp(end_file_ptr-4,".swf",4)==0) {
-
-	    nlayer = new FlashLayer();
-      if(!nlayer->init( )) {
-	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	delete nlayer; return NULL;
-      }
-
-	    if(!nlayer->open(file_ptr)) {
-	      error("create_layer : SWF open failed");
-	      delete nlayer; nlayer = NULL;
-	    }
-
-  }
-#endif
 
 #ifdef WITH_OPENCV
   else if(strcasecmp(file_ptr,"layer_opencv_cam")==0) {

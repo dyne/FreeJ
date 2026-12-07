@@ -50,7 +50,7 @@ endif()
 freej_require_archives(FREEJ_STATIC_ARCHIVES "${sdk_libdir}"
     X11 Xext Xrender Xcursor Xi Xfixes Xrandr Xss xcb Xau Xdmcp
     png16 jpeg tiff webp webpdemux webpmux sharpyuv jbig deflate lzma Lerc zstd z
-    freetype bz2 brotlidec brotlicommon slang sndio asound
+    freetype bz2 brotlidec brotlicommon sndio asound
     ogg vorbis vorbisenc theora shout speex ssl crypto cairo pixman-1 fontconfig
     expat xcb-render xcb-shm fftw3 samplerate lo)
 if(FREEJ_WITH_GD)

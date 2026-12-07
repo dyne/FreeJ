@@ -40,7 +40,6 @@
 #include <audio_pipewire.h>
 #endif
 
-#include <slang_console_ctrl.h>
 #include <video_encoder.h>
 #include <plugger.h>
 #include <jutils.h>
@@ -72,7 +71,6 @@ static const char *help =
 " .   -S   screen type - default 'sdl'\n"
 " .   -a   initialize audio (using native PipeWire)\n"
 " .   -n   start with deactivated layers\n"
-" .   -c   no interactive text console\n"
 " .   -f   <frame_per_second>  select global fps for freej\n"
 " .   -F   start in fullscreen\n"
 #ifdef WITH_OPENGL
@@ -110,7 +108,6 @@ bool startstate = true;
 bool gtkgui = false;
 
 int audiomode = 0;
-bool noconsole = false;
 bool fullscreen = false;
 bool opengl = false;
 
@@ -192,8 +189,7 @@ void cmdline(int argc, char **argv) {
       startstate = false;
       break;
 
-    case 'c':
-      noconsole = true;
+    case 'c': // Accepted for existing commands.
       break;
 
      case 'f':
@@ -327,8 +323,6 @@ int scripts(char *path) {
 int main (int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "edit") == 0)
     return freej_edit::cli(argc - 1, argv + 1);
-  ConsoleController *con = NULL;
-  
   try {
     freej = new Context();
   } catch (const std::exception& failure) {
@@ -375,12 +369,6 @@ int main (int argc, char **argv) {
     int status=0;
     try {
       freej_engine::PlaybackSession playback(std::unique_ptr<Context>(freej),scheduler,timeline_project);
-      // Declared after playback so console/controller teardown precedes Context.
-      std::unique_ptr<ConsoleController> console;
-      if (!noconsole && getenv("TERM")) {
-        console=std::make_unique<SlwConsole>();
-        freej->register_controller(console.get()); console->console_init(); set_console(console.get());
-      }
       freej->config_check("keyboard.js");
       if (javascript[0]) {
         freej->interactive=false; freej->open_script(javascript); freej->interactive=true;
@@ -408,16 +396,6 @@ int main (int argc, char **argv) {
 
 
   
-  /* initialize the S-Lang text Console */
-  if(!noconsole) {
-    if( getenv("TERM") ) {
-      con = new SlwConsole();
-      freej->register_controller( con );
-      con->console_init();
-      set_console( con );
-    }
-  }
-
   // load default settings
   freej->config_check("keyboard.js");
 
@@ -441,7 +419,6 @@ int main (int argc, char **argv) {
 
   if (freej->quit) {
     fflush(stdout);
-    delete con;
     delete freej;
 #ifdef WITH_AUDIO
     PipeWireClient::PackUpAndGoHome();
@@ -511,7 +488,6 @@ int main (int argc, char **argv) {
 
   /* quit */
   fflush(stdout);
-  if(con) delete con;
   delete freej;
   command_line_layers.clear();
 #ifdef WITH_AUDIO

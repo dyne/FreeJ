@@ -38,18 +38,17 @@ add_library(libfreej ${engine_library_type}
     plugin.cpp plugger.cpp frei0r.cpp
     jutils.cpp fastmemcpy.cpp cpu_accel.cpp logging.cpp color.cpp ringbuffer.cpp
     image_layer.cpp generator_layer.cpp geo_layer.cpp geo_path.cpp text_layer.cpp cairo_layer.cpp
-    flash_layer.cpp audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
+    audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
     xscreensaver_layer.cpp xgrab_layer.cpp opencv_cam_layer.cpp
     audio_pipewire.cpp audio_collector.cpp convertvid.cpp
     video_encoder.cpp ffmpeg_encoder.cpp theorautils.cpp oggtheora_encoder.cpp video_layer.cpp
     impl_video_encoders.cpp
-    controller.cpp console_ctrl.cpp console_calls_ctrl.cpp console_readline_ctrl.cpp
-    console_widgets_ctrl.cpp kbd_ctrl.cpp mouse_ctrl.cpp vimo_ctrl.cpp
+    controller.cpp kbd_ctrl.cpp mouse_ctrl.cpp vimo_ctrl.cpp
     joy_ctrl.cpp midi_ctrl.cpp trigger_ctrl.cpp osc_ctrl.cpp wiimote_ctrl.cpp sdl_controller.cpp
     sdl_blits.cpp sdl_screen.cpp sdlgl_screen.cpp gl_screen.cpp soft_screen.cpp aa_screen.cpp
     context_js.cpp parameter_js.cpp layer_js.cpp filter_js.cpp screen_js.cpp
     jsparser.cpp script_thread.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
-    text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp flash_layer_js.cpp video_layer_js.cpp
+    text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp video_layer_js.cpp
     cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
 set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej
     VERSION "${FREEJ_LIBRARY_ABI}.0.0" SOVERSION "${FREEJ_LIBRARY_ABI}")
@@ -62,7 +61,7 @@ target_compile_definitions(libfreej PUBLIC
 add_dependencies(libfreej freej_mozjs)
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
-    PRIVATE freej_ccvt freej_slw freej_sdl_gfx freej_movie_decoder freej_editor)
+    PRIVATE freej_ccvt freej_sdl_gfx freej_movie_decoder freej_editor)
 
 if(FREEJ_STRICT_STATIC)
     target_sources(libfreej PRIVATE static_loader.cpp)
@@ -91,16 +90,9 @@ if(FREEJ_WITH_OPENGL)
     endif()
     target_link_libraries(libfreej PRIVATE OpenGL::GL OpenGL::GLU)
 endif()
-if(FREEJ_WITH_FLASH)
-    target_link_libraries(libfreej PRIVATE freej_flash)
-endif()
 
 add_executable(freej freej.cpp)
-target_include_directories(freej PRIVATE
-    "${PROJECT_SOURCE_DIR}/lib/slw" "${PROJECT_SOURCE_DIR}/lib/sdl_gfx")
-if(FREEJ_WITH_FLASH)
-    target_include_directories(freej PRIVATE "${PROJECT_SOURCE_DIR}/lib/flash")
-endif()
+target_include_directories(freej PRIVATE "${PROJECT_SOURCE_DIR}/lib/sdl_gfx")
 if(FREEJ_STRICT_STATIC)
     freej_link_static_profile(freej)
     target_link_options(freej PRIVATE "LINKER:-Map,${CMAKE_CURRENT_BINARY_DIR}/freej.map")
