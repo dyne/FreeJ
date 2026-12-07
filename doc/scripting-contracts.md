@@ -163,6 +163,26 @@ latest frame on a host tick. Multiple successful draws between samples
 can appear as one frame. Use the show's frame callback to advance a
 reveal and call `draw()` there to group that frame's marks.
 
+### Standalone geometry cues
+
+`layer.exportCue(relativePath, JSONtext)` validates a resolved version-1
+geometry cue and atomically publishes a new file, returning its lowercase
+SHA-256 string. It rejects existing output. Both host cue methods use canonical
+paths relative to the current project directory, without dot components or
+symlink traversal. `layer.cueFrame(relativePath, SHA256, frame, layerIndex)`
+loads pinned data, validates the whole cue and publishes the selected drawing
+on a matching canvas. A rejected request leaves that layer intact. Like other
+canvas writes, `cueFrame` cannot run within this layer's `draw` callback.
+
+The saved data supports clear, measured stroke and filled circle commands,
+straight packed RGBA, ordered layers, rational cadence, seed and explicitly
+captured numeric controls. Every frame/layer begins with clear. Replay uses
+the live path flattener and drawing rasterizer; it never enters JavaScript or
+reads devices. The [editor manual](editor.md#save-a-standalone-geometry-cue)
+describes the shipped fingerprint export mode and bounded schema. A version-2
+sequence can bind selected layers through `geometry_cues`; screen review and
+delivery use the same native drawing evaluator at rational sequence time.
+
 ### Promise checkpoints
 
 FreeJ takes a checkpoint after the outer script evaluation and on frame

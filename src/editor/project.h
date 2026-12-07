@@ -108,6 +108,16 @@ struct SequenceLayout {
   std::optional<SubtitleStyle> subtitles;
   const VideoPlacement &placement(const SequenceClip &clip) const;
 };
+struct GeometryCue;
+struct GeometryCueBinding {
+  std::string id, path;
+  Rational at, cadence;
+  std::int64_t first=0, end=0;
+  std::vector<std::size_t> layers;
+  std::shared_ptr<const GeometryCue> cue;
+  std::shared_ptr<const ReviewInput> input;
+  std::optional<std::int64_t> frame_at(Rational sequence_time) const;
+};
 struct Project {
   bool sequence=false;
   bool watching_inputs=false;
@@ -116,6 +126,7 @@ struct Project {
   int audio_channels=0;
   std::vector<SequenceClip> clips;
   std::vector<SubtitleAttachment> subtitles;
+  std::vector<GeometryCueBinding> geometry_cues;
   CaptionGlossary caption_glossary;
   std::vector<Effect> effects;
   std::vector<AudioTrack> audio_tracks;

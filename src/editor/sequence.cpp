@@ -2,6 +2,7 @@
 #include "mix.h"
 #include "analysis.h"
 #include "layout.h"
+#include "cue_bindings.h"
 #include <layout_fit.h>
 #include <algorithm>
 #include <cmath>
@@ -484,6 +485,7 @@ private:
         }
       }
     }
+    paint_geometry_cues(p_,layout_,*out,r.begin,check);
     return out;
   }
   const Project &p_;
@@ -509,7 +511,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
 
 Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
-      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out"});
+      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
@@ -654,6 +656,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   }
   p.width=p.layout().width;
   p.height=p.layout().height;
+  load_geometry_cues(p,ids);
   load_effects(p);
   load_reactions(p,mode);
   return p;
@@ -690,6 +693,7 @@ Json sequence_report(const Project &p) {
     resolved["subtitle_attachments"]=subtitle_report(p);
     resolved["subtitle_style"]=subtitle_style_report(p.layout());
   }
+  if (!p.geometry_cues.empty()) resolved["geometry_cues"]=geometry_cue_report(p);
   if (!p.layout().id.empty()) {
     Json::Array layouts;
     for (const auto &layout:p.layouts) {
@@ -741,6 +745,7 @@ Json sequence_explain(const Project &p,std::int64_t index) {
       {"video",std::move(video)},{"audio",std::move(audio)},{"mix",mix_report(p)},{"titles",title_explain(layout,r.begin)},{"effects",effect_explain(p,r.begin)},
       {"audio_reactions",reaction_explain(p,r.begin)}};
   if (!p.subtitles.empty()) result["subtitles"]=subtitle_explain(p,layout,r.begin);
+  if (!p.geometry_cues.empty()) result["geometry_cues"]=geometry_cue_report(p,r.begin);
   if (p.picture_fade_out.num) result["picture_gain"]=p.picture_gain(r.begin).json();
   if (!layout.id.empty()) result["layout"]=layout.id;
   return result;

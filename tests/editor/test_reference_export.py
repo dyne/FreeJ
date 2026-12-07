@@ -267,6 +267,11 @@ def main():
         assert not list(root.glob(".delivery.mkv.freej-*"))
         passed("interrupted active export settles its process, removes its temporary file and preserves last good delivery")
         print(f"{count} executed, 0 failed, 0 skipped")
+        from test_geometry_cues import check_reference_cues
+        evidence=os.environ.get("FREEJ_CUE_EVIDENCE_DIR")
+        cue_root=Path(evidence)/"reference" if evidence else root
+        cue_root.mkdir(parents=True,exist_ok=True)
+        check_reference_cues(cli,cue_root,Path(sys.argv[4]).resolve(),Path(sys.argv[5]).resolve())
 
 
 if __name__ == "__main__":

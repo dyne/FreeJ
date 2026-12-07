@@ -1,5 +1,36 @@
 # Direct a drawing in FreeJ
 
+For a saved drawing, copy `scripts/fingerprint-show.js`, set `exportPath` to a
+new project-relative filename such as `"fingerprint-v1.json"`, and run it inside
+FreeJ from the project directory. `GeometryLayer.exportCue(path, JSONtext)`
+validates every frame before writing and returns the saved SHA-256 identity.
+The default score retains its seed, reveal and plate displacement. To capture
+controls, set `controlSamples` to ordered `{reveal, displacement}` samples;
+reverse scrubbing is allowed. No keyboard/device state is read back later.
+
+Use `layer.cueFrame(path, SHA256, frameIndex, layerIndex)` on a matching canvas
+to replay a standalone cue. Add its layers in their saved order with
+`SRCALPHA`. Each frame clears before replay; seeking never accumulates ink.
+The versioned data supports clear, path stroke and filled tips, with straight
+RGBA alpha and integer frame timing. Choose a new path for each revision;
+existing output, unknown versions and geometry/command budget violations are
+rejected. Paths may not contain `.`/`..` or traverse symlinks. See the
+[manual's cue contract](../guide/editor.md#save-a-standalone-geometry-cue).
+
+To put the saved ink over footage, add a version-2 sequence `geometry_cues`
+binding with its `id`, canonical relative `path`, `sha256`, rational `at`,
+half-open cue-frame `range`, selected `layers` and `fit: "fit"`. Select
+`layers: [1]` for fingerprint ink; index 0 is its opaque paper. Bindings overlay
+video in array order, below titles and effects, and contain their canvas in
+each layout with transparent letterbox. The selected frame is
+`start + floor((sequenceTime-at)*cueCadence)`. Keep the cue interval inside
+the sequence duration. See the [sequence example](../guide/editor.md#put-a-geometry-cue-over-footage).
+
+Review with `play` or `preview --screen`, then use R after saving a new cue
+and pin. A bad pin leaves the loaded picture and mix intact. Cue changes
+invalidate previous review and delivery identities; `verify` checks the same
+resolved drawing used on screen. Seeking never executes project JavaScript.
+
 Run the [installed fingerprint show](#play-the-installed-fingerprint-show)
 to reveal a whorl and slip one ink plate over a moving picture.
 

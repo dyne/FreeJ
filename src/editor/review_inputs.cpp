@@ -1,6 +1,7 @@
 #include "review_inputs.h"
 #include "delivery.h"
 #include "project.h"
+#include "geometry_cue.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -77,6 +78,12 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
     artwork.emplace(name,file->digest());
   for (const auto &title:layout.titles) titles.emplace(title.id,title.digest);
   for (const auto &attachment:p.subtitles) subtitles.emplace(attachment.id,attachment.srt.digest);
+  Json::Object cues;
+  for (const auto &binding:p.geometry_cues) {
+    if (binding.input->digest()!=binding.cue->digest)
+      throw Error("changed_review_input",binding.path,"geometry cue changed; reopen before approving");
+    cues.emplace(binding.id,binding.cue->digest);
+  }
   if (layout.subtitles) {
     // Keep the ordered per-attachment representation used by existing approvals.
     captions.assign(p.subtitles.size(),layout.subtitles->font_digest);
@@ -92,9 +99,12 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
   // paths and file metadata are evidence of continuity only.
   for (const auto &clip:p.clips) clip.source.review_input->verify();
   if (layout.scene) for (const auto &[name,file]:layout.scene->review_inputs) file->verify();
-  return identity_digest(Json::Object{{"version",1},{"project",identity_digest(p.document)},
+  Json::Object identity{{"version",1},{"project",identity_digest(p.document)},
       {"layout",layout.id},{"media",std::move(media)},{"artwork",std::move(artwork)},
       {"titles",std::move(titles)},{"subtitles",std::move(subtitles)},{"caption_fonts",std::move(captions)},
-      {"effects",std::move(effects)}});
+      {"effects",std::move(effects)}};
+  if (!cues.empty()) identity.emplace("geometry_cues",std::move(cues));
+  for (const auto &binding:p.geometry_cues) binding.input->verify();
+  return identity_digest(identity);
 }
 }

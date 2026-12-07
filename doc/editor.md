@@ -46,6 +46,82 @@ each denied operation. It does not sandbox arbitrary script filesystem or
 network operations. Use the classic live command for recording a performance.
 The host retains its startup-script quit status of 1.
 
+### Save a standalone geometry cue
+
+The trusted JavaScript host provides `layer.exportCue(relativePath, JSONtext)`.
+It validates a version-1 geometry cue (`freej edit schema geometry-cue --json`), writes
+a new file atomically, and returns the SHA-256 of its canonical JSON bytes.
+Choose a new path for each revision; an existing file is never overwritten.
+Run the host from the project directory. Paths must be canonical relative
+paths with no `.`/`..` components or symlink traversal.
+
+Copy the shipped `fingerprint-show.js` and set `exportPath` to
+`"fingerprint-v1.json"`. Then run `freej -c -s 320x180 -j fingerprint-show.js`
+from that directory. The script prints the saved path and SHA-256 and exits
+with the host's startup-script quit status of 1. Its default score records 80
+frames at 24 fps. To capture a performance, set `controlSamples` to an ordered
+array of `{reveal, displacement}` numeric samples, one per output frame;
+reverse reveal and independent positive/negative slip are supported. An
+uncaptured keyboard or device value is never consulted during replay.
+
+The cue stores seed, canvas coordinates, ordered path definitions, layer order,
+cadence and resolved drawing commands for every frame, plus numeric control
+samples for provenance. Colors are packed `0xRRGGBBAA`, with straight alpha.
+Each frame/layer starts with `clear`, followed by `stroke` or `circle_fill`.
+Stroke progress measures normalized path length, offsets use canvas pixels,
+and the native live path flattener and rasterizer evaluate both modes.
+The frame at index n covers `[n*den/num, (n+1)*den/num)`; seeking evaluates its
+complete drawing independently. The schema documents the bounded byte,
+geometry, frame and command budgets. Unsupported commands, nonfinite values,
+bad offsets and unknown versions fail before publication.
+
+For standalone readback, create a matching `GeometryLayer` and call
+`layer.cueFrame("fingerprint-v1.json", SHA256, frameIndex, layerIndex)`.
+It checks the pinned bytes and publishes only the requested layer's drawing.
+Attach cue layers to a screen in their declared order and use `SRCALPHA`.
+Reading a cue never evaluates project JavaScript. This standalone host API
+also supplies the same drawing inputs used by sequence composition.
+
+### Put a geometry cue over footage
+
+Add an optional `geometry_cues` array to a version-2 sequence. The existing
+assets, tracks and clips still supply footage, sound and sequence duration.
+For example, to place the fingerprint ink over the first 80 cue frames at
+sequence time zero, use the SHA-256 printed by export:
+
+```json
+"geometry_cues": [{
+  "id": "fingerprint-ink", "path": "fingerprint-v1.json",
+  "sha256": "REPLACE_WITH_EXPORTED_SHA256",
+  "at": {"num": 0, "den": 1}, "range": {"start": 0, "end": 80},
+  "layers": [1], "fit": "fit"
+}]
+```
+
+`layers` selects unique cue layer indices in their saved order. The fingerprint
+example saves paper at index 0 and ink at index 1; select only 1 to retain the
+footage underneath. Bindings paint in array order above the video tracks and
+layout artwork, below titles, subtitles and effects. Each cue canvas is
+contained and centered in the selected layout, with transparent letterbox
+and nearest pixel-center sampling. Colors are composited as straight alpha
+over the existing picture in SDR RGB code values, rounded to the nearest
+integer. Primitive marks use the same native raster behavior as live drawing.
+
+At sequence time t, the cue frame is `start + floor((t-at)*cueCadence)`.
+The range is half-open and the cue disappears at `at+(end-start)/cueCadence`.
+Its interval must fit inside the sequence duration. Sequence cadence may
+differ from cue cadence; no live tick, interpolation or prior seek affects
+the selected drawing. Up to 16 bindings with 16 MiB of resolved cue data are
+supported. `explain --frame N` identifies active cue frames and their pins.
+
+Open the sequence with `play` or `preview --screen`, revise the cue to a new
+file or update its pin after reviewing changed bytes, then press R to reload.
+Validation loads the complete cue before replacing the current picture and
+mix; a missing file, old pin or malformed cue keeps the prior view usable.
+Notes and approvals bind the consumed cue bytes. Rendered delivery identity
+also includes the cue digest, and `verify` rejects a delivery from another
+cue revision. Native replay reads saved data and never runs project JS.
+
 ### Assemble and revise the keynote
 
 Start with raw inputs from the synthetic fixture or the same files from

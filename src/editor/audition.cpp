@@ -1,5 +1,6 @@
 #include "render.h"
 #include "local_write.h"
+#include "cue_bindings.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -217,9 +218,11 @@ Json preview_edge(const Project &p,const std::filesystem::path &output,const std
   Json report=Json::Object{{"ok",true},{"version",2},{"command","preview"},{"scheduler","timeline"},{"cut",cut},
       {"revision",p.document.at("revision")},{"output",final.string()},{"media",std::move(media)},
       {"boundaries",std::move(boundaries)},{"frames",std::move(snapshots)},{"contact_sheet","contact-sheet.html"}};
+  if (!p.geometry_cues.empty()) std::get<Json::Object>(report.value)["geometry_cues"]=geometry_cue_report(p);
   write_file(staging.path/"preview.json",report.dump()+"\n");
   for(const auto &c:p.clips) if(inspect(c.source.path).digest!=c.source.digest)
     throw Error("media_error","/assets","source changed during preview; bundle not published");
+  check_geometry_cue_inputs(p);
   cancelled(stop);
   // An immutable bundle becomes visible in one no-replace directory rename.
   if(syscall(SYS_renameat2,AT_FDCWD,staging.path.c_str(),AT_FDCWD,final.c_str(),RENAME_NOREPLACE)<0) io("publish preview bundle");

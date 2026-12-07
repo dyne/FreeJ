@@ -183,6 +183,7 @@ def exercise(cli, root):
     compare_speech(root, "opening", cut_sample)
     assert not list(root.glob("*.mkv")) and not list(root.glob("*.ogg"))
     exercise_screen_show(cli, root)
+    exercise_geometry_cue(cli, root / "cue-display")
 
 
 def exercise_screen_show(cli, root):
@@ -1146,6 +1147,92 @@ def exercise_note_return(cli, root):
     print("PASS removed clip and deleted layout decisions with unchanged original notes")
 
 
+def exercise_geometry_cue(cli, root):
+    from geometry_fixture import create, save
+    import hashlib
+    evidence=os.environ.get("FREEJ_CUE_EVIDENCE_DIR")
+    if evidence: root=Path(evidence)/"display"
+    project,document,base,_=create(cli,root)
+    original_document=copy.deepcopy(document)
+    original_cue=(root/"fingerprint.json").read_bytes()
+    # The composition driver exposes the exact pre-display texture. The
+    # reference fixture independently compares these bytes to live host/FFV1.
+    driver=cli.parent.parent/"tests/editor-cue-driver"
+    observations=[]
+    with x11(root,os.environ.copy(),screen="800x600x24") as name:
+        display=xlib["Display"](name)
+        try:
+            for layout,sw,sh in [("Landscape",320,180),("Portrait",180,320)]:
+                document=copy.deepcopy(original_document)
+                (root/"fingerprint.json").write_bytes(original_cue)
+                save(project,document)
+                reference=root/("source-"+layout); reference.mkdir()
+                subprocess.run([driver,project,layout,reference],input="1 23 51 69",text=True,check=True,timeout=30)
+                references={frame:(reference/f"{n}.rgb").read_bytes() for n,frame in enumerate([1,23,51,69])}
+                save(project,document)
+                case="cue-"+layout
+                pcm=root/(case+".raw")
+                env=playback_environment(name,pcm)
+                env["PATH"]="/no-runtime-tools"
+                args=[cli,"edit","preview",project,"--screen","--layout",layout,"--start","00:00:00","--pause-at","00:00:00"]
+                with owned(args,root,env,case) as process:
+                    window=await_title(display,process,layout,"Sequence 00:00:00.000","Paused")
+                    current=0
+                    for target in [1,23,51,69,1,23]:
+                        if target<current:
+                            key(display,window,0xff51) # five-second seek clamps to frame zero
+                            await_title(display,process,"Sequence 00:00:00.000","Paused")
+                            current=0
+                        while current<target:
+                            key(display,window,0xff53)
+                            current+=1
+                            step=f"Sequence 00:00:{current//24:02d}.{current*1000//24%1000:03d}"
+                            await_title(display,process,step,"Paused")
+                        label=f"Sequence 00:00:{target//24:02d}.{target*1000//24%1000:03d}"
+                        await_title(display,process,label,"Paused")
+                        shot=capture_window(display,window,root/f"{case}-{target}-{len(observations)}.png")
+                        rgb,w,h=shot
+                        scale=min(w/sw,(h-72)/sh)
+                        left=(w-sw*scale)/2; top=(h-72-sh*scale)/2
+                        # At native scale the entire texture, including one-pixel
+                        # strokes, must agree; horizontal window padding is ignored.
+                        assert scale==1,(layout,w,h,scale)
+                        texture=b"".join(bytes(rgb[((int(top)+y)*w+int(left))*3:((int(top)+y)*w+int(left)+sw)*3]) for y in range(sh))
+                        assert texture==references[target],(layout,target,"SDL texture mismatch")
+                        observations.append(dict(layout=layout,frame=target,scale=scale,left=left,top=top,
+                                                 rgb_sha256=hashlib.sha256(texture).hexdigest()))
+                    # Cue content changes at the same paused position. The new
+                    # pin and file are admitted together by Reload.
+                    cue_path=root/"fingerprint.json"
+                    cue=json.loads(cue_path.read_bytes())
+                    for frame in cue["frames"]:
+                        for c in frame["layers"][1]:
+                            if c[0]=="stroke": c[-1]=0x00ff00ff
+                    save(cue_path,cue)
+                    key(display,window,ord("r"))
+                    await_title(display,process,"Reload failed",label,"Paused")
+                    failed=capture_window(display,window,root/f"{case}-failed.png")
+                    # Failure status can cover the bottom picture strip; center ink remains.
+                    assert any(failed[0][i:i+3]==b"\xbc\x46\x28" for i in range(0,len(failed[0]),3))
+                    document["geometry_cues"][0]["sha256"]=hashlib.sha256(cue_path.read_bytes()).hexdigest()
+                    document["revision"]+=1; save(project,document)
+                    key(display,window,ord("r"))
+                    await_title(display,process,f"Reloaded revision {document['revision']}",label,"Paused")
+                    reloaded=capture_window(display,window,root/f"{case}-reloaded.png")
+                    assert any(reloaded[0][i:i+3]==b"\x00\xff\x00" for i in range(0,len(reloaded[0]),3))
+                    key(display,window,0x20)
+                    time.sleep(0.25)
+                    key(display,window,0x20)
+                    await_title(display,process,"Paused")
+                    key(display,window,ord("q")); assert process.wait(timeout=5)==0
+                assert pcm.stat().st_size>0
+                assert "encoder" not in (root/(case+".log")).read_text().lower()
+            (root/"cue-window-observations.json").write_text(json.dumps(observations,indent=2)+"\n")
+        finally:
+            display.x.XCloseDisplay(display.ptr)
+    print("PASS cue SDL source pixels at opening/half/peak/rest, both layouts, backward/repeated seeks, pin failure and revised reload, device PCM and no encoder")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("freej", type=Path)
@@ -1155,9 +1242,10 @@ if __name__ == "__main__":
     modes.add_argument("--notes", action="store_true")
     modes.add_argument("--note-return", action="store_true")
     modes.add_argument("--reload", action="store_true")
+    modes.add_argument("--cues", action="store_true")
     parser.add_argument("--evidence-dir", type=Path, help="retain the review artifacts in this new directory")
     args = parser.parse_args()
-    test = (exercise_reload_only if args.reload else exercise_note_return if args.note_return else exercise_notes if args.notes else exercise_layouts if args.layouts
+    test = (exercise_geometry_cue if args.cues else exercise_reload_only if args.reload else exercise_note_return if args.note_return else exercise_notes if args.notes else exercise_layouts if args.layouts
             else exercise_portrait if args.portrait else exercise)
     cli = args.freej.resolve()
     if args.evidence_dir:

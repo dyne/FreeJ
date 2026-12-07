@@ -12,6 +12,7 @@
   },
   "else": {"required": ["canvas"], "not": {"required": ["default_layout"]}},
   "properties": {
+    "geometry_cues": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/geometryCue"}},
     "picture_fade_out": {"$ref": "#/$defs/nonnegativeTime", "description": "Sequence-wide linear fade to black over the final rational duration, after all picture layers and effects."},
     "design": {"$ref": "#/$defs/design"},
     "layout_scene": {"$ref": "#/$defs/id", "description": "Project-relative Clay scene file at the sequence canvas size."},
@@ -73,6 +74,21 @@
       "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "geometryCue": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "path", "sha256", "at", "range", "layers", "fit"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "path": {"$ref": "#/$defs/id", "description": "Canonical project-relative path, without dot components or symlink traversal."},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "at": {"$ref": "#/$defs/nonnegativeTime"},
+        "range": {"type": "object", "additionalProperties": false, "required": ["start", "end"],
+          "properties": {"start": {"$ref": "#/$defs/index"}, "end": {"$ref": "#/$defs/index"}}},
+        "layers": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 0, "maximum": 7}},
+        "fit": {"const": "fit"}
+      },
+      "$comment": "Cue range is half-open integer cue frames. Frame = start + floor((sequenceTime-at)*cueCadence); binding ends at at+(end-start)/cueCadence and must fit inside the sequence duration. Select layers in strictly increasing saved order. Cues overlay footage in binding order, below titles/effects. Each canvas is contained and centered in the selected layout with nearest pixel-center sampling; transparent letterbox. Bound cue data totals at most 16 MiB."
+    },
     "subtitleStyle": {
       "type": "object", "additionalProperties": false, "required": ["visible"],
       "properties": {

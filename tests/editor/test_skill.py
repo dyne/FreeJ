@@ -375,6 +375,124 @@ quit();
     print("Fingerprint show: opening, tip, both plate roles, quieter beat and reduced motion passed")
 
 
+def check_geometry_cues(cli, script_test, directory):
+    directory.mkdir()
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", HOME=str(directory))
+    original = (scripts / "fingerprint-show.js").read_text()
+
+    def host(name, source):
+        script = directory / (name + ".js")
+        script.write_text(source)
+        result = subprocess.run([cli, "-c", "-D", "1", "-s", "320x180", "-j", script],
+                                cwd=directory, env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        return result.stdout
+
+    def save(name, samples=None, seed=1207):
+        source = original.replace('const exportPath = "";', f'const exportPath = "{name}.json";')
+        source = source.replace("const seed = 1207;", f"const seed = {seed};")
+        if samples is not None:
+            source = source.replace("const controlSamples = null;", f"const controlSamples = {json.dumps(samples)};")
+        output = host(name, source)
+        path = directory / (name + ".json")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert f"Fingerprint cue saved {name}.json sha256={digest}" in output, output
+        return path, digest
+
+    first, digest = save("score-a")
+    second, repeat_digest = save("score-b")
+    assert first.read_bytes() == second.read_bytes() and digest == repeat_digest
+    changed, _ = save("other-seed", seed=42)
+    assert changed.read_bytes() != first.read_bytes()
+    cue = json.loads(first.read_bytes())
+    assert cue["seed"] == 1207 and cue["layers"] == ["paper", "fingerprint"]
+    assert cue["alpha"] == "straight-rgba8" and len(cue["paths"]) == 16
+    assert len(cue["frames"]) == 80 and cue["cadence"] == {"num": 24, "den": 1}
+    samples = [dict(reveal=r, displacement=d) for r, d in
+               [(1, 0), (0.5, 6), (0, -6), (0.7, -3), (0.25, 2)]]
+    captured, captured_digest = save("captured", samples)
+    captured_again, _ = save("captured-again", samples)
+    assert captured.read_bytes() == captured_again.read_bytes()
+    assert [f["controls"]["reveal"] for f in json.loads(captured.read_bytes())["frames"]] == [s["reveal"] for s in samples]
+
+    def sample(name, source):
+        script = directory / (name + ".js")
+        script.write_text(source)
+        pixels = directory / (name + ".pixels")
+        subprocess.run([script_test, "sample-frame", script, pixels], cwd=directory,
+                       env=env, check=True, timeout=30)
+        data = pixels.read_bytes()
+        assert len(data) == 320 * 180 * 4
+        return data
+
+    def replay(name, path, identity, order, reject=False):
+        invalid = f'''try {{ layers[1].cueFrame("{path.name}", "0".repeat(64), 0, 1); }}
+catch (e) {{ echo("Rejected cue kept previous drawing"); }}''' if reject else ""
+        return sample(name, f'''
+const screen = new Screen();
+const layers = [new GeometryLayer(320,180), new GeometryLayer(320,180)];
+set_clear_all();
+for (const layer of layers) {{ screen.add_layer(layer); layer.set_blit("SRCALPHA"); }}
+for (const frame of {json.dumps(order)}) {{
+    for (let l=0; l<layers.length; ++l) layers[l].cueFrame("{path.name}", "{identity}", frame, l);
+    {invalid}
+    run();
+}}
+quit();
+''')
+
+    for frame in (0, 22, 50, 68):
+        direct = sample(f"direct-{frame}", original.replace("const scoreFrames = 80;", f"const scoreFrames = {frame+1};"))
+        assert replay(f"readback-{frame}", first, digest, [frame]) == direct, frame
+    assert replay("backward-repeat", first, digest, [68, 50, 22, 0, 22]) == replay("same-22", first, digest, [22])
+    assert replay("rejected-readback", first, digest, [22], reject=True) == replay("same-22-again", first, digest, [22])
+    direct = sample("captured-direct", original.replace("const controlSamples = null;", f"const controlSamples = {json.dumps(samples)};"))
+    assert replay("captured-reverse", captured, captured_digest, [4, 3, 0, 1, 4]) == direct
+
+    # All malformed requests fail before creating output or changing a loaded layer.
+    # Keep one existing file to prove no-clobber behavior independently of validation.
+    before = first.read_bytes()
+    tests = '''
+const cases = [
+    c => c.version = 2,
+    c => c.frames[0].layers[1] = [["clear",0],["stroke",0,1,32768,0,255]],
+    c => c.frames[0].layers[1] = [["clear",0],["stroke",0,1,32767,32767,255]],
+    c => c.frames[0].layers[1] = [["clear",0],["stroke",0,1,null,0,255]],
+    c => c.frames[0].layers[1] = Array.from({length:65537}, () => ["clear",0]),
+    c => c.frames = Array.from({length:4097}, () => c.frames[0]),
+    c => c.frames[0].layers[1] = [["script","quit()"]],
+    c => c.frames[0].layers[1] = [["circle_fill",1,1,1,255]],
+    c => c.frames[0].controls.reveal = "device",
+    c => c.frames[0].layers[1] = [["clear",0],["stroke",999,1,0,0,255]]
+];
+let rejected = 0;
+for (let i=0; i<cases.length; ++i) {
+    const c = JSON.parse(JSON.stringify(base)); cases[i](c);
+    try { layer.exportCue(`invalid-${i}.json`, JSON.stringify(c)); }
+    catch (e) { ++rejected; }
+}
+for (const path of ["../escape.json", "/tmp/absolute-cue.json", "./dot.json", "score-a.json", "linked/escape.json"]) {
+    try { layer.exportCue(path, JSON.stringify(base)); }
+    catch (e) { ++rejected; }
+}
+for (const [hash,frame,index] of [["0".repeat(64),0,0], [identity,80,0], [identity,0,2]]) {
+    try { layer.cueFrame("score-a.json", hash, frame, index); }
+    catch (e) { ++rejected; }
+}
+if (rejected !== 18) throw new Error(`expected 18 rejections, got ${rejected}`);
+echo("Geometry cue rejected 18 malformed/publication/readback requests");
+quit();
+'''
+    (directory / "linked").symlink_to(directory.parent, target_is_directory=True)
+    output = host("reject-cues", "const layer = new GeometryLayer(320,180);\nconst base = " + first.read_text() +
+                  ";\nconst identity = " + json.dumps(digest) + ";\n" + tests)
+    assert "Geometry cue rejected 18 malformed/publication/readback requests" in output, output
+    assert first.read_bytes() == before
+    assert not list(directory.glob("invalid-*.json"))
+    assert not (directory.parent / "escape.json").exists()
+    print("Geometry cues: seeded bytes, captured reverse controls, native readback and 18 rejection cases passed")
+
+
 if __name__ == "__main__":
     cli = Path(sys.argv[1]).resolve()
     script_test = Path(sys.argv[2]).resolve()
@@ -386,3 +504,4 @@ if __name__ == "__main__":
         check_python_starter(root)
         check_native_recipe(cli, source_skill, guide, root)
         check_drawing_recipes(cli, script_test, root / "Drawing recipes")
+        check_geometry_cues(cli, script_test, root / "Geometry cues")
