@@ -7,10 +7,9 @@ made on 2026-11-25 on Debian 13 amd64, using the pinned GCC 12.4 and FFmpeg
 test environment. The source tree's `doc/architecture.md` identifies the
 engine, adapter and frontend seams.
 
-`README` and `USAGE` span older FreeJ releases. To reconcile their advertised
-features with this checkout, follow `CMakeLists.txt`, the source lists in
-`src/CMakeLists.txt`, the registrations in `src/context.cpp` and
-`src/jsparser.cpp`, and the staged artifacts.
+For current Linux profiles, use [native profiles](native-profiles.md).
+The [v2 migration guide](https://dyne.org/freej/guide/migration.html) maps
+older performer instructions to the maintained CLI and editor.
 
 ## Engine, sources and display
 

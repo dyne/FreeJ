@@ -1,5 +1,9 @@
 # Engine boundaries
 
+This design record spans the 1.x baseline and subsequent engine changes.
+For the shipping v2 build graph and runtime selections see [native profiles](native-profiles.md)
+and the [current target list](../src/CMakeLists.txt).
+
 The Linux movie layer is registered as `MovieLayer/ffmpeg` through
 `src/media/movie_registration.h`. `VideoLayer` owns playback and its
 decoder, and `src/media/movie_decoder.cpp` owns the FFmpeg contexts,

@@ -3,7 +3,7 @@
 
 === Current native source map
 
-src/Makefile.am groups the engine, media, controllers, displays and JS
+src/CMakeLists.txt groups the engine, media, controllers, displays and JS
 bindings. Context::cafudda in src/context.cpp drives the frame step in
 src/engine/. The native CLI is assembled in src/freej.cpp. Start a JS
 entry-point search in src/jsparser.cpp.

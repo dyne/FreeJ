@@ -331,7 +331,9 @@ int main (int argc, char **argv) {
   }
 
   notice("%s version %s   free the veejay",PACKAGE,VERSION);
-  act("2001-2009 RASTASOFT :: %s", PACKAGE_URL);
+  act("FreeJ video mixer :: %s", PACKAGE_URL);
+  act("Copyright (C) 2001-2026 by Dyne.org foundation");
+  act("Designed, written and maintained by Denis Roio <jaromil@dyne.org>");
   act("----------------------------------------------");
 
   std::shared_ptr<const freej_edit::Project> timeline_project;
