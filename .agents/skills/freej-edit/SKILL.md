@@ -16,6 +16,29 @@ or [play the two-ink fingerprint](references/drawing.md#play-the-installed-finge
 
 ## Start from the media
 
+Create a rough cut natively after probing the inputs. Copy the shipped
+`interview.mov` into the edit directory and run this first-edit recipe there:
+
+```sh
+freej edit create rough.json --video interview.mov --video-stream 0 --audio interview.mov --audio-stream 1 --duration 3 --fps 25 --size 640 360 --json
+freej edit append rough.json --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1 --dry-run --json
+freej edit append rough.json --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1 --json
+freej edit append rough.json --track audio --input interview.mov --stream 1 --start 3 --duration 1 --id audio-2 --expected-revision 2 --json
+freej edit preview rough.json --screen
+```
+
+Append defaults to the named track's end; `--at NUM/DEN` chooses an exact
+sequence position. Save each applied response's `inverse` object for undo with
+`freej edit patch rough.json --patch undo.json --json`. Apply undo against its
+returned revision. After a stale retry, validate and reconsider the saved edit.
+See [append and undo](guide/editor.md#append-a-clip-with-undo) for stable IDs,
+asset reuse and individual source clocks. Use a new destination for create:
+it validates before publication and never overwrites.
+See [native sequence creation](guide/editor.md#create-a-sequence-from-local-media)
+for picture-only, audio-only, separate sound, rational ranges and exact VFR frame
+handles. Sources in one file retain their shared clock offsets; separate files
+align their decoded origins. Ambiguous streams require explicit absolute indices.
+
 1. Locate the user's FreeJ executable. In a static release it is `bin/freej` relative to the extracted root. Run `freej edit --help` to check the commands and flags shipped by that binary. If a command or option is absent, use a build with the feature. Run `freej edit capabilities --json` for available presets, effect IDs and parameter domains.
 2. Run `freej edit probe FILE --json` on each input. Select streams by absolute container index. Inspect rotation, sample aspect, channel count, codec availability and start time. For variable-frame-rate footage request actual presentation intervals with `--video-stream I --frames START:END`.
 3. Use a version-2 sequence for multiple clips, audio, text or controls. To extract one range from a single asset, the version-1 project also supports an embedded audio stream. Run `freej edit schema --json` to list contracts and `freej edit schema sequence --json` to read one under the response's `schema` key. Older installations provide schemas in the SDK's `share/doc/freej/editor` directory.
@@ -119,7 +142,7 @@ Use a fresh destination for a preview bundle. Give the user the playable output,
 
 ## JSON results and patch recovery
 
-`probe`, `validate`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
+`create`, `append`, `probe`, `validate`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
 `suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
 `capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
 `patch` require `--json`. `preview` and `render` accept it as an option.

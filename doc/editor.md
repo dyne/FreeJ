@@ -23,6 +23,99 @@ creates a lossless A/V artifact for the project's declared interval. Trim that
 interval to make a short preview. Results identify the command and scheduler.
 An explicit `live` scheduler is rejected before the project or output is opened.
 
+## Create a sequence from local media
+
+`edit create` writes a new version-2 sequence from selected picture and/or sound.
+Probe each input first; stream indices are absolute container indices. An
+unambiguous decodable stream is selected automatically. Multiple decodable
+streams of the requested kind require an explicit `--video-stream` or
+`--audio-stream`. Passing only `--video` creates a silent picture sequence;
+passing only `--audio` creates sound over a black canvas.
+
+```sh
+freej edit create rough.json --video interview.mov --video-stream 0 \
+  --audio interview.mov --audio-stream 1 --duration 3 --fps 25 --size 640 360 --json
+freej edit play rough.json
+freej edit create picture.json --video interview.mov --frames 25:75 --fps 25 --json
+freej edit create music.json --audio river-bed.wav --start 1/2 --duration 3/2 --json
+```
+
+The destination's parent directory must exist. Assets are stored relative to
+that directory, so the project and media can move together. Validation completes
+before atomic publication, and retries, concurrent creates and existing symlinks
+never replace a destination. The JSON result includes the saved `project`,
+resolved source handles, selected absolute streams and output counts.
+
+`--duration` and optional `--start` are exact nonnegative rational seconds,
+written as integers or `NUM/DEN`; duration must be positive. Start is an offset
+from the decoded source origin, including sources with nonzero timestamps or
+missing container start metadata. For picture and sound from the same file,
+the common origin is the earliest selected decoded start. Their source clocks
+remain synchronized: a later stream begins later on the sequence, with black
+or silence in the uncovered interval. The requested interval must fit their
+combined decoded handles and intersect both selected streams. For distinct
+files, each source starts from its own decoded origin plus the requested
+offset, and each must contain the complete duration.
+
+Alternatively `--frames START:END` selects a nonempty half-open range in the
+selected video's decoded presentation order. It excludes `--start` and
+`--duration` and uses the exact displayed frame boundaries even for VFR input.
+Sound from that same file follows the selected source clock; separate sound
+starts from its own decoded origin for the selected duration. No source time
+is rounded to output cadence. `--fps NUM/DEN` defaults to 25 and accepts up to
+240 fps; `--size WIDTH HEIGHT` defaults to 640 by 360, with each side in
+1..4096. Output sound is 48 kHz stereo. Source handle and format restrictions
+are the same as `edit validate`.
+
+## Append a clip with undo
+
+Append selects one stream for an existing named track. The track's kind selects
+picture or sound, and `--stream` is an absolute container index. A unique
+decodable stream of that kind can be selected automatically. Use the same
+`--duration`/`--start` range syntax as create, or `--frames START:END` for video.
+The saved canvas, cadence, other clips and mix settings stay in effect.
+
+```sh
+freej edit append rough.json --track video --input interview.mov --stream 0 \
+  --start 3 --duration 1 --id video-2 --expected-revision 1 --dry-run --json
+freej edit append rough.json --track video --input interview.mov --stream 0 \
+  --start 3 --duration 1 --id video-2 --expected-revision 1 --json
+freej edit append rough.json --track audio --input interview.mov --stream 1 \
+  --start 3 --duration 1 --id audio-2 --expected-revision 2 --json
+freej edit preview rough.json --screen
+```
+
+Placement defaults to `--at end`: the maximum clip end on that track, or zero
+on an empty track. `--at NUM/DEN` places the clip at an exact nonnegative sequence
+time, including a gap or overlap. Placements precede any existing track delay.
+Source start remains its decoded origin plus `--start`; exact frame ranges keep
+their original displayed timestamps. Each append adds one clip. When adding
+picture and sound with different source origins, choose their sequence placements
+explicitly to preserve the intended offset.
+
+Matching canonical media paths reuse their existing asset ID. New media gets a
+project-relative asset path. `--id` must be globally unique; when omitted, FreeJ
+chooses the first available `clip-N`, with `asset-N` for new media. Existing IDs
+are preserved. Dry-run and apply against the same revision produce the same IDs,
+project and inverse. An exhausted or stale expected revision fails without
+changing the project. If another writer changes it between selection and apply,
+the shared patch lock rechecks the revision before publication.
+
+The JSON response has the normal patch `dry_run`, `applied`, `previous_revision`,
+`revision`, `affected`, `project`, `resolved` and `inverse` fields, plus the
+selected `clip`, `track` and executable `patch`. Save the returned `inverse`
+object as `undo.json` and apply it with `freej edit patch rough.json --patch
+undo.json --json`. Undo restores the prior content and advances the revision;
+it also removes an asset introduced by that append. Its generated
+`remove_appended` operation requires the exact appended last clip and asset.
+Reapplying the original append with its old expected revision returns
+`stale_revision`. Dry-run performs validation without writing the project,
+lock or analysis cache.
+
+The patch schema exposes `append` with a complete clip and a new asset or null
+for asset reuse, and its generated inverse `remove_appended`. Both use the same
+validation, revision lock and atomic project publication as other patch operations.
+
 ## Review a saved sequence in a window
 
 `freej edit play` opens one version-2 sequence in a local SDL window. It uses

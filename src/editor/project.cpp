@@ -7,6 +7,7 @@
 #include "boundaries.h"
 #include "suggestions.h"
 #include "review_notes.h"
+#include "create.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -296,6 +297,13 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
       std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
           "       freej edit validate PROJECT [--preset reference|webm-sdr] --json\n";
+      std::cout<<"       freej edit create NEW.json [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json\n"
+          "           (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)\n"
+          "           [--fps NUM[/DEN]] [--size WIDTH HEIGHT]\n"
+          "       create uses decoded source origins, preserves shared-file A/V offsets, validates and never replaces an existing path\n";
+      std::cout<<"       freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json\n"
+          "           (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)\n"
+          "       append returns the patch and inverse; default placement is the named track's end\n";
       std::cout<<"       freej edit explain PROJECT --frame N --json\n";
       std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
       std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
@@ -348,6 +356,8 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {
       std::cout<<edit_capabilities().dump()<<'\n';return 0;
     }
+    if (std::string(argv[1])=="create") return create_command(argc,argv);
+    if (std::string(argv[1])=="append") return append_command(argc,argv);
     if (std::string(argv[1])=="play") return play_command(argc,argv);
     if (std::string(argv[1])=="preview") {
       int screen_option=-1;

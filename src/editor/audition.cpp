@@ -266,7 +266,10 @@ Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t fr
 }
 
 Json patch_project(const std::filesystem::path &path,const std::filesystem::path &patch_path,bool dry_run) {
-  const auto request=read_json(patch_path,"/patch");
+  return apply_project_patch(path,read_json(patch_path,"/patch"),dry_run);
+}
+
+Json apply_project_patch(const std::filesystem::path &path,const Json &request,bool dry_run) {
   fields(request,"/patch",{"format","version","expected_revision","operations"});
   if(str(request.at("format"),"/patch/format")!="freej-edit-patch" || number(request.at("version"),"/patch/version")!=1)
     invalid("/patch","expected freej-edit-patch version 1");
@@ -289,6 +292,48 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
   for(std::size_t n=0;n<operations->size();++n) {
     const auto &op=(*operations)[n]; const auto f="/patch/operations/"+std::to_string(n);
     auto name=str(op.at("op"),f+"/op");
+    if (name=="append" || name=="remove_appended") {
+      fields(op,f,{"op","clip","asset"});
+      const auto &entry=op.at("clip");
+      const auto id=str(entry.at("id"),f+"/clip/id");
+      const auto &asset=op.at("asset");
+      if (!asset.null()) {
+        fields(asset,f+"/asset",{"id","path"});
+        if (str(asset.at("id"),f+"/asset/id")!=str(entry.at("asset"),f+"/clip/asset"))
+          invalid(f+"/asset","new asset must belong to the appended clip");
+      }
+      auto &values=std::get<Json::Object>(document.value);
+      auto &clips=std::get<Json::Array>(values.at("clips").value);
+      auto &assets=std::get<Json::Array>(values.at("assets").value);
+      const bool adding=name=="append";
+      if (adding) {
+        if (!asset.null()) assets.push_back(asset);
+        clips.push_back(entry);
+      } else {
+        // Generated inverses remove exactly the appended last entries. A
+        // changed identity/geometry or intervening use is never discarded.
+        if (clips.back().dump()!=entry.dump()) invalid(f+"/clip","inverse append requires the exact last clip");
+        clips.pop_back();
+        if (!asset.null()) {
+          if (assets.back().dump()!=asset.dump()) invalid(f+"/asset","inverse append requires the exact last asset");
+          assets.pop_back();
+        }
+      }
+      auto next=load_sequence(document,project,mode);
+      const auto &state=adding ? next : current;
+      const auto &changed=clip(state,id);
+      const auto begin=placement(state,changed),end=begin+changed.end-changed.begin;
+      const auto grid=begin*current.cadence;
+      affected.emplace_back(Json::Object{{"clip",id},{"kind",changed.kind},
+          {"before",adding ? Json() : span(current,changed)},{"after",adding ? span(next,changed) : Json()},
+          {"begin",begin.json()},{"end",end.json()},{"first_frame",grid.num/grid.den},{"end_frame",ceiling(end*current.cadence)},
+          {"first_sample",ceiling(begin*Rational(current.sample_rate))},{"end_sample",ceiling(end*Rational(current.sample_rate))}});
+      auto undo=std::get<Json::Object>(op.value);
+      undo["op"]=adding ? "remove_appended" : "append";
+      inverse.insert(inverse.begin(),Json(std::move(undo)));
+      current=std::move(next);
+      continue;
+    }
     if (name=="set_caption") {
       auto undo=set_caption(current,document,op,f,affected);
       current=load_sequence(document,project,mode);
@@ -296,7 +341,7 @@ Json patch_project(const std::filesystem::path &path,const std::filesystem::path
       continue;
     }
     if (name!="move" && name!="trim" && name!="split" && name!="restore_split")
-      invalid(f+"/op","expected move, trim, split, generated restore_split or set_caption");
+      invalid(f+"/op","expected append, generated remove_appended, move, trim, split, generated restore_split or set_caption");
     auto id=str(op.at("clip"),f+"/clip");
     const auto before=clip(current,id);
     auto &list=std::get<Json::Array>(std::get<Json::Object>(document.value).at("clips").value);

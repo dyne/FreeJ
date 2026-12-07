@@ -689,6 +689,8 @@ def main():
         assert pixels() == expected
         passed("bound-paint-clips-animated-geometry-and-preserves-fade-opacity-order")
         check_source_subtitles(cli, env, root, passed)
+        from native_create_fixture import exercise
+        exercise(cli, package, root, env, passed, build)
     print(f"PASS edit-tracks: {count} cases")
 
 
