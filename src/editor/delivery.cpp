@@ -1,4 +1,6 @@
 #include "delivery.h"
+#include "geometry_cue.h"
+#include "cue_bindings.h"
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -143,8 +145,14 @@ Json delivery_identity(const Project &project) {
   for (const auto &effect:project.effects)
     effects.emplace_back(Json::Object{{"effect",effect.id},{"plugin",effect.plugin},
         {"provider",effect.descriptor.at("provider_id")},{"build_sha256",effect.descriptor.at("build_sha256")}});
-  return Json::Object{{"project_sha256",identity_digest(project.document)},{"sources",std::move(assets)},
+  Json::Object identity{{"project_sha256",identity_digest(project.document)},{"sources",std::move(assets)},
       {"fonts",std::move(fonts)},{"effects",std::move(effects)}};
+  if (!project.geometry_cues.empty()) {
+    Json::Object cues;
+    for (const auto &binding:project.geometry_cues) cues.emplace(binding.id,binding.cue->digest);
+    identity.emplace("geometry_cues",std::move(cues));
+  }
+  return identity;
 }
 void check_delivery_inputs(const Project &project) {
   if (!project.project_path.empty() && identity_digest(read_project_document(project.project_path))!=identity_digest(project.document))
@@ -157,6 +165,7 @@ void check_delivery_inputs(const Project &project) {
     if ((first ? digest_file(asset->first) : asset->second)!=clip.source.digest)
       throw Error("media_error","/assets","sequence source changed during delivery");
   }
+  check_geometry_cue_inputs(project);
   // Titles use raster data from the digest-verified font snapshot held by
   // the project. Its path may be replaced after the snapshot is loaded.
   for (const auto &effect:project.effects) if (text(effect.descriptor.at("provider_id"))=="frei0r.directory" &&

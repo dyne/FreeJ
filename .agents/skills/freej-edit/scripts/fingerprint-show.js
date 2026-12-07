@@ -4,6 +4,10 @@ const seed = 1207;
 const accentPixels = 9;
 const reducedMotion = false;
 const moviePath = "";
+// Set a new path relative to the project directory to resolve the score once.
+const exportPath = "";
+// Or supply explicitly sampled {reveal, displacement} values in time order.
+const controlSamples = null;
 const palette = {
     key: 0x182b31ff,
     accent: 0xbc4628ff,
@@ -128,8 +132,8 @@ function playFingerprint() {
     set_clear_all();
     set_fps(24);
     let frame = 0;
-    while (live ? !input.finished : frame < scoreFrames) {
-        const cue = live ? input : fingerprintCue(frame, fingerprint.throwPixels);
+    while (live ? !input.finished : frame < (controlSamples ? controlSamples.length : scoreFrames)) {
+        const cue = live ? input : controlSamples ? controlSamples[frame] : fingerprintCue(frame, fingerprint.throwPixels);
         if (!moviePath && (frame === 0 || !reducedMotion)) drawPaper(underlay, width, height, frame);
         fingerprint.draw(cue.reveal, cue.displacement);
         if (frame === 0) {
@@ -145,4 +149,62 @@ function playFingerprint() {
     quit();
 }
 
-playFingerprint();
+function saveFingerprint() {
+    if (moviePath) throw new Error("Save the geometry cue separately from movie footage");
+    const width = get_width(), height = get_height();
+    const host = new GeometryLayer(width, height);
+    const paths = [], identities = new Map();
+    function recorder() {
+        let commands = [];
+        return {
+            path() {
+                const native = host.path(), definition = [];
+                const path = {
+                    moveTo(x, y) { native.moveTo(x, y); definition.push(["M", x, y]); return path; },
+                    lineTo(x, y) { native.lineTo(x, y); definition.push(["L", x, y]); return path; },
+                    pointAt(end) { return native.pointAt(end); }
+                };
+                identities.set(path, paths.length);
+                paths.push(definition);
+                return path;
+            },
+            draw(callback) {
+                commands = [];
+                callback({
+                    clear(color) { commands.push(["clear", color]); },
+                    stroke(path, {end = 1, offset = [0, 0], color}) {
+                        if (!identities.has(path)) throw new Error("Unknown cue path");
+                        commands.push(["stroke", identities.get(path), end, ...offset, color]);
+                    },
+                    circle_fill(x, y, radius, color) {
+                        commands.push(["circle_fill", x, y, radius, color]);
+                    }
+                });
+            },
+            commands() { return commands; }
+        };
+    }
+    const paper = recorder(), overlay = recorder();
+    const fingerprint = makeFingerprint(overlay, width, height);
+    const samples = controlSamples || Array.from({length: scoreFrames},
+        (_, frame) => fingerprintCue(frame, fingerprint.throwPixels));
+    const frames = samples.map((sample, frame) => {
+        if (!sample || !Number.isFinite(sample.reveal) || !Number.isFinite(sample.displacement))
+            throw new Error("Capture finite reveal and displacement for every cue frame");
+        drawPaper(paper, width, height, reducedMotion ? 0 : frame);
+        fingerprint.draw(sample.reveal, sample.displacement);
+        return {controls: {reveal: sample.reveal, displacement: sample.displacement,
+                          reducedMotion: Number(reducedMotion)},
+                layers: [paper.commands(), overlay.commands()]};
+    });
+    const digest = host.exportCue(exportPath, JSON.stringify({
+        format: "freej-geometry-cue", version: 1, canvas: {width, height},
+        alpha: "straight-rgba8", cadence: {num: 24, den: 1}, seed,
+        paths, layers: ["paper", "fingerprint"], frames
+    }));
+    echo(`Fingerprint cue saved ${exportPath} sha256=${digest}`);
+    quit();
+}
+
+if (exportPath) saveFingerprint();
+else playFingerprint();

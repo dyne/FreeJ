@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-geometry-cue.schema.json",
+  "title": "Resolved standalone geometry cue",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "version", "canvas", "alpha", "cadence", "seed", "paths", "layers", "frames"],
+  "properties": {
+    "format": {"const": "freej-geometry-cue"}, "version": {"const": 1},
+    "canvas": {"type": "object", "additionalProperties": false, "required": ["width", "height"],
+      "properties": {"width": {"type": "integer", "minimum": 1, "maximum": 16384},
+                     "height": {"type": "integer", "minimum": 1, "maximum": 16384}}},
+    "alpha": {"const": "straight-rgba8"},
+    "cadence": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
+      "properties": {"num": {"type": "integer", "minimum": 1, "maximum": 240000},
+                     "den": {"type": "integer", "minimum": 1, "maximum": 100000}}},
+    "seed": {"$ref": "#/$defs/color"},
+    "paths": {"type": "array", "maxItems": 256, "items": {
+      "type": "array", "minItems": 1, "maxItems": 65536, "items": {"oneOf": [
+        {"type": "array", "prefixItems": [{"enum": ["M", "L"]}, {"$ref": "#/$defs/coordinate"}, {"$ref": "#/$defs/coordinate"}], "minItems": 3, "maxItems": 3},
+        {"type": "array", "prefixItems": [{"const": "C"}], "items": {"$ref": "#/$defs/coordinate"}, "minItems": 7, "maxItems": 7},
+        {"type": "array", "prefixItems": [{"const": "Z"}], "minItems": 1, "maxItems": 1}
+      ]}}},
+    "layers": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}},
+    "frames": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
+      "type": "object", "additionalProperties": false, "required": ["controls", "layers"],
+      "properties": {
+        "controls": {"type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {"type": "number", "minimum": -1000000000, "maximum": 1000000000}},
+        "layers": {"type": "array", "minItems": 1, "maxItems": 8, "items": {
+          "type": "array", "minItems": 1, "maxItems": 65536, "items": {"$ref": "#/$defs/drawing"}}}
+      }
+    }}
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000]+$"},
+    "coordinate": {"type": "number", "minimum": -32768, "maximum": 32767},
+    "pixel": {"type": "integer", "minimum": -32768, "maximum": 32767},
+    "color": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "drawing": {"oneOf": [
+      {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{"const": "clear"}, {"$ref": "#/$defs/color"}]},
+      {"type": "array", "minItems": 6, "maxItems": 6, "prefixItems": [
+        {"const": "stroke"}, {"type": "integer", "minimum": 0, "maximum": 255},
+        {"type": "number", "minimum": 0, "maximum": 1}, {"$ref": "#/$defs/coordinate"},
+        {"$ref": "#/$defs/coordinate"}, {"$ref": "#/$defs/color"}]},
+      {"type": "array", "minItems": 5, "maxItems": 5, "prefixItems": [
+        {"const": "circle_fill"}, {"$ref": "#/$defs/pixel"}, {"$ref": "#/$defs/pixel"},
+        {"type": "integer", "minimum": 0, "maximum": 32767}, {"$ref": "#/$defs/color"}]}
+    ]}
+  },
+  "$comment": "Native validation additionally requires at most 4 MiB, 16 megapixels and 240 fps, at most 65536 total flattened path segments, 65536 total drawing commands and 4194304 total raster marks. Every frame has exactly the declared layers in order, each beginning with clear. Path anchors, references and translated raster bounds are checked. Name limits count UTF-8 bytes. Frame n occupies [n*den/num,(n+1)*den/num); no interpolation or wall clock."
+}

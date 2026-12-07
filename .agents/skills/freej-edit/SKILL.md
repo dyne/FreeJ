@@ -10,6 +10,7 @@ description: Edit and watch saved FreeJ sequences, review layouts and captions, 
 - Use the [JavaScript host](references/scripting.md#drive-a-live-show-with-javascript) for a live performance with layers, controllers or capture inputs.
 
 The [drawing guide](references/drawing.md) covers mark-making and live cues.
+It also explains native cue export, pinned readback and replay over sequence footage.
 Run the [seeded hatch study](references/drawing.md#run-the-installed-hatch-study)
 or [play the two-ink fingerprint](references/drawing.md#play-the-installed-fingerprint-show).
 

@@ -120,6 +120,13 @@ static int paint_mark(SDL_Surface *surface, const GeoDrawing::Mark &mark) {
   return -1;
 }
 
+bool GeoDrawing::paint(SDL_Surface *surface) const {
+  for (const auto &mark : marks_)
+    if (paint_mark(surface, mark) < 0)
+      return false;
+  return true;
+}
+
 bool GeoLayer::publish(const GeoDrawing &drawing) {
   std::lock_guard<std::mutex> lock(drawing_mutex_);
   if (!surf)
@@ -138,9 +145,8 @@ bool GeoLayer::publish(const GeoDrawing &drawing) {
                   static_cast<const uint8_t *>(surf->pixels) + std::size_t(y) * surf->pitch,
                   std::size_t(surf->w) * sizeof(uint32_t));
   }
-  for (const auto &mark : drawing.marks_)
-    if (paint_mark(scratch_, mark) < 0)
-      return false;
+  if (!drawing.paint(scratch_))
+    return false;
   std::swap(surf, scratch_);
   return true;
 }

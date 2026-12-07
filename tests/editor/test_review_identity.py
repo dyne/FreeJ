@@ -178,3 +178,5 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(prefix="freej-review-identity-") as directory:
             verify(args.driver, Path(directory))
+            from test_geometry_cues import check_cue_identity
+            check_cue_identity(args.driver,Path(directory),watch)

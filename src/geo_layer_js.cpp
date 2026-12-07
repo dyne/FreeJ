@@ -23,6 +23,7 @@
 #include <jsparser_data.h>
 #include <config.h>
 #include <geo_layer.h>
+#include "editor/geometry_cue.h"
 #include <algorithm>
 #include <cmath>
 #include <js/Promise.h>
@@ -36,6 +37,8 @@ namespace {
 JS(geometry_layer_path);
 JS(geometry_layer_stroke);
 JS(geometry_layer_draw);
+JS(geometry_layer_export_cue);
+JS(geometry_layer_cue_frame);
 
 // Script calls share one owner thread. Reentrant calls can arrive through
 // another wrapper/realm, so key the guard by native layer throughout the stack.
@@ -112,6 +115,8 @@ JSFunctionSpec geometry_layer_methods[] = {
   JS_FN("path", (js_method<geometry_layer_path, &geometry_layer_class>), 0, 0),
   JS_FN("stroke", canvas_write<geometry_layer_stroke>, 1, 0),
   JS_FN("draw", canvas_write<geometry_layer_draw>, 1, 0),
+  JS_FN("exportCue", (js_method<geometry_layer_export_cue, &geometry_layer_class>), 2, 0),
+  JS_FN("cueFrame", canvas_write<geometry_layer_cue_frame>, 4, 0),
   JS_FS_END
 };
 
@@ -934,6 +939,46 @@ JS(geometry_layer_draw) {
   if (!lay->publish(scope.drawing))
     JS_ERROR("could not publish drawing");
   return true;
+}
+
+JS(geometry_layer_export_cue) {
+  if (argc != 2)
+    JS_ERROR("exportCue requires a project-relative path and a JSON cue string");
+  std::string path, text;
+  if (!js_get_string(cx, argv[0], path) || !js_get_string(cx, argv[1], text))
+    return false;
+  try {
+    const auto digest = freej_edit::export_geometry_cue(freej_edit::geometry_cue_path(path), text);
+    JS::RootedString result(cx, JS_NewStringCopyN(cx, digest.data(), digest.size()));
+    if (!result) return false;
+    rval.setString(result);
+    return true;
+  } catch (const std::exception &error) {
+    JS_ReportErrorUTF8(cx, "%s", error.what());
+    return false;
+  }
+}
+
+JS(geometry_layer_cue_frame) {
+  if (argc != 4)
+    JS_ERROR("cueFrame requires path, SHA-256 identity, frame and layer indices");
+  GET_LAYER(GeoLayer);
+  std::string path, digest;
+  if (!js_get_string(cx, argv[0], path) || !js_get_string(cx, argv[1], digest))
+    return false;
+  if (!integer_in_range(argv[2], 0, 4095) || !integer_in_range(argv[3], 0, 7))
+    JS_ERROR("expected bounded frame and layer indices");
+  try {
+    const auto cue = freej_edit::load_geometry_cue(freej_edit::geometry_cue_path(path), digest);
+    if (lay->geo.w != cue.width || lay->geo.h != cue.height)
+      JS_ERROR("cue canvas must match the GeometryLayer");
+    if (!lay->publish(cue.drawing(argv[2].toNumber(), argv[3].toNumber())))
+      JS_ERROR("could not publish cue frame");
+    return true;
+  } catch (const std::exception &error) {
+    JS_ReportErrorUTF8(cx, "%s", error.what());
+    return false;
+  }
 }
 
 } // namespace

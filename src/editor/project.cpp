@@ -321,6 +321,9 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
+      std::cout<<"       geometry cue host API: GeometryLayer.exportCue(relativePath, JSONtext) returns SHA-256;\n"
+          "       GeometryLayer.cueFrame(relativePath, SHA256, frame, layer) reads a pinned standalone cue\n"
+          "       version-2 geometry_cues bind SHA-256-pinned drawings above footage; schema sequence documents timing/layers\n";
       return 0;
     }
     if (std::string(argv[1]) == "schema") {
