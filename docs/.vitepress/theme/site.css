@@ -39,3 +39,7 @@
 @media(min-width:960px){ .Layout:has(.VPSidebar) .credits { padding-left: calc(var(--vp-sidebar-width) + 18px); } }
 @media(max-width:800px){ .opening,.archive { grid-template-columns: 1fr; } .intro { max-width: 40rem; } .archive img { max-width: 500px; } }
 @media(max-width:580px){ .routes { grid-template-columns: 1fr; gap: 28px; } .monitor figcaption { flex-wrap: wrap; } .actions { gap: 14px; } }
+@media(max-width:370px){
+  .VPNavBarTitle .title { font-size: .86rem; }
+  .VPNavBarTitle .logo { width: 26px; height: 26px; margin-right: 6px; }
+}

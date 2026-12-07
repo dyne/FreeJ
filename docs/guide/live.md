@@ -11,7 +11,7 @@ cd freej/examples/layouts
 ../../bin/freej -s 960x540 -j live-layout.js
 ```
 
-Watch the inset move independently of the background. The show reads its photographs and layout helpers from the working directory. To try your own footage, copy the example and replace the background image layer with `new MovieLayer("clip.mov")`. Keep the placement code and put the movie beside the script.
+Watch the bars animate inside the inset while the background photograph stays still. The show reads its photographs and layout helpers from the working directory. To try your own footage, copy the example and replace the background image layer with `new MovieLayer("clip.mov")`. Keep the placement code and put the movie beside the script.
 
 ## Cue a title
 
