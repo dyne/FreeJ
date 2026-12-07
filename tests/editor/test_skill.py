@@ -196,6 +196,43 @@ def check_embedded_schemas():
         raise AssertionError("unknown schema accepted")
 
 
+def check_native_assembly(directory):
+    work = directory / "Native assembly"
+    work.mkdir()
+    shutil.copyfile(repo/"doc/editor-demo/interview.mov",work/"interview.mov")
+    only_cli = work/"runtime"
+    only_cli.mkdir()
+    (only_cli/"freej").symlink_to(cli)
+    env = dict(os.environ,PATH=str(only_cli),SDL_VIDEO_DRIVER="invalid-for-headless-test")
+    section = (source_skill/"SKILL.md").read_text().split("## Start from the media",1)[1]
+    recipe = section.split("```sh\n",1)[1].split("```",1)[0].strip().splitlines()
+    assert len(recipe) == 5
+    reports = []
+    original = None
+    for line in recipe[:-1]:
+        result = subprocess.run(shlex.split(line),env=env,cwd=work,capture_output=True,timeout=30)
+        answer = json.loads(result.stdout)
+        assert result.returncode == 0 and answer["ok"], (line,answer,result.stderr)
+        reports.append(answer)
+        if len(reports)==1:
+            original=(work/"rough.json").read_bytes()
+        elif len(reports)==2:
+            assert (work/"rough.json").read_bytes()==original and answer["dry_run"] and not answer["applied"]
+    assert reports[1]["project"] == reports[2]["project"] and reports[1]["inverse"] == reports[2]["inverse"]
+    assert reports[-1]["revision"] == 3 and len(reports[-1]["project"]["assets"]) == 1
+    assert [c["id"] for c in reports[-1]["project"]["clips"]] == ["video-1","audio-1","video-2","audio-2"]
+    assert recipe[-1] == "freej edit preview rough.json --screen"
+    from native_append_fixture import screen
+    screen(cli,work/"rough.json",cli.parent.parent/"tests/native-append-skill-evidence",
+           pause="00:00:03",title="video-2 source 00:00:03.000")
+    undo = work/"undo.json"
+    undo.write_text(json.dumps(reports[-1]["inverse"]))
+    result = subprocess.run([str(cli),"edit","patch",str(work/"rough.json"),"--patch",str(undo),"--json"],
+                            env=env,cwd=work,capture_output=True,timeout=30)
+    assert result.returncode == 0 and json.loads(result.stdout)["revision"] == 4
+    print("Native first edit: create, dry-run, append picture/sound, screen review and inverse passed")
+
+
 def check_python_starter(directory):
     media = repo / "doc/editor-demo"
     project = directory / "new edit.json"
@@ -503,5 +540,6 @@ if __name__ == "__main__":
         root = Path(directory)
         check_python_starter(root)
         check_native_recipe(cli, source_skill, guide, root)
+        check_native_assembly(root)
         check_drawing_recipes(cli, script_test, root / "Drawing recipes")
         check_geometry_cues(cli, script_test, root / "Geometry cues")

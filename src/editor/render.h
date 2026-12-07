@@ -32,5 +32,6 @@ Json preview_edge(const Project &project,const std::filesystem::path &output,con
 Json preview_edge_command(const Project &project,const std::filesystem::path &output,const std::string &cut,
                           std::int64_t context,const std::string &edge);
 Json patch_project(const std::filesystem::path &project,const std::filesystem::path &patch,bool dry_run);
+Json apply_project_patch(const std::filesystem::path &project,const Json &patch,bool dry_run);
 }
 #endif

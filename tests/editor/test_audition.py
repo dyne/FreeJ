@@ -430,6 +430,8 @@ def main():
         inverse(applied)
         assert "caption" not in occurrence(1) and occurrence(2)["caption"] == {"text":"ECBSA.","hidden":True}
         passed("caption-glossary-selection-preserves-declined-and-hidden-cues-and-is-idempotent")
+        from native_append_fixture import exercise
+        exercise(cli,root,env,assets,sounds,passed,build)
     print(f"PASS edit-audition: {count} cases")
 
 

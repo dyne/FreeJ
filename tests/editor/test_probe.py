@@ -106,6 +106,55 @@ def main():
         assert [f["begin"] for f in frames] == [{"num": 2, "den": 25}, {"num": 3, "den": 25}, {"num": 4, "den": 25}]
         assert frames[-1]["end"] == {"num": 1, "den": 5}
         passed("requested actual frame intervals")
+        # Native creation uses the same absolute indices and decoded clocks.
+        created = root / "native.json"
+        choices = ("--video", movie, "--audio", movie, "--duration", "8/25", "--size", "8", "8")
+        call("create", created, *choices, "--json", code="invalid_request", field="/audio_stream")
+        assert not created.exists()
+        answer = call("create", created, *choices, "--audio-stream", "2", "--json")
+        native = answer["project"]
+        assert native == json.loads(created.read_text()) and native["version"] == 2
+        assert native["assets"] == [{"id": "asset-1", "path": "media/two.mov"}]
+        assert [c["stream"] for c in native["clips"]] == [0, 2]
+        assert native["clips"][1]["at"] == {"num": 1, "den": 25}
+        assert native["clips"][1]["range"] == {"unit": "time", "start": {"num": 1, "den": 25},
+                                               "end": {"num": 8, "den": 25}}
+        assert call("validate", created, "--json")["project"] == native
+        original = created.read_bytes()
+        call("create", created, *choices, "--audio-stream", "2", "--json", code="output_error", field="/project")
+        assert created.read_bytes() == original
+        passed("native create preserves absolute selection, shared clock offset, portable assets and no-overwrite retry")
+        link = root / "existing-link.json"
+        link.symlink_to(created.name)
+        call("create", link, *choices, "--audio-stream", "2", "--json", code="output_error", field="/project")
+        assert link.is_symlink() and created.read_bytes() == original
+        link.unlink()
+        link.symlink_to("missing.json")
+        call("create", link, *choices, "--audio-stream", "2", "--json", code="output_error", field="/project")
+        passed("native create never replaces regular or dangling symlinks")
+        for options, field in [
+                (("--video", silent, "--video-stream", "1", "--duration", "1/25"), "/video_stream"),
+                (("--audio", movie, "--audio-stream", "0", "--duration", "1/25"), "/audio_stream"),
+                (("--video", silent, "--duration", "1/0"), "/duration"),
+                (("--video", silent, "--duration", "1"), "/range"),
+                (("--video", silent, "--duration", "0"), "/duration"),
+                (("--video", silent, "--duration", "1/25", "--fps", "241"), "/cadence"),
+                (("--video", silent, "--frames", "0:9"), "/frames"),
+                (("--video", silent, "--frames", "0:1", "--duration", "1/25"), "/frames"),
+                (("--audio-stream", "0", "--video", silent, "--duration", "1/25"), "/audio_stream")]:
+            path = root / "invalid-create.json"
+            call("create", path, *options, "--json", code="invalid_request", field=field)
+            assert not path.exists()
+        assert not list(root.glob(".freej-create-*"))
+        passed("native create rejects invalid clocks, streams, ranges and options without publication")
+        dual_video = media / "dual.mov"
+        run([encoder, "-v", "error", "-i", silent, "-map", "0:v", "-map", "0:v", "-c", "copy", dual_video])
+        call("create", root / "dual.json", "--video", dual_video, "--duration", "1/25", "--json",
+             code="invalid_request", field="/video_stream")
+        dual = call("create", root / "dual.json", "--video", dual_video, "--video-stream", "1",
+                    "--duration", "1/25", "--json")
+        assert dual["project"]["clips"][0]["stream"] == 1
+        passed("ambiguous picture streams require explicit absolute selection")
         project = json.loads((package / "share/doc/freej/editor/editor-example.json").read_text())
         project["assets"][0]["path"] = "media/two.mov"
         project["canvas"] = {"width": 8, "height": 8}
