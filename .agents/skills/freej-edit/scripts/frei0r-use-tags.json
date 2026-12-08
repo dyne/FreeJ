@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "description": "Authored browsing categories, not ABI facts or execution promises. Progress aliases identify numeric controls without defining transition endpoints.",
+  "groups": {
+    "Transitions": ["xfade0r", "sleid0r_wipe-up", "sleid0r_wipe-left", "sleid0r_wipe-barn-door-v", "sleid0r_slide-right", "sleid0r_push-up", "sleid0r_push-down", "sleid0r_wipe-right", "sleid0r_wipe-down", "sleid0r_wipe-barn-door-h", "sleid0r_slide-left", "sleid0r_push-right", "sleid0r_wipe-rect", "sleid0r_wipe-circle", "sleid0r_slide-up", "sleid0r_slide-down", "sleid0r_push-left"],
+    "Correction": ["brightness", "balanc0r", "bw0r", "coloradj_RGB", "contrast0r", "curves", "equaliz0r", "gamma", "hueshift0r", "levels", "luminance", "normaliz0r", "saturat0r", "three_point_balance"],
+    "Stylization": ["cartoon", "colorhalftone", "colortap", "dither", "emboss", "filmgrain", "glow", "kaleid0sc0pe", "pixeliz0r", "posterize", "sobel", "softglow", "tint0r", "vignette"],
+    "Key and matte": ["alpha0ps_alpha0ps", "alpha0ps_alphagrad", "alpha0ps_alphaspot", "bluescreen0r", "bgsubtract0r", "keyspillm0pup", "mask0mate", "select0r", "spillsupress", "transparency"],
+    "Temporal effects": ["aech0r", "baltan", "delay0r", "delaygrab", "lightgraffiti", "motiondiff0r", "nervous", "slitscan0r", "timeout", "vertigo"]
+  },
+  "transition_progress": "p1"
+}

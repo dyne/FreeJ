@@ -42,7 +42,32 @@ set(freej_editor_skill "${CMAKE_INSTALL_DOCDIR}/skills/freej-edit")
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/skills"
     FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js"
+    PATTERN "*.json"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
 install(FILES editor.md DESTINATION "${freej_editor_skill}/guide")
 install(DIRECTORY editor-demo/keynote DESTINATION "${freej_editor_skill}/guide/editor-demo"
     FILES_MATCHING PATTERN "*.json")
+
+# Generate from the exact executable, including rejected embedded descriptors.
+# Running during install also supports production builds of only target freej.
+if(FREEJ_FREI0R_BUNDLED)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(FREEJ_CATALOG_GENERATOR "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py")
+    set(FREEJ_CATALOG_TAGS "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/frei0r-use-tags.json")
+    set(FREEJ_CATALOG_OUTPUT "${PROJECT_BINARY_DIR}/doc/frei0r-catalog")
+    set(FREEJ_CATALOG_PRODUCER "")
+    if(EXISTS "${FREEJ_FREI0R_BUNDLE}/plugins.json")
+        set(FREEJ_CATALOG_PRODUCER "${FREEJ_FREI0R_BUNDLE}/plugins.json")
+    endif()
+    configure_file(generate-frei0r-catalog.cmake.in
+        "${PROJECT_BINARY_DIR}/doc/generate-frei0r-catalog.configured.cmake" @ONLY)
+    file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/doc/generate-frei0r-catalog-$<CONFIG>.cmake"
+        INPUT "${PROJECT_BINARY_DIR}/doc/generate-frei0r-catalog.configured.cmake")
+    add_custom_target(freej-frei0r-catalog
+        COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_BINARY_DIR}/doc/generate-frei0r-catalog-$<CONFIG>.cmake"
+        DEPENDS freej "${FREEJ_CATALOG_GENERATOR}" "${FREEJ_CATALOG_TAGS}"
+        BYPRODUCTS "${FREEJ_CATALOG_OUTPUT}/frei0r-index.md" "${FREEJ_CATALOG_OUTPUT}/frei0r-reference.md"
+            "${FREEJ_CATALOG_OUTPUT}/frei0r-inventory.json" VERBATIM)
+    install(CODE "set(FREEJ_CATALOG_INSTALL_BINARY TRUE)")
+    install(SCRIPT "${PROJECT_BINARY_DIR}/doc/generate-frei0r-catalog-$<CONFIG>.cmake")
+endif()

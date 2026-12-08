@@ -60,6 +60,7 @@ class Plugger {
   int refresh(Context *env);
   // Headless inspection preserves all registrations, including duplicate names.
   std::vector<std::pair<std::string,std::shared_ptr<Filter>>> catalog();
+  std::string registration_failure(const std::string &identity) const;
 
 
 

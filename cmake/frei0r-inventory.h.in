@@ -1,0 +1,7 @@
+// Configure-time copies of the producer facts; no runtime checkout dependency.
+#pragma once
+#define FREEJ_INVENTORY_ARCHIVE_SHA256 "@FREEJ_INVENTORY_ARCHIVE_SHA256@"
+static constexpr const char *freej_inventory_plugins = R"FREEJ_METADATA(@FREEJ_INVENTORY_plugins@)FREEJ_METADATA";
+static constexpr const char *freej_inventory_manifest = R"FREEJ_METADATA(@FREEJ_INVENTORY_manifest@)FREEJ_METADATA";
+static constexpr const char *freej_inventory_provenance = R"FREEJ_METADATA(@FREEJ_INVENTORY_provenance@)FREEJ_METADATA";
+static constexpr const char *freej_inventory_omissions = R"FREEJ_METADATA(@FREEJ_INVENTORY_omissions@)FREEJ_METADATA";
