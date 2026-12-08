@@ -1368,7 +1368,7 @@ void dispatch_removal() {
 void effect_lifecycle() {
     FixtureDirectory directory;
     Context context;
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
     const char *source_name = "onecol0r";
     const char *filter_name = "Invert0r";
     const std::array<unsigned char, 3> input_bytes{63, 127, 255};
@@ -1393,7 +1393,7 @@ void effect_lifecycle() {
         require(generator && generator->generator && generator->generator->proto == source &&
                 generator->filters.len() == 1 && generator->filters.begin()->proto == filter,
                 "JS show uses the profile's source and filter instances");
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
         double color[] = {1.0, 0.5, 0.25};
         auto *parameter = generator->parameters->pick(1);
         require(parameter && parameter->set(color) && generator->set_parameter(1),

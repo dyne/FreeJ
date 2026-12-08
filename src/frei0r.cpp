@@ -25,17 +25,18 @@
 
 #ifdef WITH_FREI0R
 
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
 #include <dlfcn.h>
 #endif
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <frei0r_freej.h>
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 #include <frei0r/bundle.h>
 #endif
 #include <layer.h>
@@ -57,7 +58,7 @@ struct Frei0rCallbacks {
   decltype(&::f0r_update2) update2;
 };
 
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
 template<class Function>
 Function symbol(void *handle, const char *name) {
   return reinterpret_cast<Function>(dlsym(handle, name));
@@ -89,11 +90,13 @@ struct Freior::Module {
   bool initialized = false;
   f0r_plugin_info_t info{};
   std::vector<f0r_param_info_t> parameters;
+  std::string plugin_name, plugin_author, plugin_explanation;
+  std::vector<std::string> parameter_names, parameter_explanations;
 
   Module(Frei0rCallbacks callbacks, const void *key) : abi(callbacks), identity(key) {}
   ~Module() {
     if (initialized) abi.deinit();
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
     dlclose(const_cast<void *>(identity));
 #endif
   }
@@ -128,13 +131,28 @@ struct Freior::Module {
       return false;
     }
     if (info.num_params && (!abi.parameter || !abi.set || !abi.get)) return false;
+    plugin_name = info.name;
+    plugin_author = info.author ? info.author : "";
+    plugin_explanation = info.explanation ? info.explanation : "";
+    info.name = plugin_name.c_str();
+    info.author = plugin_author.c_str();
+    info.explanation = plugin_explanation.c_str();
     parameters.resize(info.num_params);
+    parameter_names.resize(info.num_params);
+    parameter_explanations.resize(info.num_params);
     for (int i = 0; i < info.num_params; ++i) {
       auto &p = parameters[i];
       abi.parameter(&p, i);
       if (!p.name || p.type < F0R_PARAM_BOOL || p.type > F0R_PARAM_STRING) return false;
       if (p.type == F0R_PARAM_STRING)
         warning("frei0r string parameter unsupported: %s / %s", info.name, p.name);
+      // frei0r.hpp rebuilds its global parameter strings when constructing
+      // another instance. Keep the facade's metadata independent of those
+      // borrowed pointers, for every provider and every live prototype.
+      parameter_names[i] = p.name;
+      parameter_explanations[i] = p.explanation ? p.explanation : "";
+      p.name = parameter_names[i].c_str();
+      p.explanation = parameter_explanations[i].c_str();
     }
     return true;
   }
@@ -142,7 +160,7 @@ struct Freior::Module {
   static Module *acquire(Catalog &loaded, const void *key, const Frei0rCallbacks &abi) {
     auto found = loaded.entries.find(key);
     if (found != loaded.entries.end()) {
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
       dlclose(const_cast<void *>(key)); // balance this open of an already registered DSO
 #endif
       ++found->second->users;
@@ -154,7 +172,7 @@ struct Freior::Module {
     loaded.entries.emplace(key, candidate.get());
     return candidate.release();
   }
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
   static Module *open(const char *file) {
     Catalog &loaded = catalog();
     std::lock_guard<std::mutex> lock(loaded.mutex);
@@ -193,14 +211,14 @@ Freior::~Freior() {
 
 int Freior::open(char *file) {
   if (opened || !file) return 0;
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   return 0;
 #else
   return finish_open(Module::open(file));
 #endif
 }
 
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 bool Freior::open_descriptor(const f0r_plugin_descriptor_t *descriptor) {
   return !opened && finish_open(Module::open(descriptor));
 }

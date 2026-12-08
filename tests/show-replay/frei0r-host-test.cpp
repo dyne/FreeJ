@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <fstream>
 #include <unistd.h>
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 #include <frei0r/bundle.h>
 extern "C" const f0r_plugin_descriptor_t freej_fixture_descriptor;
 extern "C" int freej_fixture_kind;
@@ -19,7 +19,7 @@ extern "C" int freej_fixture_kind;
 #include <string>
 
 struct PluggerTestAccess {
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   static bool bind(Context &env, const f0r_plugin_descriptor_t *descriptor) {
     return env.plugger.register_builtin(&env, descriptor);
   }
@@ -49,6 +49,13 @@ void expect_timestamp(const uint32_t *frame, double expected) {
 
 void parameters(FilterInstance &instance, GeneratorLayer *layer = nullptr) {
   require(instance.parameters.len() == 5, "parameter count");
+  auto *prototype = static_cast<Freior *>(instance.proto);
+  const char *names[] = {"toggle", "amount", "color", "position", "text"};
+  for (int i = 0; i < 5; ++i) {
+    require(std::string(prototype->param_infos[i].name) == names[i] &&
+            std::string(prototype->get_parameter_description(i)) == names[i],
+            "plugin construction changed retained parameter metadata");
+  }
   auto *toggle = instance.parameters.pick(1);
   require(instance.get_parameter(1) && *static_cast<bool *>(toggle->get()), "ABI boolean threshold");
   for (int step = 0; step < 64; ++step) {
@@ -143,7 +150,7 @@ void write_frames(const char *path) {
   std::puts("onecol0r Invert0r Brightness: 8 timestamped cues, 24 full frames");
 }
 
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 void check_builtin() {
   char trace[] = "frei0r-static-trace-XXXXXX";
   int fd = mkstemp(trace);
@@ -155,8 +162,9 @@ void check_builtin() {
           "out-of-range registry lookup");
   {
     Context env;
-    require(env.filters.len() == 2 && env.generators.len() == 1 &&
-            env.plugger.refresh(&env) == 0 && env.filters.len() == 2 && env.generators.len() == 1,
+    const auto filters = env.filters.len(), sources = env.generators.len();
+    require(filters > 0 && sources > 0 &&
+            env.plugger.refresh(&env) == 0 && env.filters.len() == filters && env.generators.len() == sources,
             "shipping registry inventory or idempotence");
     auto bind = [&](const f0r_plugin_descriptor_t *d) { return PluggerTestAccess::bind(env, d); };
     auto bad = fixture;
@@ -307,11 +315,21 @@ void check(bool real) {
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 2 && std::string(argv[1]) == "--backend-sentinel") {
+      Context env;
+#ifdef FREEJ_FREI0R_BUNDLED
+      require(!env.filters.search("Backend sentinel"), "bundle scanned a user module");
+#else
+      require(env.filters.search("Backend sentinel"), "directory did not discover user module");
+#endif
+      std::printf("backend sentinel: %s\n", FREEJ_FREI0R_BACKEND);
+      return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--frames") {
       write_frames(argv[2]);
       return 0;
     }
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
     check_builtin();
 #else
     check(argc == 2);

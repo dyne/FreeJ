@@ -12,6 +12,7 @@ struct effect {
 };
 
 static unsigned live, initialized;
+static char metadata_names[5][16];
 static void event(const char *name) {
   FILE *file = fopen(getenv("FREEJ_EFFECT_TRACE"), "a");
   if (!file) abort();
@@ -25,6 +26,8 @@ int f0r_init(void) {
   event("init-failed");
   return 0;
 #else
+  const char *names[] = {"toggle", "amount", "color", "position", "text"};
+  for (int i = 0; i < 5; ++i) strcpy(metadata_names[i], names[i]);
   event("init");
   return 1;
 #endif
@@ -44,9 +47,8 @@ void f0r_get_plugin_info(f0r_plugin_info_t *info) {
 }
 
 void f0r_get_param_info(f0r_param_info_t *param, int i) {
-  const char *names[] = {"toggle", "amount", "color", "position", "text"};
   if (i < 0 || i > 4) abort();
-  *param = (f0r_param_info_t){names[i], i, names[i]};
+  *param = (f0r_param_info_t){metadata_names[i], i, metadata_names[i]};
 }
 
 f0r_instance_t f0r_construct(unsigned w, unsigned h) {
@@ -57,6 +59,8 @@ f0r_instance_t f0r_construct(unsigned w, unsigned h) {
   fx->width = w;
   fx->height = h;
   fx->enabled = 0.75;
+  /* Like frei0r.hpp, construction invalidates the borrowed metadata strings. */
+  for (int i = 0; i < 5; ++i) strcpy(metadata_names[i], "retired");
   live++;
   event("construct");
   return fx;

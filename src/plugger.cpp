@@ -37,7 +37,7 @@
 #include <context.h>
 #include <jutils.h>
 #include <frei0r_freej.h>
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 #include <frei0r/bundle.h>
 #endif
 
@@ -51,7 +51,7 @@ struct Plugger::State {
 };
 
 Plugger::Plugger() : state(new State) {
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
   addsearchdir(PACKAGE_LIB_DIR);
 
   const char *home = getenv("HOME");
@@ -76,7 +76,7 @@ Plugger::~Plugger() {
 
 }
 
-#ifndef FREEJ_STRICT_STATIC
+#ifndef FREEJ_FREI0R_BUNDLED
 static int selector(const struct dirent *dir)
 {
   if(strstr(dir->d_name,".so")) return(1);
@@ -114,7 +114,7 @@ bool Plugger::register_builtin(Context *env, const f0r_plugin_descriptor_t *desc
 #endif
 
 int Plugger::refresh(Context *env) {
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   for (size_t i = 0; i < f0r_bundle_plugin_count(); ++i) {
     const auto *descriptor = f0r_bundle_plugin_by_index(i);
     const char *id = descriptor_id(descriptor);
@@ -179,7 +179,11 @@ int Plugger::refresh(Context *env) {
 
 
 void Plugger::addsearchdir(const char *dir) {
+#ifndef FREEJ_FREI0R_BUNDLED
   if (dircheck(dir)) state->directories.emplace_back(dir);
+#else
+  (void)dir;
+#endif
 }
 
 std::vector<std::pair<std::string,std::shared_ptr<Filter>>> Plugger::catalog() {

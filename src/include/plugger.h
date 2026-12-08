@@ -66,7 +66,7 @@ class Plugger {
  private:
 
   friend struct PluggerTestAccess;
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   bool register_builtin(Context *, const struct f0r_plugin_descriptor *);
 #endif
   Plugger(const Plugger &) = delete;

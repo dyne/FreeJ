@@ -1,0 +1,14 @@
+{
+  "sdk": {
+    "version": "v4.0.0",
+    "target": "x86_64-linux-musl",
+    "sha256": "53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac",
+    "url": "https://github.com/dyne/musl/releases/download/v4.0.0/dyne-gcc-musl-x86_64.tar.xz"
+  },
+  "frei0r": {
+    "revision": "72dabf9034afa956cd7403cc8aca3bb9fcab7e11",
+    "version": "3.8.0",
+    "sha256": "e7f826476784d0d8f64d6f55bfc3fec6583f7a2f868db5beda0e1f6b616e6b00",
+    "url": "https://codeload.github.com/dyne/frei0r/tar.gz/72dabf9034afa956cd7403cc8aca3bb9fcab7e11"
+  }
+}

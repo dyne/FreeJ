@@ -31,6 +31,9 @@ cp -a -- "$docs/skills/freej-edit" "$runtime/.agents/skills/"
 cp -a -- "$docs/clay" "$runtime/licenses/"
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
+if [[ -d $docs/frei0r/licenses ]]; then
+    cp -a -- "$docs/frei0r/licenses/." "$runtime/licenses/"
+fi
 rm -f -- "$runtime/licenses/spidermonkey/"{engine.lock,native-stack-static.patch,sourcestamp.txt}
 
 tar -C "$work" -czf "$packages/freej-linux-amd64-static.tar.gz" freej

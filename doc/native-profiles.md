@@ -91,6 +91,14 @@ CMake defaults to `-DFREEJ_NATIVE_PROFILE=compatibility`. This profile
 uses the established system and workspace SDK libraries and searches the
 existing effect directories for frei0r.
 
+`FREEJ_FREI0R_BACKEND` selects `AUTO`, `BUNDLE`, or `DIRECTORY`. `AUTO`
+uses `BUNDLE` for the static profile and `DIRECTORY` for compatibility.
+Compatibility builds can also choose `BUNDLE` with `FREEJ_FREI0R_BUNDLE`
+pointing to the bundle prefix. That selection compiles out frei0r directory
+scanning and module loading and reports the built-in provider IDs. The
+static profile rejects `DIRECTORY`. Configure output and the installed
+`freej.pc` field `frei0r_backend` report the resolved provider.
+
 `-DFREEJ_NATIVE_PROFILE=static` selects the Linux archive build. It links
 the engine and CLI with their selected static libraries.
 The frei0r bundle registers the built-in effects Brightness, Invert0r, and

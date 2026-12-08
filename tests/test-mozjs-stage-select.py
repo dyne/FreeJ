@@ -37,7 +37,16 @@ file(WRITE "${CMAKE_BINARY_DIR}/selected.txt" "${engine}")
     (wrong / 'include').mkdir()
     (wrong / 'include/mozjs-161').symlink_to(stage / 'include/mozjs-161', target_is_directory=True)
     shutil.copytree(stage / 'share', wrong / 'share')
-    shutil.copyfile(sdk / 'x86_64-linux-musl/lib/libmozjs-161.a', wrong / 'lib/libmozjs-161.a')
+    substitute = sdk / 'x86_64-linux-musl/lib/libmozjs-161.a'
+    if not substitute.is_file():
+        # SDK v4 no longer ships an engine. A real target zlib archive still
+        # exercises foreign bytes under the engine's name, without depending
+        # on a malformed archive or weakening the provenance digest check.
+        substitute = sdk / 'x86_64-linux-musl/lib/libz.a'
+    members = subprocess.check_output([sdk / 'gcc-musl/bin/x86_64-linux-musl-ar',
+                                       't', substitute], text=True).splitlines()
+    assert members, 'the substitution fixture must be a populated target archive'
+    shutil.copyfile(substitute, wrong / 'lib/libmozjs-161.a')
     result = configure('wrong', wrong)
     assert result.returncode != 0 and 'digest mismatch' in result.stderr, result.stdout + result.stderr
     (wrong / 'share/mozjs-161/provenance.json').unlink()
