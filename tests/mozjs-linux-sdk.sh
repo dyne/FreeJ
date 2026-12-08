@@ -16,6 +16,9 @@ if [[ $profile != gnu && $profile != musl ]] || [[ $prepare_only != 0 && $prepar
 fi
 target_cc=${CC:-}
 target_cxx=${CXX:-}
+if [[ $profile == musl ]]; then
+    python3 "$recipe/musl_inputs.py"
+fi
 work=$(realpath -m -- "$1")
 gcc=$(realpath -- "$2")
 jobs=${FREEJ_CI_JOBS:-4}

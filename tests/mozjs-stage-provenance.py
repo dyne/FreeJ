@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 import subprocess
 import sys
+from musl_inputs import sdk_identity
 
 source, work, sysroot, compiler_bin = map(lambda value: Path(value).resolve(), sys.argv[1:])
 recipe = Path(__file__).resolve().parent
@@ -44,6 +45,8 @@ for path in sorted((stage / 'include').rglob('*')):
         header_digest.update(path.relative_to(stage).as_posix().encode() + b'\0')
         header_digest.update(bytes.fromhex(sha(path)))
 provenance = {
+    'sdk': sdk_identity(compiler_bin / 'x86_64-linux-musl-gcc',
+                        compiler_bin / 'x86_64-linux-musl-g++'),
     'source': str(source), 'work': str(work), 'archive': str(archive),
     'archive_sha256': sha(archive), 'archive_members': len(members),
     'headers_sha256': header_digest.hexdigest(),
@@ -59,9 +62,9 @@ provenance = {
         'build/pure_virtual/libpure_virtual.a', 'js/src/shell/js.list']},
     'verified_downloads': {p.name: sha(p) for p in sorted((work / 'inputs').iterdir())},
     'toolchain_sha256': sha(work / 'target-toolchain.cmake'),
-    'recipes': {str(p): sha(p) for p in [recipe / 'mozjs-linux-sdk.sh', recipe / 'mozjs-musl-build.sh', recipe / 'mozjs-stage-provenance.py', recipe / 'mozjs-probe/engine.lock', recipe / 'mozjs-probe/musl.lock', recipe / 'mozjs-probe/native-stack-static.patch']},
+    'recipes': {str(p): sha(p) for p in [recipe / 'mozjs-linux-sdk.sh', recipe / 'mozjs-musl-build.sh', recipe / 'mozjs-stage-provenance.py', recipe / 'musl_inputs.py', recipe / 'musl-inputs.lock', recipe / 'mozjs-probe/engine.lock', recipe / 'mozjs-probe/musl.lock', recipe / 'mozjs-probe/native-stack-static.patch']},
     'compilers': {str(compiler_bin / ('x86_64-linux-musl-' + name)): sha(compiler_bin / ('x86_64-linux-musl-' + name)) for name in ['gcc', 'g++']},
-    'environment': {key: os.environ.get(key) for key in ['CC', 'CXX', 'HOST_CC', 'HOST_CXX', 'RUSTC', 'CARGO', 'CBINDGEN', 'RUSTFLAGS', 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER', 'PKG_CONFIG_LIBDIR', 'CMAKE_TOOLCHAIN_FILE']},
+    'environment': {key: os.environ.get(key) for key in ['CC', 'CXX', 'HOST_CC', 'HOST_CXX', 'RUSTC', 'CARGO', 'CBINDGEN', 'RUSTFLAGS', 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER', 'PKG_CONFIG_LIBDIR', 'CMAKE_TOOLCHAIN_FILE', 'MUSL_VERSION', 'MUSL_SHA256']},
 }
 (stage / 'share/mozjs-161/provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
 (work / 'archive-members.txt').write_text('\n'.join(members) + '\n')

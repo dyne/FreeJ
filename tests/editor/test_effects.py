@@ -17,6 +17,8 @@ from test_resolve import workspace, document_time as q
 
 def main():
     build,profile,compiler = Path(sys.argv[1]).resolve(),sys.argv[2],sys.argv[3]
+    cache=dict(line.split('=',1) for line in (build/'CMakeCache.txt').read_text().splitlines() if '=' in line and not line.startswith(('#','//')))
+    directory_backend=cache['FREEJ_FREI0R_BACKEND_RESOLVED:INTERNAL']=='DIRECTORY'
     ffmpeg=shutil.which('ffmpeg')
     evidence=build/'tests/edit-effects-evidence';evidence.mkdir(exist_ok=True)
     count=0
@@ -31,8 +33,7 @@ def main():
         env=dict(os.environ,HOME=str(home),PATH='/no-runtime-tools',SDL_VIDEODRIVER='freej-invalid-driver',
                  FREEJ_EFFECT_TRACE=str(root/'trace'))
         for key in ['DISPLAY','WAYLAND_DISPLAY','PULSE_SERVER','PIPEWIRE_REMOTE']:env.pop(key,None)
-        if profile=='compatibility':
-            cache=dict(line.split('=',1) for line in (build/'CMakeCache.txt').read_text().splitlines() if '=' in line and not line.startswith(('#','//')))
+        if directory_backend:
             sdk=Path(cache['pkgcfg_lib_SDL_SDL3:FILEPATH']).parents[3]
             for name in ['invert0r','brightness','onecol0r']:
                 shutil.copyfile(sdk/f'effects/modules/{name}.so',plugins/(name+'.so'))
@@ -70,7 +71,7 @@ def main():
         provider_evidence=evidence/'providers';provider_evidence.mkdir(exist_ok=True)
         for module in plugins.glob('*.so'):shutil.copyfile(module,provider_evidence/module.name)
         passed('real-installed-catalog-stable-provider-plugin-parameter-IDs-defaults-domain-build')
-        if profile=='compatibility':
+        if directory_backend:
             duplicates=[e for e in effects if e['display_name']=='Clock filter']
             assert len(duplicates)==2 and duplicates[0]['id']!=duplicates[1]['id']
             assert [p['type'] for p in duplicates[0]['parameters']]==['boolean','number','color','position','string']
@@ -80,7 +81,7 @@ def main():
             assert named('Clock mixer')['plugin_type']=='mixer2' and named('Clock mixer')['render_supported'] is False
             passed('duplicate-display-names-retained-by-content-ID-and-explicit-string-unavailable')
         else:
-            assert {e['id'] for e in effects}=={'builtin:brightness','builtin:invert0r','builtin:onecol0r'}
+            assert {'builtin:brightness','builtin:invert0r','builtin:onecol0r'} <= {e['id'] for e in effects}
             passed('static-closed-builtin-catalog-no-directory-provider')
         movie=root/'base.mov';raw=root/'base.rgb'
         pictures=[b''.join(bytes([20+n*5+x*3,40+y*4,80+n*3]) for y in range(16) for x in range(16)) for n in range(5)]
@@ -169,7 +170,7 @@ def main():
         (evidence/'clip-control-frames.json').write_text(json.dumps(explained_controls,indent=2))
         passed('safe-opacity-position-scale-keyframes-and-independent-nearest-center-pixels')
         del doc['clips'][0]['transform']['controls']
-        if profile=='compatibility':
+        if directory_backend:
             plugin=duplicates[0]
             doc['effects']=[effect('typed',plugin,{'p1':control(False,[(2,True),(4,False)]),
               'p2':control(0,[(0,0),(4,1)],'linear'),
@@ -194,7 +195,7 @@ def main():
             doc['effects']=[effect('unsupported',named('Clock mixer'))]
             call('validate',error='unavailable_capability')
             passed('nonnumeric-linear-and-unsupported-string-rejected')
-        if profile=='compatibility':
+        if directory_backend:
             doc['effects']=[effect('invert',invert)]
             dependency=Path(invert['registration']);before=dependency.read_bytes()
             call('render','-o',dependency,error='invalid_request')

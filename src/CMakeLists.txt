@@ -53,6 +53,10 @@ add_library(libfreej ${engine_library_type}
 set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej
     VERSION "${FREEJ_LIBRARY_ABI}.0.0" SOVERSION "${FREEJ_LIBRARY_ABI}")
 target_include_directories(libfreej PUBLIC "${PROJECT_BINARY_DIR}" include)
+if(FREEJ_FREI0R_BUNDLED)
+    target_include_directories(libfreej BEFORE PUBLIC "${FREEJ_FREI0R_INCLUDE}")
+    target_include_directories(freej_editor BEFORE PRIVATE "${FREEJ_FREI0R_INCLUDE}")
+endif()
 target_include_directories(libfreej SYSTEM PUBLIC
     "$<TARGET_PROPERTY:freej_mozjs,INTERFACE_INCLUDE_DIRECTORIES>")
 target_compile_definitions(libfreej PUBLIC
@@ -128,6 +132,18 @@ install(TARGETS freej libfreej
 file(GLOB engine_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h")
 list(REMOVE_ITEM engine_headers "${CMAKE_CURRENT_SOURCE_DIR}/include/freej.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/freej_plugin.h")
+if(FREEJ_FREI0R_BUNDLED)
+    list(REMOVE_ITEM engine_headers "${CMAKE_CURRENT_SOURCE_DIR}/include/frei0r.h")
+    install(FILES "${FREEJ_FREI0R_INCLUDE}/frei0r.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej")
+    install(FILES "${FREEJ_FREI0R_INCLUDE}/frei0r/bundle.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej/frei0r")
+    if(EXISTS "${FREEJ_FREI0R_BUNDLE}/provenance.json")
+        install(FILES "${FREEJ_FREI0R_BUNDLE}/provenance.json" "${FREEJ_FREI0R_BUNDLE}/manifest.json"
+            "${FREEJ_FREI0R_BUNDLE}/plugins.json" "${FREEJ_FREI0R_BUNDLE}/omissions.json"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}/frei0r")
+        install(DIRECTORY "${FREEJ_FREI0R_BUNDLE}/share/licenses/"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}/frei0r/licenses")
+    endif()
+endif()
 install(FILES ${engine_headers} "${PROJECT_BINARY_DIR}/config.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej")
 
 # Mozilla's exported include tree contains links into its source and object

@@ -284,7 +284,8 @@ def review(root, here, cli, external_cache, fixtures, clean):
     with tempfile.TemporaryDirectory(prefix="freej-demo-home-") as home, temporary_analysis(root,clean):
         editor=Editor(cli,here,root,Path(home))
         caps=editor.capabilities
-        effect_id="builtin:brightness" if caps["profile"]=="static" else "directory:"+digest(here/"brightness.so")
+        effect_id=("builtin:brightness" if any(item["id"]=="builtin:brightness" for item in caps["effects"])
+                   else "directory:"+digest(here/"brightness.so"))
         effects=[item for item in caps["effects"] if item["id"]==effect_id]
         if len(effects)!=1:
             raise ValueError("the package needs the pinned Brightness effect")

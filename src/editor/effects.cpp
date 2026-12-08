@@ -123,12 +123,12 @@ std::map<std::string,CatalogEntry> catalog() {
   std::map<std::string,CatalogEntry> out;
 #ifdef WITH_FREI0R
   Plugger plugger;
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   const auto builtin_build=hash_file("/proc/self/exe");
 #endif
   for(auto &[identity,prototype]:plugger.catalog()) {
     auto fr=dynamic_cast<Freior *>(prototype.get());if(!fr) continue;
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
     auto provider="frei0r.builtin";auto id="builtin:"+identity;auto build=builtin_build;auto plugin_key=identity;
 #else
     auto provider="frei0r.directory";auto build=hash_file(identity);auto id="directory:"+build;auto plugin_key=build;

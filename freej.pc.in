@@ -2,6 +2,7 @@ prefix=${pcfiledir}/@FREEJ_PC_PREFIX@
 libdir=@FREEJ_PC_LIBDIR@
 includedir=@FREEJ_PC_INCLUDEDIR@
 profile=@FREEJ_NATIVE_PROFILE@
+frei0r_backend=@FREEJ_FREI0R_BACKEND_RESOLVED@
 capabilities=@FREEJ_CAPABILITIES@
 abi_version=@FREEJ_LIBRARY_ABI@
 spidermonkey_version=@FREEJ_MOZJS_VERSION@
