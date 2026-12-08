@@ -16,6 +16,8 @@ export PATH="$work/bin:$PATH" FIXTURE="$work"
 
 docs=stage/share/doc/freej
 mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/"{demo,layouts} "$docs/spidermonkey" "$docs/clay"
+mkdir -p "$docs/frei0r/licenses/frei0r"
+printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
 cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
@@ -62,6 +64,7 @@ freej/examples/layouts/layouts.js
 freej/examples/lib/param.js
 freej/licenses/COPYING
 freej/licenses/clay/LICENSE.md
+freej/licenses/frei0r/COPYING
 freej/licenses/spidermonkey/LICENSE
 CONTENTS
 mkdir extracted

@@ -48,7 +48,16 @@ python3 tests/version-workflow.py "$scratch/semver-action"
 ## Static musl build
 
 The musl job pins `dyne/musl-action` at
-`abc4ba007dfe8305b78ca772445db4418090e64f`, SDK `v3.2.0`, and x86_64.
+`abc4ba007dfe8305b78ca772445db4418090e64f`, SDK `v4.0.0`, and x86_64.
+`tests/musl-inputs.lock` pins the SDK archive SHA-256 and the frei0r source
+revision and archive SHA-256. The FreeJ, engine and portable-bundle recipes
+reject another SDK version, digest or compiler target before building.
+`tests/frei0r-musl-build.py NEW_WORK` downloads and verifies that source,
+invokes its `cmake/package-linux-portable.py build` command, and retains the
+portable all profile in `NEW_WORK/stage`. The isolated prefix contains the
+archive, both public headers, pkg-config metadata, the 169-plugin catalog,
+the upstream omission reasons, source/SDK provenance and license texts.
+It enables Cairo and excludes the six plugins named in `omissions.json`.
 Its target CC/CXX and Rust linker come from that action; native GCC 12.4.0,
 rustc/cargo 1.95.0 and cbindgen 0.29.4 execute on the Debian host. The engine
 input lock includes both GNU host and musl target Rust standard libraries.
@@ -60,8 +69,9 @@ toolchain preparation without configuring or building an engine. The
 `mozjs-inputs` CTest checks cache hit/miss validation and rejects a corrupt
 cached archive and a mismatched release stamp.
 
-The musl engine build follows the SDK v3.2.0 standalone recipe and its locked
-patches. FreeJ's existing native-stack patch is identical to that upstream
+The musl engine build retains the v3.2.0 standalone recipe's locked
+patches while compiling with the selected v4.0.0 SDK. FreeJ's existing
+native-stack patch is identical to that upstream
 patch and is applied once. Target zlib must supply its header, archive and
 pkg-config metadata inside the SDK. Target pkg-config and CMake searches
 exclude host libraries while native build programs remain available. The
@@ -81,15 +91,20 @@ zlib is rejected while a host copy is present.
 FreeJ consumes this stage through `FREEJ_MOZJS_STAGE`, which requires the
 static profile and checks the locked version, standalone mode, musl target,
 source stamp and source/configuration/archive digests. The merged engine is
-linked once with its staged headers. All other static dependencies resolve
+linked once with its staged headers. The frei0r archive comes from its separate
+verified portable prefix. Its `frei0r-bundle.pc` is resolved with only that
+prefix and the target SDK in the pkg-config search path. The static closure
+includes Cairo and the selected C++ runtime. The remaining archives resolve
 inside the target SDK or compiler sysroot. The existing GNU object-directory
 and shared-library choices keep their original paths.
 
 After preparing an engine workspace, the musl production gate runs:
 
 ```bash
+export FREEJ_FREI0R_BUNDLE=FREI0R_WORK/stage
 bash tests/freej-musl-build.sh NEW_FREEJ_WORK ENGINE_WORK TARGET_CC TARGET_CXX
-python3 tests/freej-musl-smoke.py FREEJ_WORK ENGINE_WORK DYNE_SDK_ROOT
+python3 tests/freej-musl-smoke.py FREEJ_WORK ENGINE_WORK DYNE_SDK_ROOT "$FREEJ_FREI0R_BUNDLE"
+python3 tests/test-frei0r-musl-link.py FREEJ_WORK ENGINE_WORK DYNE_SDK_ROOT "$FREEJ_FREI0R_BUNDLE"
 ```
 
 The smoke check attributes `JS_NewContext` to a member of the canonical
@@ -103,6 +118,15 @@ the successful checker exit separately. The workflow retains the map,
 binary/engine digests, evaluation output and staged provenance in an artifact
 named with the checkout SHA, run ID and attempt. On a release the job packages
 the tested executable with the examples and licenses.
+
+The same smoke checks the portable registry, Brightness, Cairo blend, and
+alpha-over members in the link map and rejects the SDK's same-named archive.
+It renders two frames with `builtin:invert0r` from an empty plugin environment
+and compares every RGB byte with independent FFmpeg decoding. The SDK check
+installs the selected archive and headers, links an external C++20 consumer
+using `freej.pc`, checks its static ELF and 128 output pixels, and requires a
+build to fail while the original staged bundle archive is temporarily absent.
+The archive is restored before that check returns.
 
 CI persists separate ccache stores for the musl build and WebAssembly probe.
 Nightly and release builds on `master` populate caches that subsequent

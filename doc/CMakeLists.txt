@@ -21,7 +21,7 @@ install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/i
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
     DESTINATION "${freej_editor_demo}")
-if(NOT FREEJ_STRICT_STATIC AND FREEJ_FREI0R_BUNDLE)
+if(NOT FREEJ_FREI0R_BUNDLED AND FREEJ_FREI0R_BUNDLE)
     install(FILES "${FREEJ_FREI0R_BUNDLE}/modules/brightness.so"
         "${PROJECT_SOURCE_DIR}/tests/native-ci.lock" DESTINATION "${freej_editor_demo}")
     install(FILES "${FREEJ_FREI0R_BUNDLE}/source/COPYING"

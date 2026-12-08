@@ -88,7 +88,7 @@ jobs:
       - name: Provision native build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl git llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
+          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl ffmpeg git llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -97,19 +97,29 @@ jobs:
         uses: dyne/musl-action@abc4ba007dfe8305b78ca772445db4418090e64f
         with:
           target_arch: x86_64
-          version: v3.2.0
+          version: v4.0.0
+          sha256: 53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac
       - name: Restore verified engine downloads
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: /tmp/mozjs-downloads
-          key: freej-mozjs-musl-inputs-v2-${{ hashFiles('tests/mozjs-probe/*.lock', 'tests/mozjs-inputs.sh') }}
+          key: freej-mozjs-musl-inputs-v3-${{ steps.musl.outputs.sha256 }}-${{ hashFiles('tests/mozjs-probe/*.lock', 'tests/mozjs-inputs.sh', 'tests/musl-inputs.lock') }}
           restore-keys: freej-mozjs-musl-inputs-
       - name: Restore musl compiler cache
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-${{ github.sha }}
-          restore-keys: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-
+          key: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-${{ hashFiles('tests/musl-inputs.lock', 'tests/*musl*', 'tests/frei0r-musl-build.py') }}-${{ github.sha }}
+          restore-keys: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-${{ hashFiles('tests/musl-inputs.lock', 'tests/*musl*', 'tests/frei0r-musl-build.py') }}-
+      - name: Build locked portable frei0r stage
+        env:
+          CC: ${{ steps.musl.outputs.CC }}
+          CXX: ${{ steps.musl.outputs.CXX }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+          MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
+        run: |
+          python3 tests/test-musl-inputs.py
+          python3 tests/frei0r-musl-build.py /tmp/freej-musl-frei0r --jobs "$FREEJ_CI_JOBS"
       - name: Build and verify standalone musl SpiderMonkey
         env:
           CC: ${{ steps.musl.outputs.CC }}
@@ -124,17 +134,23 @@ jobs:
           python3 tests/legacy-linux-sdk.py /tmp/freej-musl-host --skip-historical-media
           tests/mozjs-linux-sdk.sh /tmp/freej-musl-engine /tmp/freej-musl-host/gcc12
           python3 tests/test-mozjs-musl.py /tmp/freej-musl-engine
+          python3 tests/test-frei0r-musl.py /tmp/freej-musl-frei0r/stage /tmp/freej-musl-engine
           mkdir -p "$FREEJ_MOZJS_DOWNLOAD_CACHE"
           cp /tmp/freej-musl-engine/inputs/* "$FREEJ_MOZJS_DOWNLOAD_CACHE/"
-      - name: Link production FreeJ and evaluate JavaScript once
+      - name: Link and verify the portable musl runtime and SDK
         env:
           CC: ${{ steps.musl.outputs.CC }}
           CXX: ${{ steps.musl.outputs.CXX }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+          MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
+          FREEJ_FREI0R_BUNDLE: /tmp/freej-musl-frei0r/stage
         run: |
           sdk=$(realpath "$(dirname "$CC")/../..")
           python3 tests/test-mozjs-stage-select.py /tmp/freej-musl-engine/stage "$sdk"
           bash tests/freej-musl-build.sh /tmp/freej-musl /tmp/freej-musl-engine "$CC" "$CXX"
-          python3 tests/freej-musl-smoke.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk"
+          python3 tests/test-frei0r-musl.py /tmp/freej-musl-frei0r/stage /tmp/freej-musl-engine /tmp/freej-musl/target-inputs.json
+          python3 tests/freej-musl-smoke.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
+          python3 tests/test-frei0r-musl-link.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
           ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
       - name: Package the tested musl runtime
         if: inputs.version != ''
@@ -162,9 +178,13 @@ jobs:
             /tmp/freej-musl/*.json
             /tmp/freej-musl/freej.readelf*.txt
             /tmp/freej-musl/smoke/
+            /tmp/freej-musl/sdk-proof/*.json
+            /tmp/freej-musl/sdk-proof/*.map
+            /tmp/freej-musl/sdk-proof/*.txt
             /tmp/freej-musl-engine/stage/share/mozjs-161/
             /tmp/freej-musl-engine/archive.mri
             /tmp/freej-musl-engine/archive-members.txt
+            /tmp/freej-musl-frei0r/stage/
           if-no-files-found: error
           retention-days: 14
           compression-level: 1

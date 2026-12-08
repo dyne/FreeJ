@@ -1,5 +1,6 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME mozjs-inputs COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test-mozjs-inputs.sh")
+add_test(NAME musl-inputs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-musl-inputs.py")
 add_test(NAME edit-layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_layout.py" "$<TARGET_FILE:freej>")
 set_tests_properties(edit-layout PROPERTIES TIMEOUT 60)
 add_test(NAME edit-design COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_design.py" "$<TARGET_FILE:freej>")
@@ -208,7 +209,7 @@ freej_audio_test(audio-collector-test audio-collector-test.cpp ../src/audio_coll
 freej_audio_test(audio-capture-test audio-capture-test.cpp
     ../src/audio_pipewire.cpp ../src/audio_collector.cpp ../src/ringbuffer.cpp)
 
-if(FREEJ_STRICT_STATIC)
+if(FREEJ_FREI0R_BUNDLED)
     freej_engine_test(frei0r-host-test show-replay/frei0r-host-test.cpp)
     target_sources(frei0r-host-test PRIVATE show-replay/builtin-fixture.c)
     add_test(NAME freej-script-effect-lifecycle COMMAND freej-script-test effect-lifecycle)
@@ -230,6 +231,13 @@ else()
         ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
 endif()
 set_tests_properties(freej-script-effect-lifecycle PROPERTIES TIMEOUT 35)
+add_test(NAME frei0r-backend COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test-frei0r-backend.py" "${PROJECT_BINARY_DIR}")
+set_tests_properties(frei0r-backend PROPERTIES TIMEOUT 60)
+if(FREEJ_FREI0R_BUNDLED)
+    add_test(NAME frei0r-backend-configure COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test-frei0r-backend-configure.py" "${FREEJ_FREI0R_BUNDLE}")
+endif()
 
 add_test(NAME timing COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test_timing.py")

@@ -70,7 +70,7 @@ class Freior: public Filter {
   friend class FilterInstance;
   struct Module;
   int finish_open(Module *);
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
   bool open_descriptor(const struct f0r_plugin_descriptor *);
 #endif
   Module *module;

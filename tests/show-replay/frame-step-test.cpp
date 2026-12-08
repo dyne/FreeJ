@@ -182,7 +182,7 @@ void memory_frames(const FixtureDirectory &fixture) {
   screen->rem_layer(image);
 }
 
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
 void bundle_reference(const FixtureDirectory &fixture) {
   using namespace frame_probe_fixture;
   Context context;
@@ -780,7 +780,7 @@ int main(int argc, char **argv) {
   const std::string mode = argc == 2 ? argv[1] : "";
   if (argc > 2 ||
       (argc == 2 && mode != "--memory-only"
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
        && mode != "--bundle-reference"
 #endif
       ))
@@ -789,7 +789,7 @@ int main(int argc, char **argv) {
   try {
     const FixtureDirectory fixture;
     require(setenv("HOME", fixture.path.c_str(), 1) == 0, "isolate fixture home");
-#ifdef FREEJ_STRICT_STATIC
+#ifdef FREEJ_FREI0R_BUNDLED
     if (mode == "--bundle-reference") {
       bundle_reference(fixture);
       return 0;

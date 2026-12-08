@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from musl_inputs import inputs, sha256
 
 work = Path(sys.argv[1]).resolve()
 recipe = Path(__file__).resolve().parent
@@ -16,6 +17,9 @@ assert proof['version'] == '161.0.1' and proof['standalone']
 assert proof['rust_target'] == 'x86_64-unknown-linux-musl'
 assert proof['archive_members'] > 100
 assert (stage / 'include/mozjs-161/jsapi.h').is_file()
+for field, value in inputs()['sdk'].items():
+    assert proof['sdk'][field] == value, (field, proof['sdk'])
+assert all(sha256(path) == digest for path, digest in proof['sdk']['compilers'].items())
 target_zlib = next(Path(p).parent.parent for p in proof['target_zlib'] if p.endswith('/lib/libz.a'))
 with tempfile.TemporaryDirectory(prefix='mozjs-musl-check-') as temporary:
     fixture = Path(temporary)
@@ -77,4 +81,4 @@ file(WRITE "${CMAKE_BINARY_DIR}/zlib-paths.txt" "${header}\\n${archive}\\n")
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode != 0 and 'Could NOT find ZLIB' in result.stderr, result
     (work / 'missing-zlib-cmake.log').write_text(result.stdout + result.stderr)
-print('mozjs musl: 8 checks passed (configuration, archive, headers, target zlib, recipe and actual configure missing-zlib rejection with host present, CMake target search, CMake no-host-fallback)')
+print('mozjs musl: 9 checks passed (configuration, archive, headers, locked SDK, target zlib, recipe and actual configure missing-zlib rejection with host present, CMake target search, CMake no-host-fallback)')
