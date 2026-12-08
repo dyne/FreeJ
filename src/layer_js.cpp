@@ -82,7 +82,7 @@ JS(layer_constructor) {
   if(argc < 1)
       JS_ERROR("missing argument");
 
-  // recognize the extension and open the file given in argument
+  // Open the specified source with the native layer dispatcher.
   Context *owner = js_get_owner(cx);
   if (!owner || !js_get_string(cx, argv[0], filename))
     return false;

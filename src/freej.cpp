@@ -32,6 +32,7 @@
 #include <errno.h>
 #include <exception>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <jsparser.h>
@@ -52,7 +53,6 @@
 
 
 //[of]cli options parser:commandline
-#define MAX_CLI_CHARS 4096
 
 /* ================ command line options
    (scroll down about 100 lines for the real stuff)
@@ -94,12 +94,10 @@ ViewPort *screen = NULL;
 char screen_name[16];
 
 int   debug_level = 0;
-char  layer_files[MAX_CLI_CHARS];
-int   cli_chars = 0;
 int   width = 400;
 int   height = 300;
 int   magn = 0;
-char  javascript[512]; // script filename
+std::string javascript; // script filename
 char  processing[512]; // script filename
 
 int fps = 25;
@@ -111,19 +109,30 @@ int audiomode = 0;
 bool fullscreen = false;
 bool opengl = false;
 
+static bool is_script_path(const char *path) {
+  const char *extension = strrchr(path, '.');
+  return extension && (strcasecmp(extension, ".js") == 0 || strcasecmp(extension, ".freej") == 0);
+}
+
 void cmdline(int argc, char **argv) {
-  int res, optlen;
+  int res;
   FILE *fd; // tmp fd for checks
 
   /* initializing defaults */
-  char *p                  = layer_files;
-  javascript[0]            = 0;
+  javascript.clear();
   processing[0]            = 0;
 
   debug_level              = 0;
 
   // default screen
   snprintf(screen_name, 16, "sdl");
+
+  const auto add_input = [](const char *path) {
+    if (is_script_path(path))
+      javascript = path;
+    else
+      input_files.emplace_back(path);
+  };
 
   do {
 //    res = getopt_long (argc, argv, short_options); TODO getopt_long
@@ -209,7 +218,7 @@ void cmdline(int argc, char **argv) {
 	exit(0);
       }
       else {
-	snprintf(javascript,512,"%s",optarg);
+	javascript = optarg;
 	fclose(fd);
       }
       break;
@@ -237,20 +246,7 @@ void cmdline(int argc, char **argv) {
       break;
 
     case 1:
-      // if it's a script, load it as such
-      // this lets shell bangs work
-      if(strstr(optarg,".js")) {
-	sprintf(javascript,"%s",optarg);
-	continue;
-      }
-
-      optlen = strlen(optarg);
-      input_files.emplace_back(optarg);
-      if( (cli_chars+optlen) < MAX_CLI_CHARS ) {
-	sprintf(p,"%s#",optarg);
-	cli_chars+=optlen+1;
-	p+=optlen+1;
-      } else warning("too much files on commandline, list truncated");
+      add_input(optarg);
       break;
 
     default:
@@ -260,21 +256,8 @@ void cmdline(int argc, char **argv) {
   } while (res != -1);
 
 #ifdef HAVE_DARWIN
-  for(;optind<argc;optind++) {
-
-    if(strstr(argv[optind],".js")) {
-      sprintf(javascript,"%s",argv[optind]);
-      continue;
-    }
-
-    optlen = strlen(argv[optind]);
-    if( (cli_chars+optlen) < MAX_CLI_CHARS ) {
-      sprintf(p,"%s#",argv[optind]);
-	  cli_chars+=optlen+1;
-	  p+=optlen+1;
-    } else 
-	  warning("too many files on commandline, list truncated");
-  }
+  for (; optind < argc; ++optind)
+    add_input(argv[optind]);
 #endif
 }
 
@@ -288,9 +271,7 @@ int script_selector(struct dirent *dir)
 int script_selector(const struct dirent *dir) 
 #endif
 {
-  if(strstr(dir->d_name,".freej")) return(1);
-  if(strstr(dir->d_name,".js"))    return(1);
-  return(0);
+  return is_script_path(dir->d_name);
 }
 
 
@@ -370,8 +351,8 @@ static int live_main(int argc,char **argv,const std::string *rehearsal_script=nu
     try {
       freej_engine::PlaybackSession playback(std::unique_ptr<Context>(freej),scheduler,timeline_project);
       freej->config_check("keyboard.js");
-      if (javascript[0]) {
-        freej->interactive=false; freej->open_script(javascript); freej->interactive=true;
+      if (!javascript.empty()) {
+        freej->interactive=false; freej->open_script(javascript.data()); freej->interactive=true;
       }
       freej->fps.set(fps);
       freej->pause=!startstate;
@@ -400,7 +381,7 @@ static int live_main(int argc,char **argv,const std::string *rehearsal_script=nu
   freej->config_check("keyboard.js");
 
   /* execute javascript */
-  if(rehearsal_script || javascript[0]) {
+  if(rehearsal_script || !javascript.empty()) {
     std::string script=rehearsal_script ? *rehearsal_script : javascript;
     freej->interactive = false;
     freej->open_script(script.data()); // TODO: quit here when script failed??
@@ -439,30 +420,17 @@ static int live_main(int argc,char **argv,const std::string *rehearsal_script=nu
 
   /* create layers requested on commandline */
   std::vector<std::unique_ptr<Layer>> command_line_layers;
-  {
-    char *l, *p, *pp = layer_files;
-    while(cli_chars>0) {
-
-      p = pp;
-
-      while(*p!='#' && cli_chars>0) { p++; cli_chars--; }
-      l = p+1;
-      if(cli_chars<=0) break; *p='\0';
-
-      func("creating layer for file %s",pp);
-
-      std::unique_ptr<Layer> layer(freej->open(pp));
-      if (layer && freej->screen && freej->screen->add_layer(layer.get())) {
-        layer->fps.set(fps);
-        if (!startstate)
-          layer->active = false;
-        if (layer->start() == 0)
-          command_line_layers.push_back(std::move(layer));
-        else
-          freej->screen->rem_layer(layer.get());
-      }
-
-      pp = l;
+  for (auto &path : input_files) {
+    func("creating layer for file %s", path.c_str());
+    std::unique_ptr<Layer> layer(freej->open(path.data()));
+    if (layer && freej->screen && freej->screen->add_layer(layer.get())) {
+      layer->fps.set(fps);
+      if (!startstate)
+        layer->active = false;
+      if (layer->start() == 0)
+        command_line_layers.push_back(std::move(layer));
+      else
+        freej->screen->rem_layer(layer.get());
     }
   }
 

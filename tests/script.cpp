@@ -11,6 +11,7 @@
 #include <jsparser_data.h>
 #include <soft_screen.h>
 #include <video_encoder.h>
+#include <video_layer.h>
 #ifdef WITH_TEXTLAYER
 #include <text_layer.h>
 #endif
@@ -29,6 +30,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <js/CompilationAndEvaluation.h>
 #include <js/CompileOptions.h>
@@ -198,6 +200,54 @@ void sample_script_frame(char *script, const char *path) {
     }
     output.close();
     require(bool(output), "write the rendered script frame");
+}
+
+void layer_formats(const char *movie_path) {
+    const auto movie = std::filesystem::absolute(movie_path);
+    FixtureDirectory directory;
+    std::ofstream("shape.SvG") << R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3">
+<rect width="4" height="3" fill="red"/></svg>)";
+    std::filesystem::copy_file("shape.SvG", "i");
+    std::ofstream("pixel.ppm", std::ios::binary) << "P6\n1 1\n255\n" << "rgb";
+    const unsigned char tga[] = {0,0,2,0,0,0,0,0,0,0,0,0,1,0,1,0,32,0x28,
+                                 0x10,0x20,0x30,0xff};
+    std::ofstream("pixel.TGA", std::ios::binary).write(
+        reinterpret_cast<const char *>(tga), sizeof tga);
+    const unsigned char gif[] = {'G','I','F','8','9','a',1,0,1,0,0x80,0,0,
+                                 0,0,0,255,255,255,0x2c,0,0,0,0,1,0,1,0,0,
+                                 2,2,0x44,1,0,0x3b};
+    std::ofstream("pixel.GIF", std::ios::binary).write(
+        reinterpret_cast<const char *>(gif), sizeof gif);
+    std::filesystem::copy_file(movie, "clip.MKV");
+    std::filesystem::copy_file(movie, "v");
+    std::ofstream("n") << "ordinary text without a layer type";
+#ifdef WITH_TEXTLAYER
+    std::ofstream("words.TXT") << "hello";
+#endif
+
+    Context context;
+    attach_screen(context);
+    const auto open = [&](std::string name) {
+        return std::unique_ptr<Layer>(context.open(name.data()));
+    };
+    for (const char *name : {"shape.SvG", "i", "pixel.ppm", "pixel.TGA"}) {
+        const auto layer = open(name);
+        require(dynamic_cast<ImageLayer *>(layer.get()), name);
+        const bool svg = std::string_view(name) == "shape.SvG" || std::string_view(name) == "i";
+        require(layer->geo.w == (svg ? 4 : 1) && layer->geo.h == (svg ? 3 : 1),
+                "image loader reports decoded dimensions");
+    }
+    for (const char *name : {"clip.MKV", "v"}) {
+        const auto video = open(name);
+        require(dynamic_cast<VideoLayer *>(video.get()), name);
+        require(video->geo.w == 8 && video->geo.h == 8, "FFmpeg decodes the Matroska raster");
+    }
+    const auto animation = open("pixel.GIF");
+    require(dynamic_cast<VideoLayer *>(animation.get()), "GIF retains movie playback");
+    require(!open("n"), "unsupported short filename is rejected");
+#ifdef WITH_TEXTLAYER
+    require(dynamic_cast<TextLayer *>(open("words.TXT").get()), "text retains its explicit route");
+#endif
 }
 
 void scene() {
@@ -2018,6 +2068,10 @@ int main(int argc, char **argv) {
         if (argc == 2 && std::string(argv[1]) == "running-stop") {
             running_stop(false);
             running_stop(true);
+            return EXIT_SUCCESS;
+        }
+        if (argc == 3 && std::string(argv[1]) == "layer-formats") {
+            layer_formats(argv[2]);
             return EXIT_SUCCESS;
         }
         if (argc == 2 && std::string(argv[1]) == "scene") {
