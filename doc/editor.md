@@ -1379,6 +1379,51 @@ limitation. Assigning them fails before output. Source/mixer plugins cannot be
 used as one-input timeline filters; only filters with successful construction
 are renderable. Effect canvases must be multiples of 8 within 8..2048 per edge.
 
+Version-2 sequences may add `transitions` and `composites`. A transition names
+two distinct, globally unique clip occurrence IDs at an adjacent same-track cut,
+an installed mixer ID, and an explicit numeric progress control. For example:
+
+```json
+"transitions":[{"id":"join","outgoing":"shot-a","incoming":"shot-b",
+ "inputs":["shot-a","shot-b"],"plugin":"builtin:sleid0r_wipe-left",
+ "parameters":{},"progress":{"parameter":"p1","from":0,"to":1},
+ "overlap":{"num":1,"den":2},"easing":"linear"}]
+```
+
+The positive overlap is centered on the cut. Half comes from the outgoing
+post-trim source handle, half from the incoming pre-trim handle; both must
+contain continuous displayed pictures. The overlap also fits within each
+selected duration. Another clip intersecting that join is ambiguous unless it
+is the explicitly named third mixer input. Clips retain their saved placement,
+duration and source clock. This operation does not move, fade or link audio.
+
+At rational output cadence F the active interval is `[cut-overlap/2,
+cut+overlap/2)`. First and last sampled frames are `ceil(begin*F)` and
+`ceil(end*F)-1`. Progress maps those frames exactly to `from` and `to`; the
+mapping can be reversed. `ease-in-out` applies smoothstep between them. An
+overlap containing only one project frame cuts to the incoming occurrence at
+that frame without invoking the mixer; an interval with no frame is rejected.
+Endpoint pixels follow the named plugin and ordered inputs: the host does not
+guess endpoint direction. Reversing `inputs` reverses which pictures the plugin
+receives. A progress parameter cannot also appear in `parameters`.
+
+`composites` supports arbitrary blend mixers without a progress control:
+`{"id":"blend","inputs":["a","b"],"plugin":"builtin:addition",
+"parameters":{},"at":{"num":0,"den":1},"duration":{"num":1,"den":1}}`.
+Each input must cover that complete interval. Mixer2 takes exactly two named
+video occurrences and Mixer3 exactly three; an implicit matte is never supplied.
+All inputs share one video track. Simultaneous placements cannot consume the
+same occurrence. Output replaces those occurrences at the highest input's
+document position. Each input is transformed into the selected layout with
+straight alpha on a transparent canvas before mixing; the output is composited
+over lower picture layers. Artwork remains below it and titles remain above it.
+Clip opacity uses project time; existing edge fades hold their endpoint over
+trimmed handles. Native instances are local to the composition source and reset
+and replay at project cadence when seeking. Plugin evaluation limitations still
+apply; canvas construction is checked for every saved layout.
+`validate` reports resolved mixer intervals, inputs, endpoints and descriptors;
+`explain --frame N` reports active placements and the mapped progress value.
+
 Version-2 projects may add an ordered `effects` array. The list runs after the
 video tracks and titles, with format conversion for the plugin's channel order.
 For example, after selecting a real installed brightness ID:
@@ -1402,6 +1447,76 @@ invalid types/domains, unsupported interpolation and failed construction are
 reported before an output is opened. `explain --frame N` reports the exact
 presentation time, bypass state, descriptor and values read back from fresh
 native parameter setters, including plugin quantization.
+
+For saved sequences, `clips[].effects` and video `tracks[].effects` contain the
+same ordered filter entries. `master_effects.before_titles` and
+`master_effects.after_titles` provide two master chains. Every entry has its own
+globally unique occurrence `id`, even when several entries use the same plugin.
+Each placement owns separate native state. `bypass` preserves its saved place
+and controls while skipping dispatch. Each chain permits up to 64 filters;
+the total is limited to 1024 filters per project. Audio tracks and clips reject
+these picture chains.
+
+Picture evaluation order is crop/pixel aspect/rotation and layout fit/position,
+then clip filters on a transparent canvas at the selected layout size, then the
+clip opacity/fade envelope, then a join or composite mixer. Clips composite in
+saved order within their track; track filters process that completed transparent
+track before it composites over lower tracks. Layout artwork remains below the
+tracks and geometry cues above them. The master before-title chain processes
+that picture; titles/captions follow; then the master after-title chain, the
+existing top-level `effects` array in its original order, and `picture_fade_out`.
+This keeps a clip grade from changing the incoming clip or overlaid text.
+Filters can change alpha; the compositor uses their straight-alpha output.
+
+Clip filter entries accept `clock:"local"` (the default) or `clock:"project"`.
+Local key times and plugin time start at zero at that occurrence's saved `at`,
+independent of its source trim. Pre-trim transition handles hold local time at
+zero; post-trim handles hold the final automation value. Local keys fit within
+the selected clip duration. Project keys and all track/master/legacy filters
+use absolute project time, bounded by the project duration. Clip chains run on
+every needed input picture, including handles and pictures whose opacity is
+zero. Seeking reconstructs the separate placement instances and replays the
+same project ticks; plugin-specific repeatability limits still apply.
+
+`explain` reports scoped entries, placement targets, selected clocks and
+evaluated parameters under `scoped_effects`. Swatch `before.bmp` removes all
+filter chains and the final picture fade while retaining transforms, mixers
+and titles; `after.bmp` uses the full saved placement order.
+
+`edit schema sequence` and `edit schema patch` expose the saved picture and
+typed edit shapes. Use `add_transition`, `update_transition` and
+`remove_transition` (or the corresponding `_composite` operations) with
+`id`/`value` and optional add-before ordering. `add_clip`, `update_clip` and
+`remove_clip` operate on existing assets and preserve the targeted occurrence
+ID. The existing append operation can also introduce a new asset.
+
+`set_effect_chain` takes `id`, `placement` and `value`: the placement is `clip`
+or `track` with that target's stable ID, or `before_titles`/`after_titles` with
+`id:"master"`. Value is the complete ordered filter array; null removes the
+chain. Generated inverses preserve absent collections and master containers.
+Reorder entries in that array while retaining their occurrence IDs. Each
+operation validates the complete intermediate project. Remove a join before
+moving, trimming or deleting its inputs, then add its revised binding in the
+same atomic patch. A dangling reference, broken cut, missing handle or invalid
+clock rejects the patch and preserves the previous project. A split that would
+duplicate scoped filter IDs is rejected; remove the chain first, split, then
+assign separate chains with fresh occurrence IDs. Undo refuses to discard
+intervening scoped filter edits on either split half.
+
+Review identities and delivery recipes include the project/input ordering and
+every mixer/filter occurrence's provider, stable plugin ID and loaded build.
+Changing only a scoped control or mixer input order invalidates the previous
+review/delivery identity. Directory modules are protected against output
+replacement and checked again before publication; active directory operations
+retain the existing restriction on review approval. `capabilities` reports
+picture placement, input, geometry, bounded replay and repeatability limits
+before export. Render/verify use the same selected-layout evaluator and saved
+dependency identity. Invalid projects fail before replacing an output.
+Loaded directory modules are executable code and must remain immutable during
+evaluation. Atomic pathname replacement is detected before publication;
+rewriting an already mapped shared object in place is outside the input
+snapshot guarantee and can terminate its host process. The static BUNDLE
+provider has no mutable external module dependency.
 
 Video clips may also add `transform.controls` with numeric controls named
 `opacity`, `x`, `y` and `scale`, using the same keyframe objects. Defaults are

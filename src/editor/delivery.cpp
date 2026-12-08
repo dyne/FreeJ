@@ -142,9 +142,11 @@ Json legacy_delivery_identity(const Project &project) {
   else assets[project.asset_id]=project.source.digest;
   if (project.sequence) for (const auto &title:project.layout().titles)
     fonts.emplace_back(Json::Object{{"title",title.id},{"sha256",title.digest}});
-  for (const auto &effect:project.effects)
+  for (const auto *binding:picture_effects(project)) {
+    const auto &effect=*binding;
     effects.emplace_back(Json::Object{{"effect",effect.id},{"plugin",effect.plugin},
         {"provider",effect.descriptor.at("provider_id")},{"build_sha256",effect.descriptor.at("build_sha256")}});
+  }
   Json::Object identity{{"project_sha256",identity_digest(project.document)},{"sources",std::move(assets)},
       {"fonts",std::move(fonts)},{"effects",std::move(effects)}};
   if (!project.geometry_cues.empty()) {
@@ -197,8 +199,8 @@ void check_delivery_inputs(const Project &project) {
   check_geometry_cue_inputs(project);
   // Titles use raster data from the digest-verified font snapshot held by
   // the project. Its path may be replaced after the snapshot is loaded.
-  for (const auto &effect:project.effects) if (text(effect.descriptor.at("provider_id"))=="frei0r.directory" &&
-      digest_file(text(effect.descriptor.at("registration")))!=text(effect.descriptor.at("build_sha256")))
+  for (const auto *effect:picture_effects(project)) if (text(effect->descriptor.at("provider_id"))=="frei0r.directory" &&
+      digest_file(text(effect->descriptor.at("registration")))!=text(effect->descriptor.at("build_sha256")))
     throw Error("media_error","/effects","effect changed during delivery");
 }
 }

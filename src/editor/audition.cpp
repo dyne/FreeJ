@@ -62,6 +62,39 @@ std::optional<Json> design_patch(Json &document,const Json &op,const std::string
       return str(entry.at(key),field+"/"+key)==id;
     });
   };
+  if(name=="set_effect_chain") {
+    fields(op,field,{"op","id","placement","value"},{"drop_master"});
+    const auto id=str(op.at("id"),field+"/id"),placement=str(op.at("placement"),field+"/placement");
+    const bool master=placement=="before_titles" || placement=="after_titles";
+    Json::Object *owner=nullptr;bool parent_absent=false;
+    const auto collection=master ? placement:std::string("effects");
+    if(master) {
+      if(id!="master") invalid(field+"/id","master placements require id master");
+      parent_absent=!root.contains("master_effects");
+      owner=&std::get<Json::Object>(root.try_emplace("master_effects",Json::Object{}).first->second.value);
+    } else if(placement=="clip" || placement=="track") {
+      auto &entries=std::get<Json::Array>(root.at(placement=="clip" ? "clips":"tracks").value);
+      auto found=entry_by_id(entries,"id",id);
+      if(found==entries.end()) invalid(field+"/id","unknown placement target ID");
+      if(placement=="track" && str(found->at("kind"),field)!="video") invalid(field+"/id","expected a video track");
+      owner=&std::get<Json::Object>(found->value);
+    } else invalid(field+"/placement","expected clip, track, before_titles or after_titles");
+    if(op.has("drop_master") && !master) invalid(field+"/drop_master","generated field requires a master placement");
+    Json::Object undo{{"op",name},{"id",id},{"placement",placement},
+        {"value",owner->contains(collection) ? owner->at(collection):Json()}};
+    if(master && parent_absent) undo["drop_master"]=true;
+    if(op.at("value").null()) owner->erase(collection);
+    else (*owner)[collection]=op.at("value");
+    bool drop=false;
+    if(op.has("drop_master")) {
+      auto flag=std::get_if<bool>(&op.at("drop_master").value);
+      if(!flag) invalid(field+"/drop_master","expected a boolean");
+      drop=*flag;
+      if(drop && (!op.at("value").null() || !owner->empty())) invalid(field+"/drop_master","generated inverse requires the empty master container");
+    }
+    if(master && owner->empty() && (drop || (parent_absent && op.at("value").null()))) root.erase("master_effects");
+    return Json(std::move(undo));
+  }
   if (name=="set_track_mix") {
     fields(op,field,{"op","track","value"});
     const auto id=str(op.at("track"),field+"/track");
@@ -83,6 +116,9 @@ std::optional<Json> design_patch(Json &document,const Json &op,const std::string
   std::string collection,key,target;
   if (kind=="title") {collection="titles";key="id";target="title";}
   else if (kind=="effect") {collection="effects";key="id";target="effect";}
+  else if (kind=="transition") {collection="transitions";key="id";target="transition";}
+  else if (kind=="composite") {collection="composites";key="id";target="composite";}
+  else if (kind=="clip") {collection="clips";key="id";target="clip";}
   else if (kind=="reaction") {collection="audio_reactions";key="id";target="reaction";}
   else if (placement) {
     target=kind=="title_placement" ? "title" : "clip";
@@ -334,6 +370,8 @@ Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t fr
   if(std::filesystem::exists(std::filesystem::symlink_status(final))) invalid("/output","swatch destination already exists");
   Directory staging(final);
   Project before=p;before.effects.clear();before.picture_fade_out={};
+  before.before_titles.clear();before.after_titles.clear();before.track_effects.clear();
+  for(auto &clip:before.clips) clip.effects.clear();
   Json::Array images;
   for(bool after:{false,true}) {
     const auto &project=after ? p:before;
@@ -486,6 +524,9 @@ Json apply_project_patch(const std::filesystem::path &path,const Json &request,b
         if(op.at("original").at(key).dump()!=original.at(key).dump()) invalid(f,"inverse split must preserve the left clip identity and geometry");
       if(op.at("original").at("fade_out").dump()!=list[position+1].at("fade_out").dump())
         invalid(f,"inverse split must preserve the right outer fade");
+      const auto effects=[](const Json &v) {return v.has("effects") ? v.at("effects").dump():std::string();};
+      if(effects(op.at("original"))!=effects(original) || effects(op.at("original"))!=effects(list[position+1]))
+        invalid(f,"inverse split must preserve scoped filter occurrences on both halves");
       undo=Json::Object{{"op","split"},{"clip",id},{"time",right_clip.at.json()},{"new_clip",right}};
       list[position]=op.at("original");list.erase(list.begin()+position+1);
       split_layout_placements(document,id,right,true,f);
