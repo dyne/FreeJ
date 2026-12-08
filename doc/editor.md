@@ -130,6 +130,23 @@ picture and plays the master mix without starting an encoder or creating a
 preview file. File preview remains `freej edit preview PROJECT -o FILE`.
 Output options, `--json` and file-preview options cannot accompany `--screen`.
 
+To watch a candidate, run `freej edit preview PROJECT --screen --proposal PATCH`
+with optional `--layout`, `--start` and `--pause-at`. FreeJ dry-runs the
+revision-checked patch and plays its validated picture and master mix together.
+The window title and amber footer identify **PROPOSAL - NOT SAVED** throughout
+playback, seeking and layout switching. A stale or invalid patch fails before
+opening the window. No encoded preview, project revision, analysis cache or
+review history is written by the audition. Notes and approvals are unavailable
+for a proposal, and `--note` cannot be combined with it.
+
+Close with Q, Escape or the window close button to discard the candidate.
+To keep it, apply the same file with `freej edit patch PROJECT --patch PATCH
+--json`, then press R or **Reload** in the window. Reload opens the saved edit at
+the playhead, clears the proposal indicator and restores saved-revision review
+controls. Reload without applying simply returns to the saved edit. A failed
+reload keeps the current candidate and its indicator. The patch file is read at
+launch; changing it later does not change the loaded candidate.
+
 To rehearse a live show, run `freej edit preview --show SHOW.js --screen`.
 Shows are trusted local JavaScript programs, with the same layers and
 controllers as `freej -j SHOW.js`. Relative show assets resolve from the
@@ -988,6 +1005,45 @@ Every request checks `expected_revision`; stale requests and repeated retries
 return `stale_revision` without applying twice. From two competing writers on
 one revision, one publishes and the other must reread and revise its request.
 Any invalid operation leaves the entire original project intact.
+
+Design and sound patches also use version 1. `add_title`, `update_title` and
+`remove_title` target `id`; add/update carry a complete `value` using the title
+schema, including the same `id`. The same forms exist for `_effect` and
+`_reaction` using the sequence effect and audio reaction schemas. Updates replace
+the whole entry, so copy fields you want to retain. Adds require a fresh ID;
+updates and removals require an existing ID. `add_*` appends by default, or accepts
+`before` with an existing sibling ID to preserve compositing/effect order.
+
+`add_title_placement`, `update_title_placement`, `remove_title_placement` and the
+corresponding `_clip_placement` forms target a named `layout` plus the title or
+clip `id`. Their `value` is the complete placement entry (`title`/`x`/`y`, or
+`clip` with `box` and/or `sampling`). They preserve the shared title/clip ID and
+validate layout boxes and references normally. Removing a placement restores the
+layout's default placement. For a sequence without named layouts, update the
+title's transform with `update_title` instead.
+
+`set_track_mix` takes `track` and a complete mix `value` for a known audio track;
+null removes its optional mix and restores defaults. For example, coordinate a
+title placement and a bass track gain in one revision:
+
+```json
+{"format":"freej-edit-patch","version":1,"expected_revision":3,
+ "operations":[
+  {"op":"update_title_placement","layout":"landscape","id":"heading",
+   "value":{"title":"heading","x":40,"y":24}},
+  {"op":"set_track_mix","track":"bass","value":{"gain":0.6}}
+ ]}
+```
+
+Each intermediate operation must be a valid sequence: add a title/effect before
+its placements/reactions; remove those references before removing their target.
+Validation reuses the normal field types, effect parameter domains, mix routing
+and reaction target/tap rules. No cascading removal is implied. A generated
+inverse runs in reverse order and restores entry order and absent optional
+collections (its `remove_*` may contain `drop_empty: true`). Keep these generated
+fields when saving undo. Design/mix `affected` ranges conservatively cover the
+whole sequence. All operations share the existing dry-run, stale-revision and
+atomic publication guarantees; source media and fonts remain read only.
 
 ## Pinned titles and subtitles
 

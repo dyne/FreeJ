@@ -104,6 +104,8 @@ def main():
             assert answer['frames']==5
             return run([ffmpeg,'-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough','-f','rawvideo','-']).stdout
         numeric=control(0.5,[(0,0.5),(4,1)],'linear')
+        from native_design_patch_fixture import effects as patch_effects
+        patch_effects(cli,root,env,doc,brightness,invert,passed)
         doc['effects']=[effect('bright',brightness,{'p1':numeric}),effect('invert',invert)]
         assert call('validate')['project']==doc
         expected=[];explained=[]

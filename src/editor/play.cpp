@@ -141,7 +141,7 @@ struct Devices {
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
   Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
   std::string name_line,sequence_line,source_line,title,review_status;
-  bool named,switchable;
+  bool named,switchable,proposal;
   bool initialized_audio=false;
   bool hovered=false,paused=false;
   ReviewControl focused=ReviewControl::none,pressed=ReviewControl::none;
@@ -154,8 +154,8 @@ struct Devices {
   int footer,min_width;
   SDL_FRect switch_button{},note_button{},approve_button{},reload_button{},save_button{},confirm_button{},cancel_button{};
 
-  Devices(const Project &p,const SequenceLayout &layout)
-    :named(!layout.id.empty()),switchable(p.layouts.size()>1),footer(named ? 72 : 40),
+  Devices(const Project &p,const SequenceLayout &layout,bool proposed)
+    :named(!layout.id.empty()),switchable(p.layouts.size()>1),proposal(proposed),footer((named ? 72 : 40)+(proposal ? 24 : 0)),
       min_width(switchable ? 460 : named ? 360 : 190) {
     SDL_Rect desktop{};
     check(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&desktop),"get desktop dimensions");
@@ -250,8 +250,8 @@ struct Devices {
   ReviewControl control_at(const SDL_Event &event) const {
     if (named && hits(event,reload_button)) return ReviewControl::reload;
     if (hits_switch(event)) return ReviewControl::layout;
-    if (paused && hits(event,note_button)) return ReviewControl::note;
-    if (paused && named && hits(event,approve_button)) return ReviewControl::approve;
+    if (!proposal && paused && hits(event,note_button)) return ReviewControl::note;
+    if (!proposal && paused && named && hits(event,approve_button)) return ReviewControl::approve;
     return ReviewControl::none;
   }
   ApprovalControl approval_control_at(const SDL_Event &event) const {
@@ -402,23 +402,31 @@ struct Devices {
     int w,h;
     check(SDL_GetRenderOutputSize(r,&w,&h),"read window size");
     float area=std::max(1,h-footer);
+    const auto footer_top=area+(proposal ? 24 : 0);
     const auto picture_bottom=show_returned_note ? std::max(1.f,area-64) : area;
     float scale=std::min(float(w)/width,picture_bottom/height);
     SDL_FRect image{(w-width*scale)/2,(picture_bottom-height*scale)/2,width*scale,height*scale};
     check(SDL_SetRenderDrawColor(r,0,0,0,255) && SDL_RenderClear(r) && SDL_RenderTexture(r,texture.get(),nullptr,&image),
         "draw composite");
-    if (named) draw_layout_footer(w,area);
+    if (proposal) {
+      const SDL_FRect strip{0,area,float(w),24};
+      color({74,49,12,255});
+      check(SDL_RenderFillRect(r,&strip),"draw proposal indicator");
+      color({255,222,154,255});
+      text(8,area+8,1,"PROPOSAL - NOT SAVED");
+    }
+    if (named) draw_layout_footer(w,footer_top);
     else {
       check(SDL_SetRenderDrawColor(r,255,255,255,255)
-          && SDL_RenderDebugText(r,5,area+3,paused ? name_line.substr(0,std::max(1,(w-128)/8)).c_str() : name_line.c_str())
-          && SDL_RenderDebugText(r,5,area+15,sequence_line.c_str())
-          && SDL_RenderDebugText(r,5,area+27,source_line.c_str()),"draw review footer");
+          && SDL_RenderDebugText(r,5,footer_top+3,paused && !proposal ? name_line.substr(0,std::max(1,(w-128)/8)).c_str() : name_line.c_str())
+          && SDL_RenderDebugText(r,5,footer_top+15,sequence_line.c_str())
+          && SDL_RenderDebugText(r,5,footer_top+27,source_line.c_str()),"draw review footer");
     }
     if (named) {
-      reload_button={float(w-204),area+55,70,15};
+      reload_button={float(w-204),footer_top+55,70,15};
       button(reload_button,"Reload",focused==ReviewControl::reload);
     }
-    if (paused) {
+    if (paused && !proposal) {
       note_button=named ? SDL_FRect{float(w-126),area+55,114,15} :
           SDL_FRect{float(w-122),area+2,114,14};
       button(note_button,"Add note (N)",focused==ReviewControl::note);
@@ -531,7 +539,8 @@ private:
       // fail; the loaded composition, readers and PCM then remain usable.
       if (devices_.audio) check(SDL_PauseAudioStreamDevice(devices_.audio.get()),"suspend reload audio");
       const auto position=current_->request.begin;
-      auto project=std::make_unique<Project>(load_project(p_->project_path,ProjectLoadMode::regular,true));
+      auto project=std::make_unique<Project>(load_project(p_->project_path,
+          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true));
       if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
       auto selected=project->default_layout;
       const auto &id=p_->layouts[layout_].id;
@@ -589,6 +598,7 @@ private:
       origin_=submitted_=first;
       devices_.width=image.layout.width; devices_.height=image.layout.height;
       devices_.named=!p_->layouts[layout_].id.empty(); devices_.switchable=p_->layouts.size()>1;
+      devices_.proposal=false;
       devices_.footer=devices_.named ? 72 : 40;
       devices_.min_width=devices_.switchable ? 460 : devices_.named ? 360 : 190;
       devices_.returned_note.reset(); devices_.focused=ReviewControl::none; devices_.pressed=ReviewControl::none;
@@ -622,7 +632,7 @@ private:
   void focus_next() {
     auto &focus=devices_.focused;
     if (focus==ReviewControl::none && devices_.switchable) focus=ReviewControl::layout;
-    else if (paused_ && (focus==ReviewControl::none || focus==ReviewControl::layout)) focus=ReviewControl::note;
+    else if (!devices_.proposal && paused_ && (focus==ReviewControl::none || focus==ReviewControl::layout)) focus=ReviewControl::note;
     else if (paused_ && devices_.named && focus==ReviewControl::note) focus=ReviewControl::approve;
     else if (devices_.named && (focus==ReviewControl::layout || focus==ReviewControl::approve || focus==ReviewControl::none)) focus=ReviewControl::reload;
     else focus=ReviewControl::none;
@@ -638,6 +648,7 @@ private:
     }
   }
   void begin_approval() {
+    if (devices_.proposal) return;
     reload_status_.clear();
     devices_.review_status.clear();
     devices_.approval=ApprovalPrompt{p_->layouts[layout_].id,p_->document.at("revision").dump()};
@@ -682,6 +693,7 @@ private:
     }
   }
   void begin_note() {
+    if (devices_.proposal) return;
     reload_status_.clear();
     const auto &layout=p_->layouts[layout_];
     if (!devices_.note_font) devices_.note_font.emplace(layout);
@@ -755,6 +767,7 @@ private:
     const auto &project=std::get<std::string>(p_->document.at("id").value);
     const auto &name=layout.id.empty() ? project : layout.id;
     std::string label=name+" | Sequence "+timecode(t);
+    if (devices_.proposal) label="Proposal (not saved) | "+label;
     // Clip order is compositor order. The uppermost active video is the review reference.
     std::string source="--";
     if (const auto *clip=review_video_clip(*p_,t)) {
@@ -857,11 +870,11 @@ private:
 };
 }
 
-int play_command(int argc,char **argv) {
+int play_command(int argc,char **argv,bool screen_preview) {
   auto opened=Clock::now();
   if (argc<3) throw Error("invalid_request","/project","play requires a saved sequence");
   std::optional<Rational> start,stop;
-  std::optional<std::string> layout_id,note_id;
+  std::optional<std::string> layout_id,note_id,proposal;
   std::optional<std::int64_t> frame_override;
   bool timings=false;
   for (int i=3;i<argc;++i) {
@@ -869,6 +882,10 @@ int play_command(int argc,char **argv) {
     if (arg=="--start" && !start && i+1<argc) start=parse_time(argv[++i]);
     else if (arg=="--pause-at" && !stop && i+1<argc) stop=parse_time(argv[++i]);
     else if (arg=="--layout" && !layout_id && i+1<argc) layout_id=argv[++i];
+    else if (screen_preview && arg=="--proposal" && !proposal && i+1<argc) {
+      proposal=argv[++i];
+      if (proposal->empty()) throw Error("invalid_request","/proposal","expected a patch path");
+    }
     else if (arg=="--note" && !note_id && i+1<argc) {
       note_id=argv[++i];
       if (note_id->empty()) throw Error("invalid_request","/note","expected a review note ID");
@@ -883,11 +900,17 @@ int play_command(int argc,char **argv) {
     else if (arg=="--timings" && !timings) timings=true;
     else throw Error("invalid_request","/arguments","unknown, incomplete or repeated play option: "+arg);
   }
+  if (proposal && note_id)
+    throw Error("invalid_request","/arguments","proposal playback cannot return to saved review notes");
   if ((note_id && (start || stop)) || (frame_override && !note_id))
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
   PlayProfile profile(timings);
   auto p=[&] {
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
+    if (proposal) {
+      const auto predicted=patch_project(argv[2],*proposal,true);
+      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),ProjectLoadMode::read_only,true);
+    }
     return load_project(argv[2],ProjectLoadMode::regular,true);
   }();
   auto loaded=Clock::now();
@@ -938,7 +961,7 @@ int play_command(int argc,char **argv) {
   auto flags=SDL_INIT_VIDEO|(p.audio_channels ? SDL_INIT_AUDIO : 0u);
   check(SDL_InitSubSystem(flags),"initialize preview devices");
   struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
-  Devices devices(p,p.layouts[selected]);
+  Devices devices(p,p.layouts[selected],proposal.has_value());
   if (returned) {
     devices.note_font.emplace(p.layouts[selected]);
     devices.returned_note=std::move(returned);
