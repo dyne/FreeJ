@@ -15,12 +15,14 @@ namespace freej_edit {
 namespace {
 [[noreturn]] void invalid(const std::string &field,const std::string &message) {throw Error("invalid_request",field,message);}
 [[noreturn]] void io(const std::string &operation) {throw Error("output_error","/output",operation+": "+std::strerror(errno));}
-void fields(const Json &v,const std::string &path,std::initializer_list<const char *> keys) {
+void fields(const Json &v,const std::string &path,std::initializer_list<const char *> keys,
+    std::initializer_list<const char *> optional={}) {
   const auto *obj=std::get_if<Json::Object>(&v.value);
   if (!obj) invalid(path,"expected an object");
   for (const auto &[key,value]:*obj) {
     (void)value;
-    if(std::none_of(keys.begin(),keys.end(),[&](const char *k){return key==k;})) invalid(path+"/"+key,"unknown field");
+    if(std::none_of(keys.begin(),keys.end(),[&](const char *k){return key==k;}) &&
+        std::none_of(optional.begin(),optional.end(),[&](const char *k){return key==k;})) invalid(path+"/"+key,"unknown field");
   }
   for(auto *key:keys) if(!v.has(key)) invalid(path+"/"+key,"required field is missing");
 }
@@ -50,6 +52,99 @@ void cancelled(const std::function<bool()> &test) {
 const SequenceClip &clip(const Project &p,const std::string &id) {
   auto found=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==id;});
   if(found==p.clips.end()) invalid("/clip","unknown stable clip ID"); return *found;
+}
+// Every operation changes only a typed field or one stable-ID entry. The normal
+// sequence loader validates the complete intermediate document before proceeding.
+std::optional<Json> design_patch(Json &document,const Json &op,const std::string &name,const std::string &field) {
+  auto &root=std::get<Json::Object>(document.value);
+  auto entry_by_id=[&](Json::Array &entries,const std::string &key,const std::string &id) {
+    return std::find_if(entries.begin(),entries.end(),[&](const Json &entry) {
+      return str(entry.at(key),field+"/"+key)==id;
+    });
+  };
+  if (name=="set_track_mix") {
+    fields(op,field,{"op","track","value"});
+    const auto id=str(op.at("track"),field+"/track");
+    auto &tracks=std::get<Json::Array>(root.at("tracks").value);
+    auto found=entry_by_id(tracks,"id",id);
+    if (found==tracks.end() || str(found->at("kind"),field)!="audio")
+      invalid(field+"/track","expected a known audio track ID");
+    auto &track=std::get<Json::Object>(found->value);
+    Json undo=Json::Object{{"op",name},{"track",id},{"value",found->has("mix") ? track.at("mix") : Json()}};
+    if (op.at("value").null()) track.erase("mix");
+    else track["mix"]=op.at("value");
+    return undo;
+  }
+  const auto separator=name.find('_');
+  if (separator==std::string::npos) return std::nullopt;
+  const auto action=name.substr(0,separator),kind=name.substr(separator+1);
+  if (action!="add" && action!="update" && action!="remove") return std::nullopt;
+  const bool placement=kind=="title_placement" || kind=="clip_placement";
+  std::string collection,key,target;
+  if (kind=="title") {collection="titles";key="id";target="title";}
+  else if (kind=="effect") {collection="effects";key="id";target="effect";}
+  else if (kind=="reaction") {collection="audio_reactions";key="id";target="reaction";}
+  else if (placement) {
+    target=kind=="title_placement" ? "title" : "clip";
+    collection=target+"_placements";key=target;
+  } else return std::nullopt;
+  // Validate exact operation shape before looking up or creating any collection.
+  if (placement) {
+    if (action=="add") fields(op,field,{"op","layout","id","value"},{"before"});
+    else if (action=="update") fields(op,field,{"op","layout","id","value"});
+    else fields(op,field,{"op","layout","id"},{"drop_empty"});
+  } else {
+    if (action=="add") fields(op,field,{"op","id","value"},{"before"});
+    else if (action=="update") fields(op,field,{"op","id","value"});
+    else fields(op,field,{"op","id"},{"drop_empty"});
+  }
+  const auto id=str(op.at("id"),field+"/id");
+  Json::Object *owner=&root;
+  if (placement) {
+    const auto layout=str(op.at("layout"),field+"/layout");
+    if (!document.has("layouts")) invalid(field+"/layout","placements require a named layout");
+    auto &layouts=std::get<Json::Array>(root.at("layouts").value);
+    auto found=entry_by_id(layouts,"id",layout);
+    if (found==layouts.end()) invalid(field+"/layout","unknown layout ID");
+    owner=&std::get<Json::Object>(found->value);
+  }
+  const bool absent=!owner->contains(collection);
+  if (absent && action!="add") invalid(field+"/id","unknown stable ID");
+  auto &entries=std::get<Json::Array>(owner->try_emplace(collection,Json::Array{}).first->second.value);
+  auto found=entry_by_id(entries,key,id);
+  if ((action=="add")!=(found==entries.end()))
+    invalid(field+"/id",action=="add" ? "stable ID already exists" : "unknown stable ID");
+  Json::Object undo{{"id",id}};
+  if (placement) undo["layout"]=op.at("layout");
+  if (action=="remove") {
+    bool drop=false;
+    if (op.has("drop_empty")) {
+      const auto *flag=std::get_if<bool>(&op.at("drop_empty").value);
+      if (!flag) invalid(field+"/drop_empty","expected a boolean");
+      drop=*flag;
+    }
+    if (drop && entries.size()!=1) invalid(field+"/drop_empty","generated inverse requires the only remaining entry");
+    undo["op"]="add_"+kind;undo["value"]=*found;
+    undo["before"]=found+1==entries.end() ? Json() : (found+1)->at(key);
+    entries.erase(found);
+    if (drop) owner->erase(collection);
+  } else {
+    const auto &value=op.at("value");
+    if (str(value.at(key),field+"/value/"+key)!=id) invalid(field+"/value/"+key,"replacement must preserve the stable ID");
+    if (action=="update") {
+      undo["op"]=name;undo["value"]=*found;*found=value;
+    } else {
+      auto position=entries.end();
+      if (op.has("before") && !op.at("before").null()) {
+        position=entry_by_id(entries,key,str(op.at("before"),field+"/before"));
+        if (position==entries.end()) invalid(field+"/before","unknown insertion anchor ID");
+      }
+      entries.insert(position,value);
+      undo["op"]="remove_"+kind;
+      if (absent) undo["drop_empty"]=true;
+    }
+  }
+  return Json(std::move(undo));
 }
 Json set_caption(const Project &current,Json &document,const Json &op,const std::string &field,Json::Array &affected) {
   fields(op,field,{"op","attachment","sha256","cue","text","hidden"});
@@ -292,6 +387,15 @@ Json apply_project_patch(const std::filesystem::path &path,const Json &request,b
   for(std::size_t n=0;n<operations->size();++n) {
     const auto &op=(*operations)[n]; const auto f="/patch/operations/"+std::to_string(n);
     auto name=str(op.at("op"),f+"/op");
+    if (auto undo=design_patch(document,op,name,f)) {
+      auto next=load_sequence(document,project,mode);
+      const auto end=std::max(current.finish,next.finish);
+      affected.emplace_back(Json::Object{{"operation",name},{"id",op.at(name=="set_track_mix" ? "track" : "id")},
+          {"begin",Rational().json()},{"end",end.json()},{"first_frame",0},{"end_frame",ceiling(end*current.cadence)},
+          {"first_sample",0},{"end_sample",ceiling(end*Rational(current.sample_rate))}});
+      inverse.insert(inverse.begin(),std::move(*undo));current=std::move(next);
+      continue;
+    }
     if (name=="append" || name=="remove_appended") {
       fields(op,f,{"op","clip","asset"});
       const auto &entry=op.at("clip");
@@ -341,7 +445,7 @@ Json apply_project_patch(const std::filesystem::path &path,const Json &request,b
       continue;
     }
     if (name!="move" && name!="trim" && name!="split" && name!="restore_split")
-      invalid(f+"/op","expected append, generated remove_appended, move, trim, split, generated restore_split or set_caption");
+      invalid(f+"/op","unknown patch operation; inspect edit schema patch for typed operations");
     auto id=str(op.at("clip"),f+"/clip");
     const auto before=clip(current,id);
     auto &list=std::get<Json::Array>(std::get<Json::Object>(document.value).at("clips").value);

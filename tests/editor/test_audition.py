@@ -93,6 +93,8 @@ def main():
             output = root / (name+".mkv")
             call("render","-o",output)
             return decode(output),decode(output,True)
+        from native_design_patch_fixture import design
+        design(cli,root,env,original,passed)
         pixels, pcm = render("whole-a")
         expected = []
         for n in range(55):
@@ -244,6 +246,20 @@ def main():
         patch([{"op":"split","clip":"in","time":q(F(7,5)),"new_clip":"out"}],error="invalid_request")
         assert project.read_bytes() == before
         passed("multi-operation-invalid-range-and-ID-collision-are-atomic")
+
+        saved = project.read_bytes()
+        patch(move,dry=True)
+        proposal = call('preview','--around','in','--proposal',patch_file,'-o',root/'candidate-file')
+        assert project.read_bytes()==saved and proposal['proposal']['applied'] is False
+        applied = patch(move)
+        applied_bytes = project.read_bytes()
+        call('preview','--around','in','--proposal',patch_file,'-o',root/'stale-file',error='stale_revision')
+        assert project.read_bytes()==applied_bytes and not (root/'stale-file').exists()
+        call('preview','--around','in','-o',root/'applied-file')
+        for audio in [False,True]:
+            assert decode(root/'candidate-file/preview.mkv',audio)==decode(root/'applied-file/preview.mkv',audio)
+        inverse(applied)
+        passed('file-proposal-retains-grammar-and-matches-applied-picture-mix-with-stale-byte-atomicity')
 
         # Hold the exact CLI lock; verify both contenders reach the blocked lock.
         revision = json.loads(project.read_text())["revision"]

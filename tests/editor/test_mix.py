@@ -72,6 +72,8 @@ def main():
                'canvas':{'width':16,'height':16},'cadence':q(F(25)),
                'audio':{'sample_rate':48000,'channels':2,'master_gain':0.5}}
         original = copy.deepcopy(doc)
+        from native_design_patch_fixture import mix as patch_mix
+        patch_mix(cli,root,env,doc,passed)
         project = root / 'mix.json'; output = root / 'mix.mkv'
         def call(command, *args, error=None):
             project.write_text(json.dumps(doc))

@@ -322,12 +322,16 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
           "       freej edit note PROJECT --id ID --json\n"
           "       freej edit review-status PROJECT --json\n"
           "       freej edit preview PROJECT -o FILE [--json]\n"
-          "       freej edit preview PROJECT --screen [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]\n"
+          "       freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]\n"
+          "       proposals are marked NOT SAVED; notes/approvals disabled; apply with edit patch, then R reloads saved revision\n"
           "       freej edit preview --show SHOW.js --screen   rehearse a trusted local script; native recording/streaming disabled\n"
           "       screen player: R reloads saved revision at the playhead; failed reload keeps the loaded edit\n"
           "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
+          "       patch v1: add/update/remove_title, _effect, _reaction, _title_placement, _clip_placement; set_track_mix\n"
+          "       typed entries use id/value; placements also layout; mix uses track/value (null removes mix)\n"
+          "       schema patch documents exact operations, add-before ordering and generated inverse fields\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
       std::cout<<"       geometry cue host API: GeometryLayer.exportCue(relativePath, JSONtext) returns SHA-256;\n"
           "       GeometryLayer.cueFrame(relativePath, SHA256, frame, layer) reads a pinned standalone cue\n"
@@ -393,7 +397,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
         for (int i=3;i<argc;++i) if (i!=screen_option) arguments.emplace_back(argv[i]);
         std::vector<char *> pointers;
         for (auto &arg:arguments) pointers.push_back(arg.data());
-        return play_command(int(pointers.size()),pointers.data());
+        return play_command(int(pointers.size()),pointers.data(),true);
       }
     }
     if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");

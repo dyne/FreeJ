@@ -184,6 +184,8 @@ def exercise(cli, root):
     assert not list(root.glob("*.mkv")) and not list(root.glob("*.ogg"))
     exercise_screen_show(cli, root)
     exercise_geometry_cue(cli, root / "cue-display")
+    from screen_proposal_fixture import exercise as exercise_proposal
+    exercise_proposal(cli,root/'proposal')
 
 
 def exercise_screen_show(cli, root):

@@ -143,6 +143,8 @@ def main():
         mapping={'id':'pulse','target':{'kind':'title','id':'caption','parameter':'scale'},'tap':'source:song','feature':'peak',
             'analysis':settings,'gain':.1,'bias':1,'min':1,'max':1.04,'attack':q(F(0)),'release':q(F(0))}
         doc['audio_reactions']=[mapping];doc['analysis_cache']='reaction-cache'
+        from native_design_patch_fixture import reactions as patch_reactions
+        patch_reactions(cli,root,env,doc,mapping,passed)
         srt = b'1\n00:00:00,040 --> 00:00:00,080\nECBSA.\n'
         (root/'terms.srt').write_bytes(srt)
         doc['subtitle_attachments'] = [{'id':'terms','asset':'visual','stream':0,'path':'terms.srt',

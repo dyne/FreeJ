@@ -142,6 +142,24 @@ Use a fresh destination for a preview bundle. Give the user the playable output,
 
 ## JSON results and patch recovery
 
+Watch a candidate with `freej edit preview PROJECT --screen --proposal PATCH`.
+The proposal indicator stays visible; picture and mix use the same validated
+candidate, and notes/approvals are unavailable. Closing discards it without
+saving project or review data. To keep it, apply the patch with `edit patch`,
+then press R in the window to load the saved revision and restore review controls.
+Reload without applying returns to the saved edit; a stale patch must be rebuilt.
+
+For coordinated design and sound revisions, use patch v1 `add_title`,
+`update_title`, `remove_title`, and the corresponding `_effect` and `_reaction`
+operations with `id` and complete `value` objects (remove omits `value`). Named
+layout `_title_placement` and `_clip_placement` operations also require `layout`;
+the value retains the title/clip ID. `set_track_mix` uses `track` and a complete
+mix `value`, or null to restore defaults. Inspect `edit schema patch --json`.
+Add targets before references and remove references before targets. Dry-run the
+coordinated patch, apply once, and save the returned inverse unchanged for undo.
+Adds may use `before` with a sibling ID; inverse order and generated `drop_empty`
+fields restore the previous object order and absent optional collections.
+
 `create`, `append`, `probe`, `validate`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
 `suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
 `capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
