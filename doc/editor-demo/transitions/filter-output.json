@@ -1,0 +1,123 @@
+{
+  "format": "freej-edit",
+  "version": 2,
+  "id": "two-shot-wipe",
+  "revision": 1,
+  "assets": [
+    {
+      "id": "A",
+      "path": "A.mov"
+    },
+    {
+      "id": "B",
+      "path": "B.mov"
+    }
+  ],
+  "tracks": [
+    {
+      "id": "video",
+      "kind": "video",
+      "effects": [
+        {
+          "id": "invert-finished",
+          "plugin": "builtin:invert0r",
+          "bypass": false,
+          "parameters": {}
+        }
+      ]
+    }
+  ],
+  "clips": [
+    {
+      "id": "shot-a",
+      "asset": "A",
+      "track": "video",
+      "stream": 0,
+      "at": {
+        "num": 0,
+        "den": 25
+      },
+      "range": {
+        "unit": "frames",
+        "start": 5,
+        "end": 20
+      },
+      "fade_in": {
+        "num": 0,
+        "den": 25
+      },
+      "fade_out": {
+        "num": 0,
+        "den": 25
+      },
+      "transform": {
+        "fit": "fill",
+        "rotation": 0,
+        "crop": null
+      }
+    },
+    {
+      "id": "shot-b",
+      "asset": "B",
+      "track": "video",
+      "stream": 0,
+      "at": {
+        "num": 15,
+        "den": 25
+      },
+      "range": {
+        "unit": "frames",
+        "start": 5,
+        "end": 20
+      },
+      "fade_in": {
+        "num": 0,
+        "den": 25
+      },
+      "fade_out": {
+        "num": 0,
+        "den": 25
+      },
+      "transform": {
+        "fit": "fill",
+        "rotation": 0,
+        "crop": null
+      }
+    }
+  ],
+  "canvas": {
+    "width": 32,
+    "height": 16
+  },
+  "cadence": {
+    "num": 25,
+    "den": 1
+  },
+  "audio": {
+    "sample_rate": 48000,
+    "channels": 1
+  },
+  "transitions": [
+    {
+      "id": "wipe",
+      "outgoing": "shot-a",
+      "incoming": "shot-b",
+      "inputs": [
+        "shot-a",
+        "shot-b"
+      ],
+      "plugin": "builtin:sleid0r_wipe-left",
+      "parameters": {},
+      "progress": {
+        "parameter": "p1",
+        "from": 0,
+        "to": 1
+      },
+      "overlap": {
+        "num": 5,
+        "den": 25
+      },
+      "easing": "linear"
+    }
+  ]
+}

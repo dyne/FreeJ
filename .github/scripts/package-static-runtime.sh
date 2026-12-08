@@ -14,7 +14,7 @@ grep -Fxq "Version: $version" "$pc"
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 runtime=$work/freej
-mkdir -p -- "$runtime/bin" "$runtime/examples" "$runtime/licenses/spidermonkey"
+mkdir -p -- "$runtime/bin" "$runtime/examples" "$runtime/licenses/spidermonkey" "$runtime/provenance/frei0r"
 install -m 755 -- "$stage/bin/freej" "$runtime/bin/freej"
 reported_version=$("$runtime/bin/freej" -v 2>&1)
 grep -Fq "freej version $version   " <<< "$reported_version"
@@ -24,13 +24,20 @@ cp -a -- "$docs/scripts/javascript/examples" "$runtime/examples/javascript"
 cp -a -- "$docs/scripts/javascript/lib" "$runtime/examples/lib"
 cp -a -- "$docs/editor/demo" "$runtime/examples/interview"
 cp -a -- "$docs/editor/layouts" "$runtime/examples/layouts"
+cp -a -- "$docs/editor/transitions" "$runtime/examples/transitions"
+cp -- "$docs/scripting-picture.md" "$docs/scripting-recipes.md" "$runtime/examples/"
 # Share the bundled font bytes across the two self-contained example folders.
 ln -f -- "$runtime/examples/interview/DejaVuSans.ttf" "$runtime/examples/layouts/DejaVuSans.ttf"
 mkdir -p -- "$runtime/.agents/skills"
 cp -a -- "$docs/skills/freej-edit" "$runtime/.agents/skills/"
+cp -- "$docs/frei0r/"{plugins,manifest,provenance,omissions}.json "$runtime/provenance/frei0r/"
+if [[ -d $docs/spidermonkey/provenance ]]; then
+    cp -a -- "$docs/spidermonkey/provenance" "$runtime/provenance/spidermonkey"
+fi
 cp -a -- "$docs/clay" "$runtime/licenses/"
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
+rm -rf -- "$runtime/licenses/spidermonkey/provenance"
 if [[ -d $docs/frei0r/licenses ]]; then
     cp -a -- "$docs/frei0r/licenses/." "$runtime/licenses/"
 fi
