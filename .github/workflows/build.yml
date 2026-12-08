@@ -77,7 +77,8 @@ jobs:
       run:
         shell: bash
     env:
-      FREEJ_BUILD_VERSION: ${{ inputs.version }}
+      # Exercise the ordinary version-gated archive path on PR/nightly runs too.
+      FREEJ_BUILD_VERSION: ${{ inputs.version || '0.0.0' }}
       FREEJ_CI_JOBS: '4'
       FREEJ_MOZJS_PROFILE: musl
       FREEJ_MOZJS_DOWNLOAD_CACHE: /tmp/mozjs-downloads
@@ -153,12 +154,13 @@ jobs:
           python3 tests/test-frei0r-musl-link.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
           ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
       - name: Package the tested musl runtime
-        if: inputs.version != ''
+        if: env.FREEJ_BUILD_VERSION != ''
         run: |
           stage="$RUNNER_TEMP/musl-stage"
           cmake --install /tmp/freej-musl --prefix "$stage"
           cmp /tmp/freej-musl/src/freej "$stage/bin/freej"
           bash .github/scripts/package-static-runtime.sh "$FREEJ_BUILD_VERSION" "$stage" "$RUNNER_TEMP"
+          python3 tests/test-static-runtime.py "$RUNNER_TEMP/freej-linux-amd64-static.tar.gz" "$stage" /tmp/freej-musl "$RUNNER_TEMP/runtime-proof"
       - name: Upload the musl release package
         if: inputs.version != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -185,6 +187,8 @@ jobs:
             /tmp/freej-musl-engine/archive.mri
             /tmp/freej-musl-engine/archive-members.txt
             /tmp/freej-musl-frei0r/stage/
+            ${{ runner.temp }}/runtime-proof/
+            ${{ runner.temp }}/freej-linux-amd64-static.tar.gz
           if-no-files-found: error
           retention-days: 14
           compression-level: 1

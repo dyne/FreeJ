@@ -30,19 +30,25 @@ enters that chain. Foreground alpha and sharp opaque boundary pixels are
 composited afterward through Cairo's straight-alpha adapter. Supply aligned,
 full-canvas inputs; create the desired foreground crop/scale/matte upstream.
 
-`examples/dip-to-color.js`, `examples/soft-backdrop.js`, and
-`examples/duotone-print.js` are runnable live shows. Provide the named images at
-the output resolution in the installed JavaScript directory. From the extracted
-package root, run, for example:
+`examples/javascript/dip-to-color.js`, `examples/javascript/soft-backdrop.js`,
+and `examples/javascript/duotone-print.js` are runnable live shows in the static
+archive. The shipped transition cards provide aligned inputs and bounded
+wrappers. From the extracted package root:
 
 ```sh
-FREEJ_ROOT="$PWD"
-cd "$FREEJ_ROOT/share/doc/freej/scripts/javascript"
-"$FREEJ_ROOT/bin/freej" -c -s 32x16 -j examples/dip-to-color.js
+cd examples/transitions
+../../bin/freej -c -s 32x16 -j dip.js
+../../bin/freej -c -s 32x16 -j backdrop.js
+../../bin/freej -c -s 32x16 -j print.js
 ```
 
-The examples expect
-`A.png`, `B.png`, or `foreground.png` as described in their first lines. A calling
+The wrappers include the sibling `examples/lib` helpers and use the local
+`A.png`, `B.png` and `foreground.png`. They each finish after 25 frames, printing
+`RECIPE_EXAMPLE_COMPLETE:NAME` (startup quit exits 1). In a regular SDK install,
+the original examples and libraries are under `share/doc/freej/scripts/javascript`;
+the cards and wrappers are under `share/doc/freej/editor/transitions`. Copy the
+cards into a working directory with the matching libraries, or use the static
+archive layout above. A calling
 show can set `recipeExampleOptions` before including the example, supplying `A`,
 `B`, controls and an optional bounded `frames` count. The dip show exposes
 `dipShow.controls.progress` for a live fader. Dispose the show when replacing it.
