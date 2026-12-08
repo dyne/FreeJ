@@ -75,6 +75,11 @@ JSFunctionSpec global_functions[] = {
     JS_FN("use", js_method<execute_javascript_command>, 1, 0),
     JS_FN("exec", js_method<system_exec>, 1, 0),
     JS_FN("list_filters", js_method<list_filters>, 0, 0),
+    JS_FN("picture_catalog", js_method<picture_catalog>, 0, 0),
+    JS_FN("picture_create", js_method<picture_create>, 3, 0),
+    JS_FN("picture_sample", js_method<picture_sample>, 3, 0),
+    JS_FN("picture_update", js_method<picture_update>, 2, 0),
+    JS_FN("picture_clear", js_method<picture_clear>, 1, 0),
     JS_FN("gc", js_method<js_gc>, 0, 0),
     JS_FN("reset", js_method<reset_js>, 0, 0),
     JS_FS_END

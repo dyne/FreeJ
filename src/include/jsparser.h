@@ -73,6 +73,7 @@ public:
     ~JsExecutionContext();
     JsParser *owner_parser() const { return parser; }
     JSObject *global() const { return obj; }
+    std::weak_ptr<void> picture_lifetime() const { return picture_lifetime_; }
 private:
     template <class T>
     struct Binding {
@@ -107,6 +108,7 @@ private:
     std::map<Layer *, LayerBinding> layers_;
     std::map<VideoEncoder *, JS::PersistentRootedObject> encoders_;
     std::vector<std::shared_ptr<AudioCollector>> audio_collectors_;
+    std::shared_ptr<void> picture_lifetime_ = std::make_shared<int>(0);
 };
 
 class JsParser {

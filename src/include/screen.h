@@ -29,6 +29,7 @@
 #include <memory>
 #include <atomic>
 #include <mutex>
+#include <vector>
 #include <config.h>
 #include <SDL3/SDL.h>
 
@@ -106,6 +107,12 @@ class ViewPort : public Entry {
   virtual void setup_blits(Layer *lay) =0; ///< setup available blits on added layer
 
   void blit_layers();
+  void blit_layers(bool picture);
+  // Script-owned picture samples are presented after ordinary layer composition.
+  // Passing an empty sample restores ordinary presentation.
+  bool picture_frame(std::vector<uint32_t> pixels, unsigned width, unsigned height,
+      const void *owner = nullptr, std::weak_ptr<void> lifetime = {});
+  void clear_picture_frame(const void *owner);
 
   virtual bool add_layer(Layer *lay); ///< add a new layer to the screen
 #ifdef WITH_AUDIO
@@ -163,6 +170,11 @@ class ViewPort : public Entry {
   std::unique_ptr<freej_engine::FrameStore> frames_;
   bool capture_active_ = false;
   std::mutex geometry_mutex_;
+  std::mutex picture_mutex_;
+  std::vector<uint32_t> picture_pixels_;
+  unsigned picture_width_ = 0, picture_height_ = 0;
+  const void *picture_owner_ = nullptr;
+  std::weak_ptr<void> picture_lifetime_;
   void stop_encoders();
   void remove_encoder(VideoEncoder *encoder);
 #ifdef WITH_AUDIO

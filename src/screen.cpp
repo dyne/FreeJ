@@ -261,6 +261,7 @@ void ViewPort::rem_layer(Layer *lay) {
 }
 
 void ViewPort::reset() {
+  picture_frame({}, 0, 0);
   stop_encoders();
   while (Layer *layer = layers.begin())
     rem_layer(layer);
@@ -337,7 +338,9 @@ void ViewPort::save_frame(char *file) {
 #endif
 
 
-void ViewPort::blit_layers() {
+void ViewPort::blit_layers() { blit_layers(true); }
+
+void ViewPort::blit_layers(bool picture) {
   std::lock_guard<Linklist<Layer>> list_lock(layers);
   for (Layer *layer = layers.end(); layer; layer = static_cast<Layer *>(layer->prev)) {
     std::lock_guard<Layer> layer_lock(*layer);
@@ -348,6 +351,40 @@ void ViewPort::blit_layers() {
     const freej_engine::SurfaceLock display(*this);
     if (display)
       blit(layer);
+  }
+  if (picture) {
+    std::lock_guard<std::mutex> sample_lock(picture_mutex_);
+    if(picture_owner_ && picture_lifetime_.expired()) {
+      picture_pixels_.clear();picture_owner_ = nullptr;
+    }
+    if (!picture_pixels_.empty() && picture_width_ == geo.w && picture_height_ == geo.h) {
+      const freej_engine::SurfaceLock display(*this);
+      if (display) {
+        auto *destination = static_cast<unsigned char *>(get_surface());
+        for (unsigned y = 0; y < geo.h; ++y)
+          std::memcpy(destination + y * geo.bytewidth, picture_pixels_.data() + y * geo.w, geo.w * 4);
+      }
+    }
+  }
+}
+
+bool ViewPort::picture_frame(std::vector<uint32_t> pixels, unsigned width, unsigned height,
+    const void *owner, std::weak_ptr<void> lifetime) {
+  if (!pixels.empty() && (!initialized || width != geo.w || height != geo.h ||
+      pixels.size() != size_t(width) * height)) return false;
+  std::lock_guard<std::mutex> lock(picture_mutex_);
+  picture_pixels_ = std::move(pixels);
+  picture_width_ = width;
+  picture_height_ = height;
+  picture_owner_ = owner;
+  picture_lifetime_ = std::move(lifetime);
+  return true;
+}
+
+void ViewPort::clear_picture_frame(const void *owner) {
+  std::lock_guard<std::mutex> lock(picture_mutex_);
+  if(picture_owner_ == owner) {
+    picture_pixels_.clear();picture_owner_ = nullptr;
   }
 }
 
