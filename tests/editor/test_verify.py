@@ -135,6 +135,12 @@ def main():
         assert verified["audio"]["leading_discard_samples"] == verified["audio"]["trailing_discard_samples"] == 0
         retain("verified-reference", verified, reference, source, project)
         passes("reference-exact", f"{len(exact_rgb)} RGB bytes / {len(pcm_bytes)} PCM bytes")
+        unavailable_env = dict(env, TMPDIR=str(root / "absent-scratch-directory"))
+        unavailable = subprocess.run([cli,"edit","verify",project,reference,"--json"],
+                                     env=unavailable_env,capture_output=True,timeout=60)
+        unavailable_report = json.loads(unavailable.stdout)
+        assert unavailable.returncode == 2 and unavailable_report["error"]["field"] == "/verification/storage", unavailable_report
+        passes("scratch-storage-unavailable-diagnostic")
         # Source clocks retain the trim origin; encoded clocks start at zero.
         # The independent raw fixture contains one flash/click inside the trim.
         offset_project = root / "offset.json"
@@ -153,6 +159,22 @@ def main():
         assert offset_result["video"]["end_time"] == document_time(Fraction(offset_end-offset_first,FPS))
         retain("verified-offset-reference", offset_result, offset_reference, offset_project)
         passes("nonzero-source-trim-reference-clock-and-exact-media")
+        # A nonfinite sample outside the selected source trim never enters
+        # composition. Streaming must preserve the original range contract.
+        outside_pcm = root / "outside-trim.f32"
+        outside_pcm.write_bytes(struct.pack("<f",float("nan"))+pcm_bytes[4:])
+        outside_source = root / "outside-trim.mov"
+        ff("-i",source,"-f","f32le","-ar",RATE,"-ac",1,"-i",outside_pcm,
+           "-map","0:v","-map","1:a","-c:v","copy","-c:a","pcm_f32le",outside_source)
+        outside_doc = copy.deepcopy(offset_doc)
+        outside_doc["assets"][0]["path"] = outside_source.name
+        outside_project = root / "outside-trim.json"
+        outside_project.write_text(json.dumps(outside_doc))
+        outside_output = root / "outside-trim.mkv"
+        call("render",outside_project,"-o",outside_output)
+        outside_report = call("verify",outside_project,outside_output)
+        assert outside_report["audio"]["decoded_samples"] == len(offset_pcm)//4
+        passes("source-trim-excludes-unselected-nonfinite-pcm")
         calibrated = root / "intersample.mov"
         quarter_rate = [0.98*math.cos(math.pi/4+math.pi*i/2) for i in range(len(samples))]
         tone = root / "intersample.f32"
@@ -165,7 +187,9 @@ def main():
         tone_project.write_text(json.dumps(tone_doc))
         tone_output = root / "tone.mkv"
         call("render", tone_project, "-o", tone_output)
-        tone_meter = call("verify", tone_project, tone_output)["audio"]["meter"]
+        tone_report = call("verify", tone_project, tone_output)
+        tone_meter = tone_report["audio"]["meter"]
+        assert tone_report["av_sync"]["content"] is None, tone_report["av_sync"]
         _, independent_peak = loudness(tone_output)
         assert abs(independent_peak-tone_meter["true_peak_dbtp"]) <= 0.35, (independent_peak,tone_meter)
         assert tone_meter["true_peak_dbtp"]-tone_meter["sample_peak_dbfs"] > 2.5, tone_meter
@@ -207,6 +231,53 @@ def main():
         assert not sequence_result["video"]["black"]["unexpected_frames"] and not sequence_result["silence"]["unexpected_frames"]
         retain("verified-sequence-reference", sequence_result)
         passes("font-effect-source-identity-and-intentional-gap")
+        # Cross decoder/mixer blocks and the 256-record analysis cache. The
+        # long middle gap is authored black/silence, and the final picture is
+        # partial. Faults after that gap must retain their first actual time.
+        window_doc = copy.deepcopy(sequence)
+        window_doc.pop("titles")
+        window_doc.pop("effects")
+        for original in list(window_doc["clips"]):
+            later = copy.deepcopy(original)
+            later["id"] += "-later"
+            later["at"] = q(5)
+            later["range"]["end"] = q(Fraction(1913,1000))
+            window_doc["clips"].append(later)
+        window_project = root / "windows.json"
+        window_project.write_text(json.dumps(window_doc))
+
+        def check_windows(preset):
+            lossy = preset == "webm-sdr"
+            suffix = "webm" if lossy else "mkv"
+            output = root / f"windows.{suffix}"
+            call("render", window_project, "--preset", preset, "-o", output)
+            good = call("verify", window_project, output, "--target", "technical")
+            assert good["expected_duration"] == q(Fraction(6913,1000))
+            assert good["video"]["decoded_frames"] == 173
+            assert good["audio"]["decoded_samples"] == 331824
+            assert good["video"]["black"]["intentional_frames"] == 75
+            assert not good["silence"]["unexpected_frames"]
+            retain(f"verified-windows-{preset}", good)
+            bad = root / f"windows-corrupt.{suffix}"
+            ff("-copyts", "-i", output, "-map", "0", "-map_metadata", "0",
+               "-vf", "drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='between(t,5.12,5.20)'",
+               "-af", "volume=0:enable='between(t,5.12,5.24)'",
+               "-c:v", "libvpx-vp9" if lossy else "ffv1",
+               "-c:a", "libopus" if lossy else "pcm_f32le",
+               *(["-color_range","tv","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709"] if lossy else []),
+               "-avoid_negative_ts", "disabled", bad)
+            rejected = call("verify", window_project, bad, "--target", "technical", field="/video/black")
+            assert rejected["video"]["black"]["first_unexpected"] == q(Fraction(128,25)), rejected
+            audio_fault = next(issue for issue in rejected["issues"] if issue["field"] == "/audio/silence")
+            at = Fraction(audio_fault["at"]["num"],audio_fault["at"]["den"])
+            assert Fraction(128,25) <= at <= Fraction(132,25), rejected
+            if not lossy:
+                assert next(i for i in rejected["issues"] if i["field"] == "/video/pixels")["at"] == q(Fraction(128,25))
+                assert next(i for i in rejected["issues"] if i["field"] == "/audio/pcm")["at"] == q(Fraction(128,25))
+            retain(f"rejected-windows-{preset}", rejected)
+            passes(f"bounded-windows-{preset}-late-corruption-partial-tail-intentional-black-silence")
+
+        check_windows("reference")
         if sys.argv[2] == "static":
             assert not capabilities["webm-sdr"]["available"], capabilities
             sentinel = root / "no.webm"
@@ -220,6 +291,7 @@ def main():
             return
 
         assert capabilities["webm-sdr"]["available"], capabilities
+        check_windows("webm-sdr")
         offset_webm = root / "offset.webm"
         call("render", offset_project, "--preset", "webm-sdr", "-o", offset_webm)
         offset_result = call("verify", offset_project, offset_webm)

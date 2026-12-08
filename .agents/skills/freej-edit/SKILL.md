@@ -158,7 +158,28 @@ the saved `default_layout`; an unknown ID fails before output publication.
 Selection retains the saved revision, artwork, placements, captions and shared
 master mix. Review status belongs to the revision and inputs that were watched.
 
-Use a fresh destination for a preview bundle. Give the user the playable output, project, and the result of verification. The reference preset carries FFV1 picture and float PCM in Matroska. When capabilities advertise `webm-sdr`, validate its geometry, cadence and audio requirements and render to a .webm file. For web loudness and peak checks select the web target. A successful decode or matching duration alone cannot establish that the exported content matches the edit.
+Use a fresh destination for a preview bundle. Give the user the playable output, project, and the result of verification. The reference preset carries FFV1 picture and float PCM in Matroska. When capabilities advertise `webm-sdr`, validate its geometry, cadence and audio requirements and render to a .webm file. For web loudness and peak checks select the web target.
+
+Reference verification supports rasters up to 4096 pixels per side and no longer
+stops at 300 seconds, 18,000 frames or 2 GiB. File offsets, clocks and counts use
+checked 64-bit arithmetic. PCM decode blocks and composed audio windows are
+limited to 64 MiB; a very low picture cadence can require a smaller window, so
+increase the cadence if `/audio` reports that limit. Source indexes and active
+layers still affect memory. Keep writable temporary storage for the exact
+loudness and alignment records; `/verification/storage` identifies a scratch
+failure. The WebM encoder retains its separate 300-second, 1920-pixel limits.
+See [measured long-form coverage](guide/editor.md#verify-the-delivered-file) for
+tested deliveries, peak RSS, storage requirements and the opt-in large-file
+regression. Report skipped checks separately from successful verification.
+
+Measured GNU/glibc compatibility and strict-static coverage includes a titled
+301-second 96×64 reference, 18,240 pictures at 240 fps, a three-picture
+3840×2160 render and a valid 2,156,719,111-byte reference with eight-channel
+192 kHz PCM. Both profiles found late picture and PCM corruption. Fixed-canvas
+keynote checks from 2 to 301 seconds stayed below 30 MiB peak RSS; the 4K case
+stayed below 356 MiB. The large-file regression requires
+`FREEJ_VERIFY_LARGE_FILE=1` and at least 4 GiB free scratch storage; otherwise it
+records a skip. The manual retains the per-profile measurements and test budgets.
 
 ## JSON results and patch recovery
 

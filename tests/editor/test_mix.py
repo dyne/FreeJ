@@ -40,6 +40,11 @@ def main():
                      round(11000*math.sin(2*math.pi*900*n/48000)) if 2000 <= n < 12000 else 0)
                     for n in range(48000)]
         dialogue[1234] = (24000, -12000)
+        # Source positions straddle global 4096-sample mix-window edges after
+        # the 6000-sample placement/delay. Include asymmetric transient signs.
+        for boundary in (8192,12288,16384):
+            for offset, value in ((-1,19000),(0,-23000),(1,27000)):
+                dialogue[boundary-6000+offset] = (value,-value//2)
         music = [round(5000*math.sin(2*math.pi*100*n/32000))+n%31 for n in range(32000)]
         def wav(name, rate, channels, values):
             p = root / name

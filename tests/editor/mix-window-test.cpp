@@ -41,6 +41,11 @@ int main(int argc,char **argv) {
           throw std::runtime_error("linear playback re-decoded a source prefix");
       }
       for (auto start:{total/3,total-53,total/7,total/2}) check(start,std::min(total,start+2719));
+      for (std::int64_t boundary=4096;boundary<total;boundary+=4096) {
+        check(boundary-1,std::min(total,boundary+2));
+        check(boundary,std::min(total,boundary+4097));
+      }
+      check(total-1,total); // one-sample final window, after backward seeks
       check(total,total);
     }
     struct Stop {};

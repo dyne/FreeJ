@@ -698,8 +698,68 @@ integrated loudness reading. The report also includes the sample peak.
 [ITU-R BS.1770-5](https://www.itu.int/rec/R-REC-BS.1770-5-202311-I/en)
 Verification returns 2 for a failed check, with `error` for invalid input or
 an `issues` array naming the affected property and first observed time
-where applicable. It supports files up to 2 GiB and projects up to
-300 seconds, 18,000 pictures and 1920 pixels per side.
+where applicable. Reference verification accepts rasters up to 4096 pixels per
+side. Duration, frame count and file size are no longer rejected at 300 seconds,
+18,000 pictures or 2 GiB. Counts, sample clocks and file offsets use checked
+signed 64-bit arithmetic; these arithmetic bounds are not a claim that every
+representable delivery has been tested. The separate `webm-sdr` encoder limits
+above still apply, including its 300-second and 1920-pixel limits.
+
+Verification decodes delivery pictures and PCM blocks sequentially and composes
+bounded audio windows. Each decoded PCM block and composed PCM window is limited to
+64 MiB; an unusually low picture cadence can exceed the window budget. Use a
+higher cadence when `/audio` reports that limit. The source indexes and project
+metadata still grow with the number of source frames, clips and assets. Memory
+also depends on raster size and active layers.
+
+Exact loudness gates, audio envelopes and picture-cue records use anonymous
+temporary files with fixed memory caches. Allow a writable temporary directory
+and approximately 1.7 KiB per second of audio plus 56 bytes per WebM picture for
+these analysis records, in addition to the source and delivery files. `TMPDIR`
+selects the directory; unavailable scratch storage reports
+`/verification/storage`. Records are removed automatically on close.
+
+Run the registered `edit-verify-long` test for duration, frame-count, 4K and
+memory-growth checks. Its real payload above 2 GiB is opt-in:
+
+```sh
+FREEJ_VERIFY_LARGE_FILE=1 ctest --test-dir "$B" --output-on-failure -R '^edit-verify-long$'
+```
+
+That case requires at least 4 GiB free scratch storage. It renders eight-channel
+192 kHz float PCM with a small FFV1 picture, verifies the complete file, then
+corrupts a PCM packet beyond 2 GiB and requires a late content failure. Without
+the flag or storage, the report explicitly records the case as skipped. Other
+long-form cases still run. Reports retain sizes, decoded counts, duration,
+per-process peak RSS and host storage information; successful fixture payloads
+are deleted rather than copied into evidence.
+
+Measured coverage on 2026-12-08 used x86-64 GNU/glibc Release builds with GCC 12:
+the compatibility and strict-static native profiles, on a host with about 62 GiB RAM,
+no cgroup memory ceiling and approximately 216 GiB free scratch storage. These
+are repeated-picture/silent-audio reference fixtures, including a titled keynote,
+rather than a claim about every codec or layer count. Peak RSS below is Linux
+`wait4` process high-water memory in KiB, including process launch and source
+validation. All six deliveries passed in each profile with no skipped case.
+
+| Fixture | Canvas | Seconds | Pictures | Audio sample frames | File bytes | Compatibility RSS | Static RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Keynote | 96×64 | 2 | 2 | 96,000 | 387,652 | 28,076 | 21,872 |
+| Keynote | 96×64 | 20 | 20 | 960,000 | 3,866,284 | 29,672 | 21,872 |
+| Keynote | 96×64 | 301 | 301 | 14,448,000 | 58,173,282 | 29,744 | 21,872 |
+| Frame count, 240 fps | 16×16 | 76 | 18,240 | None | 1,794,194 | 25,288 | 21,872 |
+| 4K | 3840×2160 | 0.12 | 3 | None | 14,579 | 363,624 | 352,564 |
+| Large payload | 16×16 | 351 | 351 | 67,392,000 | 2,156,719,111 | 64,484 | 49,860 |
+
+Keynote audio is 48 kHz mono; the large payload is 192 kHz, eight channels.
+The fixed-canvas 2/20/301-second RSS spread remained below 2 MiB in compatibility
+and was unchanged at the reported process high water in static. The test allows
+a 32 MiB spread and a 128 MiB peak for those keynote cases; its 4K and large-file
+budgets are 1 GiB and 256 MiB respectively. It also rejected a picture changed at
+300 seconds and PCM changed at byte 2,156,718,352, reporting the latter in the
+350-second picture interval. The large-file result is a real decoded PCM
+payload, not padding added to a small delivery. These native GNU/glibc results
+are separate from the source-built SpiderMonkey musl build/smoke gate.
 
 ## Timeline and project commands
 
