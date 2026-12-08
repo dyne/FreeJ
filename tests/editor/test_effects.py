@@ -43,6 +43,7 @@ def main():
             for name in ['typed-a','typed-b']:
                 fixture.build_fixture(plugins,name,'Clock filter',0,1,['-DEDITOR_PARAMETERS'])
             fixture.build_fixture(plugins,'mixer','Clock mixer',2,2,[])
+            fixture.build_fixture(plugins,'temporal','Temporal fixture',0,0,['-DTEMPORAL=1'])
         def direct(*args,error=None):
             result=subprocess.run([str(cli),'edit',*map(str,args),'--json'],capture_output=True,env=env,timeout=60)
             assert result.stdout,(result.returncode,result.stderr)
@@ -76,10 +77,12 @@ def main():
             assert len(duplicates)==2 and duplicates[0]['id']!=duplicates[1]['id']
             assert [p['type'] for p in duplicates[0]['parameters']]==['boolean','number','color','position','string']
             assert duplicates[0]['parameters'][0]['default'] is True
-            assert duplicates[0]['parameters'][4]['supported'] is False
-            assert duplicates[0]['parameters'][4]['default'] is None
+            assert duplicates[0]['parameters'][4]['supported'] is True
+            assert duplicates[0]['parameters'][4]['default'] == 'default text'
+            assert duplicates[0]['parameters'][4]['interpolation'] == ['hold']
             assert named('Clock mixer')['plugin_type']=='mixer2' and named('Clock mixer')['render_supported'] is False
-            passed('duplicate-display-names-retained-by-content-ID-and-explicit-string-unavailable')
+            assert duplicates[0]['evaluation']['repeatability']=='unverified'
+            passed('duplicate-display-names-retained-by-content-ID-and-owned-string-defaults')
         else:
             assert {'builtin:brightness','builtin:invert0r','builtin:onecol0r'} <= {e['id'] for e in effects}
             passed('static-closed-builtin-catalog-no-directory-provider')
@@ -175,32 +178,65 @@ def main():
             doc['effects']=[effect('typed',plugin,{'p1':control(False,[(2,True),(4,False)]),
               'p2':control(0,[(0,0),(4,1)],'linear'),
               'p3':control([0,0,0],[(1,[1,0.5,0.25]),(3,[0,0.25,1])]),
-              'p4':control([0,0],[(2,[0.25,0.75])])})]
+              'p4':control([0,0],[(2,[0.25,0.75])]),
+              'p5':control('',[(1,'abc'),(3,'replacement')])})]
             expected_typed=[]
             for n,picture in enumerate(pictures):
                 frame=bytearray(picture);frame[:6]=bytes([int(n/4*255+0.5),255 if n in [2,3] else 0,
                     255 if n in [1,2] else 0,64 if n>=2 else 0,191 if n>=2 else 0,int(n/25*255+0.5)])
+                frame[6]=0 if n==0 else 3 if n<3 else 11
                 expected_typed.append(bytes(frame))
                 params=call('explain','--frame',n)['effects'][0]['parameters']
                 assert params['p1']==(n in [2,3]) and params['p2']==n/4
                 assert params['p3']==([0,0,0] if n==0 else [1,0.5,0.25] if n<3 else [0,0.25,1])
-                assert params['p4']==([0,0] if n<2 else [0.25,0.75]) and params['p5'] is None
+                assert params['p4']==([0,0] if n<2 else [0.25,0.75])
+                assert params['p5']==('' if n==0 else 'abc' if n<3 else 'replacement')
             actual=render();assert actual==b''.join(expected_typed)
             (evidence/'typed-controls.rgb').write_bytes(actual)
-            passed('directory-fixture-boolean-color-position-step-numeric-linear-and-presentation-time')
+            passed('directory-fixture-all-five-types-string-hold-numeric-linear-and-presentation-time')
             doc['effects'][0]['parameters']['p1']['interpolation']='linear'
             call('validate',error='invalid_request')
-            doc['effects']=[effect('unsupported',plugin,{'p5':control('text')})]
-            call('validate',error='unavailable_capability')
+            for value,interpolation in [('text','linear'),('text','ease-in-out'),(5,'hold'),('bad\0text','hold')]:
+                doc['effects']=[effect('invalid',plugin,{'p5':control(value,interpolation=interpolation)})]
+                call('validate',error='invalid_request')
+            history=named('Temporal fixture')
+            doc['effects']=[effect('history',history,{'p2':control(0,[(0,0),(4,1)],'linear'),
+              'p5':control('a',[(2,'longer')])})]
+            total=0;linear=[]
+            for n in range(5):
+                total+=int(n/4*100+0.5)+(1 if n<2 else 6)+1
+                linear.append(bytes([total%256])*(16*16*3))
+            assert render()==b''.join(linear)
+            for n in [3,1,4,0]:
+                destination=root/('temporal-swatch-'+str(n))
+                call('swatch','--frame',n,'-o',destination)
+                sought=run([ffmpeg,'-v','error','-i',destination/'after.bmp','-pix_fmt','rgb24','-f','rawvideo','-']).stdout
+                assert sought==linear[n],n
+            passed('temporal-linear-render-equals-rational-seek-replay-from-origin-with-typed-controls')
             doc['effects']=[effect('unsupported',named('Clock mixer'))]
             call('validate',error='unavailable_capability')
-            passed('nonnumeric-linear-and-unsupported-string-rejected')
+            passed('discrete-interpolation-wrong-string-types-NUL-and-saved-mixer-rejected')
         if directory_backend:
             doc['effects']=[effect('invert',invert)]
             dependency=Path(invert['registration']);before=dependency.read_bytes()
             call('render','-o',dependency,error='invalid_request')
             assert dependency.read_bytes()==before
             passed('effect-module-dependency-protected-against-output')
+        elif any(e['id']=='builtin:colortap' for e in effects):
+            table=named('colortap')
+            doc['effects']=[effect('table',table,{'p1':control('sepia')})]
+            assert call('explain','--frame',2)['effects'][0]['parameters']['p1']=='sepia'
+            sepia=render()
+            doc['effects'][0]['parameters']['p1']=control('xray')
+            assert render()!=sepia
+            output.write_bytes(b'protected prior render')
+            for name in ['filmgrain','glitch0r','rgbnoise','cluster','gateweave','tehroxx0r','water','nervous','delaygrab']:
+                candidate=next(e for e in effects if e['id']=='builtin:'+name)
+                assert candidate['evaluation']['repeatability']=='not-reproducible' and not candidate['render_supported']
+                doc['effects']=[effect('random',candidate)]
+                call('render','-o',output,error='unavailable_capability')
+                assert output.read_bytes()==b'protected prior render'
+            passed('shipping-colortap-owned-string-render-and-nine-confirmed-nonreproducible-filters-rejected-before-output')
         invalid=[([effect('missing',{'id':'builtin:missing'})],'unavailable_effect'),
                  ([effect('bad',brightness,{'amount':control(0.5)})],'invalid_request'),
                  ([effect('bad',brightness,{'p1':control(2)})],'invalid_request'),

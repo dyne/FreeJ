@@ -2,6 +2,8 @@
 #include <stdlib.h>
 
 int freej_fixture_kind = F0R_PLUGIN_TYPE_FILTER;
+int freej_fixture_temporal = 0;
+#define TEMPORAL freej_fixture_temporal
 #define KIND freej_fixture_kind
 #define MODEL F0R_COLOR_MODEL_RGBA8888
 #define ID "bound"

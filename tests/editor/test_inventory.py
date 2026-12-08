@@ -76,9 +76,14 @@ def main():
             if row['registered']:
                 assert legacy[row['id']]['render_requires_geometry_validation']
                 assert 'requested canvas must pass construction' in legacy[row['id']]['render_support_basis']
-            assert row['operations']['mixer'] == {'supported': False, 'failure_reason': 'multi-input invocation is not implemented'}
+            assert row['operations']['mixer']['supported'] == (row['registered'] and row['kind'] in ['mixer2','mixer3'])
+            assert 'native process_frames_at only' in row['operations']['mixer']['support_basis']
+            assert not row['operations']['saved_mixer']['supported']
+            assert row['operations']['seek_replay']['supported'] == (row['registered'] and row['kind']!='source' and row['evaluation']['seek_replay_verified'])
             for operation, kind in [('saved_filter', 'filter'), ('live_filter', 'filter'), ('live_source', 'source')]:
-                assert row['operations'][operation]['supported'] == (row['registered'] and row['kind'] == kind)
+                expected=(row['registered'] and row['kind'] == kind)
+                if operation=='saved_filter': expected=expected and row['evaluation']['saved_render_eligible']
+                assert row['operations'][operation]['supported'] == expected
                 if not row['operations'][operation]['supported']:
                     assert row['operations'][operation]['failure_reason']
             for p, control in enumerate(row['parameters']):
@@ -87,9 +92,16 @@ def main():
                 if not control['default_verified']:
                     assert control['default_unknown_reason']
                 if control['type'] == 'string':
-                    assert not control['supported'] and control['unavailable_reason']
+                    assert control['supported'] == row['registered']
+                    if row['registered']: assert control['interpolation']==['hold'] and control['domain']['max_bytes']==1048576
             if row['canonical_id'] in ['brightness', 'invert0r', 'onecol0r']:
                 assert row['default_geometry'] == {'width': 8, 'height': 8}
+            elif row['canonical_id'] in ['colortap','delay0r']:
+                assert row['default_geometry']=={'width':16,'height':16}
+                assert row['parameters'][0]['default']==('esses' if row['canonical_id']=='colortap' else 0)
+                if row['canonical_id']=='delay0r': assert row['evaluation']['state']=='stateful' and row['operations']['seek_replay']['supported']
+            elif row['canonical_id'] in ['sleid0r_wipe-left','RGB']:
+                assert row['default_geometry']=={'width':32,'height':16}
             else:
                 assert row['default_geometry'] is None
         passed('all descriptors joined to unchanged host IDs with explicit operation and parameter limits')
@@ -107,7 +119,16 @@ def main():
             assert all(rejected[key]['registration_failure'] == 'plugin init returned failure'
                        for key in ['autothresh0ld', 'colorenhance', 'pixs0r'])
             assert all(not op['supported'] for row in rejected.values() for op in row['operations'].values())
-            passed('complete producer parity including all four kinds and unsupported strings')
+            for name in ['filmgrain','glitch0r','rgbnoise','cluster','gateweave','tehroxx0r','water','nervous','delaygrab','partik0l']:
+                row=next(row for row in rows if row['canonical_id']==name)
+                assert row['evaluation']['repeatability']=='not-reproducible'
+                assert not row['operations']['saved_filter']['supported'] and not row['operations']['seek_replay']['supported']
+                assert row['evaluation']['implementation_binding']['archive_sha256']==inventory['bundle']['archive_sha256']
+                assert row['evaluation']['implementation_binding']['source_sha256']==inventory['bundle']['provenance']['source']['sha256']
+                assert row['operations']['live_source' if row['kind']=='source' else 'live_filter']['supported']
+            ntsc=next(row for row in rows if row['canonical_id']=='ntsc')
+            assert ntsc['evaluation']['repeatability']=='unverified' and ntsc['operations']['saved_filter']['supported']
+            passed('complete producer parity including typed strings native mixers and reproducibility limits')
             mutations = [rows + [rows[0]], rows[1:], copy.deepcopy(rows)]
             mutations[-1][0]['author'] += ' drift'
             for changed in mutations:
@@ -117,9 +138,14 @@ def main():
                     continue
                 raise AssertionError('parity accepted duplicate, missing ID or metadata drift')
             passed('duplicate missing and silently changed metadata rejected')
+        else:
+            assert all(row['evaluation']['implementation_binding'] is None and
+                       row['evaluation']['repeatability']=='unverified' and
+                       not row['operations']['seek_replay']['supported'] for row in rows)
+            passed('same-ID nonportable BUNDLE does not inherit pinned implementation classifications')
         if len(sys.argv) > 3:
             # The production smoke supplies a known-good 16x16 media project.
-            # Probe only colortap's string validation, never its frame callback.
+            # Probe colortap's owned string validation at its verified geometry.
             project = Path(sys.argv[3]).resolve()
             doc = json.loads(project.read_text())
             request = project.parent/'inventory-request.json'
@@ -128,20 +154,22 @@ def main():
             string_id = next(p['id'] for p in string_filter['parameters'] if p['type'] == 'string')
             cases = [('builtin:unknown-inventory-test', {}, 'unavailable_effect')]
             cases += [(by_kind[kind], {}, 'unavailable_capability') for kind in ['source', 'mixer2', 'mixer3']]
-            cases += [(string_filter['id'], {string_id: {'value': 'test', 'interpolation': 'hold', 'keys': []}}, 'unavailable_capability')]
+            cases += [(string_filter['id'], {string_id: {'value': 'test', 'interpolation': 'linear', 'keys': []}}, 'invalid_request')]
+            cases += [('builtin:'+name, {}, 'unavailable_capability') for name in ['filmgrain','glitch0r','rgbnoise']]
             for plugin, params, error in cases:
                 doc['effects'] = [{'id': 'probe', 'plugin': plugin, 'parameters': params, 'bypass': False}]
                 request.write_text(json.dumps(doc))
                 result = subprocess.run([binary, 'edit', 'validate', request, '--json'], env=env, capture_output=True, timeout=30)
                 answer = json.loads(result.stdout)
                 assert result.returncode != 0 and answer['error']['code'] == error, (plugin, answer)
-            passed('shipping CLI rejects unknown ID source mixer2 mixer3 and unsupported string control')
+            passed('shipping CLI rejects unknown ID source saved mixers string interpolation and known nonreproducible filters')
             # Colortap is deliberately unconstructed during discovery. Its
             # constructor only stores dimensions and allocates its string table.
             # Eligibility must still validate the requested canvas before use.
-            assert string_filter['default_geometry'] is None
+            assert string_filter['default_geometry'] == {'width':16,'height':16}
             assert legacy[string_filter['id']]['render_supported']
-            doc['effects'] = [{'id': 'probe', 'plugin': string_filter['id'], 'parameters': {}, 'bypass': False}]
+            doc['effects'] = [{'id': 'probe', 'plugin': string_filter['id'], 'parameters': {
+                string_id: {'value': 'sepia', 'interpolation':'hold', 'keys':[]}}, 'bypass': False}]
             for width, expected in [(16, None), (17, 'unavailable_capability')]:
                 doc['canvas']['width'] = width
                 request.write_text(json.dumps(doc))
