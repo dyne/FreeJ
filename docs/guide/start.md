@@ -2,7 +2,7 @@
 
 ## One-line install for Linux x86_64
 
-Run this command in a terminal to install the latest static release for your user account. It works without sudo or a source checkout.
+Run this command in a terminal to install the latest static musl release for your user account. It works without sudo or a source checkout.
 
 <!--@include: ../.vitepress/theme/InstallCommand.md-->
 
@@ -33,7 +33,7 @@ The version identifies the runtime. The capabilities report lists its effects, c
 
 | Profile | Effects | Delivery |
 | --- | --- | --- |
-| Static | Built-in Brightness, Invert0r and onecol0r | Lossless FFV1 picture and PCM audio in Matroska |
+| Static (musl) | Built-in Brightness, Invert0r and onecol0r | Lossless FFV1 picture and PCM audio in Matroska, plus WebM SDR |
 | Compatibility (shared) | Can load third-party frei0r modules | Reference output and WebM SDR when the installed encoders are available |
 
 For a source build, the project documents Debian 13 amd64, CMake 3.24 or newer, Ninja, a C++20 compiler and pinned SDKs. Start with the profile instructions, including the compiler and library environment, before configuring CMake. [Native build profiles](https://github.com/dyne/FreeJ/blob/master/doc/native-profiles.md) · [Installation reference](https://github.com/dyne/FreeJ/blob/master/INSTALL)

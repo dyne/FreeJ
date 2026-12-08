@@ -1,16 +1,16 @@
 # Linux native CI
 
-The build workflow runs the compatibility and static profiles on the Debian 13
-amd64 image shown in [build.yml](../.github/workflows/build.yml). It runs on pull
-requests and branch pushes that change build inputs. Website changes run the
-Pages workflow. Changes limited to project prose, manuals or issue templates
-skip native CI. Changes to the installer, editor schemas, runnable demos and
-test media trigger native CI, including when a change also updates the website.
-Tags, manual dispatch and the nightly run at 03:17 UTC retain full coverage.
-Both profiles verify the checked-out event SHA before building. Pull request
-runs normally check the synthetic merge revision.
+The [build workflow](../.github/workflows/build.yml) runs the shared Linux amd64
+build, release policy tests and WebAssembly probe on pull requests, topic-branch
+pushes, tags, manual dispatch and nightly at 03:17 UTC on the default branch.
+The static musl build runs on releases, tags, manual dispatch and nightly.
+Pull request runs normally check the synthetic merge revision.
 Use a topic-branch push run when the check must identify the topic commit itself.
 Manual dispatch becomes available after the workflow reaches the default branch.
+
+Website changes run the Pages workflow. Changes limited to project prose,
+manuals or issue templates skip native CI. Changes to the installer, editor
+schemas, runnable demos and test media trigger native CI.
 
 ## Automatic releases from master
 
@@ -19,18 +19,18 @@ A push to `master` that passes the same path filter starts the
 It compares the event SHA with the highest stable FreeJ tag on its history.
 The pinned SemVer action applies conventional commits across the entire range.
 Breaking changes bump major, features bump minor, and fixes, performance changes,
-refactors and tests bump patch. When the workflow runs, a range containing only
-chores or documentation skips publication. Manual dispatch previews the version.
+refactors and tests bump patch. A range containing only chores or documentation
+ends after version selection. Manual dispatch of the release workflow previews
+the version.
 
-Both Linux profiles build and test the calculated package version. When the
-native jobs, frei0r frame comparison and WebAssembly probe pass, the publish
-job downloads the packages from that run, generates SHA-256 checksums, and
-publishes a release tagged at the tested SHA. The source tarball records its
-version for builds outside Git. The libfreej SOVERSION is tracked separately.
+The shared and static musl jobs build and test the calculated package version.
+When they and the policy and WebAssembly checks pass, the publish job downloads
+the binary packages from that run, generates SHA-256 checksums, and publishes a
+release tagged at the tested SHA. GitHub provides source archives for the tag.
+The libfreej SOVERSION is tracked separately.
 The static release asset, `freej-linux-amd64-static.tar.gz`, packages the
 tested CLI, script examples and licenses under `freej/`. Its `VERSION` file
-and compiled CLI report the release version. The CI stage archive contains
-the full static development install.
+and compiled CLI report the release version.
 
 GitHub generates the PR and contributor notes from the previous tag. The
 release also lists commits made directly on master and links the CI results.
@@ -104,26 +104,22 @@ binary once with dummy SDL drivers. Its startup script evaluates and asserts
 startup-script `quit()` status of 1. The proof records both that status and
 the successful checker exit separately. The workflow retains the map,
 binary/engine digests, evaluation output and staged provenance in an artifact
-named with the checkout SHA, run ID and attempt. This job adds no release
-package variant.
+named with the checkout SHA, run ID and attempt. On a release the job packages
+the tested executable with the examples and licenses.
 
 The job installs Debian build tools and runtime packages, records the exact
 package versions, and builds the SDKs using the same checksummed source inputs
 listed in [Native profiles](native-profiles.md). The SpiderMonkey recipe
 verifies the Firefox Release 161.0.1 archive, Rust and cbindgen inputs, applies
 the native-stack patch and builds the standalone engine with the pinned GCC
-12.4.0 SDK. The hosted cache stores compiler objects under a Debian version,
-architecture, compiler, profile and lock/recipe key. The keys include the
-engine source lock and patch. Each job starts a separate empty compiler cache for the FreeJ
-cold build. The warm build reuses persisted FreeJ objects and adds any objects
-from the cold build that the cache lacks. Both passes build in a clean tree,
-run CTest, stage and audit the FreeJ executable,
-and run the profile's show. The comparison checks capability selection,
-engine version and archive or library digests, executed checks, and frei0r
-frame bytes. The SDK build runs before both FreeJ passes. Compatibility also compares the
-canonical replay frames.
-The warm run must record compiler cache hits. The archive and each staged
-binary have individual SHA-256 digests.
+12.4.0 SDK. CI restores separate ccache stores for the shared SDK, shared FreeJ
+build, musl build and WebAssembly probe. Ordinary builds and releases run one
+shared build using the restored cache. Nightly runs also start from an empty
+FreeJ compiler cache and compare the two clean builds. Both nightly passes run
+CTest, stage and audit the executable, and run the profile's show. The comparison
+checks capabilities, engine metadata, executed checks and rendered frame bytes.
+The warm nightly pass must record compiler cache hits. The archive and each
+staged binary have individual SHA-256 digests.
 
 Compatibility replays the pinned Brightness show through SDL dummy and through
 X11 on Xvfb. The deliberately reversed fixture must exit 1 with the reordered
@@ -132,12 +128,11 @@ parsing and dispatch. The synthetic PCM fixture observes the known impulse at
 FreeJ’s native PipeWire input and compares the first responsive FFT window to
 the expected impulse spectrum. These checks leave OSC-to-visible and audio-to-visible response unmeasured.
 
-The installed static CLI renders an image and a built-in effects show on Xvfb.
+The local GNU static profile renders an image and a built-in effects show on Xvfb.
 An installed factory consumer captures a known impulse from a private
-PipeWire daemon. ELF and file-access checks cover the isolated stage. The parity job compares the two
-profiles' digests for the same 24 frames, using the pinned native modules and
-built-in archive. The [capability ledger](capabilities.md) records the historical
-reference.
+PipeWire daemon. ELF and file-access checks cover the isolated stage. The local
+recipes can compare its 24 rendered frames to the shared profile's frames.
+The [capability ledger](capabilities.md) records the historical reference.
 
 Both profiles also run the installed modern JavaScript example and compile
 an external C++20 consumer against the staged package. The normal and
@@ -163,8 +158,8 @@ unsupported WebM preset fails before project load or output publication.
 
 The standard CTest suite on pull requests and topic-branch pushes excludes the
 `nightly` label. Nightly runs, manual build dispatches, tag pushes and release
-builds run the full suite. Both suites include `edit-verify`, the installed
-runtime checks and native frame parity.
+builds run the full shared suite. Both shared suites include `edit-verify`, the
+installed runtime checks and the frei0r frame fixture.
 
 The `edit-demo` CTest carries the `nightly` label. It runs the installed
 interview recipe with a fresh home from two directories, then repeats the edit
@@ -177,9 +172,9 @@ The test records the preview commands actually run, cache decisions,
 independent media digests, the time to the first cut preview and the
 capabilities selected by the installed package.
 
-Each profile uploads its own artifact named with the checkout SHA, run ID and
-attempt. It contains the warm `stage.tar.gz`, SDK build logs, cold and warm
-test logs, capabilities, link audits and identities. Run `sha256sum -c SHA256SUMS`
+The shared job uploads an artifact named with the checkout SHA, run ID and
+attempt. It contains the warm `stage.tar.gz`, SDK build logs, test logs,
+capabilities, link audits and identities. Run `sha256sum -c SHA256SUMS`
 from the artifact's `evidence` directory. These are CI build artifacts. Use the
 recorded prefix and SDK inputs when reproducing the compatibility loader
 paths or using installed build metadata.

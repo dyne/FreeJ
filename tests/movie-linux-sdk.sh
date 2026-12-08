@@ -19,6 +19,14 @@ printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
 mkdir source build
 tar -xJf "$archive" --strip-components=1 -C source
 
+compiler=${CC:-cc}
+compile_cc=$compiler
+compile_cxx=${CXX:-c++}
+if cache=$(command -v ccache); then
+    [[ $compile_cc == *ccache* ]] || compile_cc="$cache $compile_cc"
+    [[ $compile_cxx == *ccache* ]] || compile_cxx="$cache $compile_cxx"
+fi
+
 linkage=(--enable-shared --disable-static)
 delivery=()
 if [[ $1 == static ]]; then
@@ -41,6 +49,7 @@ else
         tar -xzf "$archive" --strip-components=1 -C "$codec-source"
         (
             cd "$codec-build"
+            export CC="$compile_cc" CXX="$compile_cxx"
             if [[ $codec == libvpx ]]; then
                 "../$codec-source/configure" --prefix="$work/webm" --target=generic-gnu \
                     --enable-pic --disable-shared --disable-vp8 --disable-vp9-decoder \
@@ -58,13 +67,8 @@ else
               "--enable-encoder=libvpx_vp9,libopus" --enable-muxer=webm)
 fi
 cd build
-compiler=${CC:-cc}
-compiler_args=("--cc=$compiler" "--ld=$compiler")
-if command -v ccache >/dev/null && [[ $compiler != *ccache* ]]; then
-    compiler_args=("--cc=ccache $compiler" "--ld=$compiler")
-fi
 ../source/configure --prefix="$work/sdk" --enable-pic "${linkage[@]}" \
-    "${compiler_args[@]}" \
+    "--cc=$compile_cc" "--ld=$compiler" \
     --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-x86asm \
     --disable-encoders --disable-muxers --disable-avdevice --disable-postproc \
     --enable-avfilter --disable-filters --enable-filter=alimiter,aresample \

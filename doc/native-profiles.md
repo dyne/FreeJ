@@ -34,9 +34,9 @@ prefix separate while investigating the difference.
 ### Check a staged package
 
 Build and stage each profile using the [Linux CI recipes](native-ci.md).
-The source archive is `freej-<version>.tar.gz`. The compatibility profile
-ships as `freej-<version>-linux-amd64-shared.tar.gz` and the static profile
-as `freej-linux-amd64-static.tar.gz`. The static release extracts into
+GitHub provides the source archives for each release tag. The compatibility
+profile ships as `freej-<version>-linux-amd64-shared.tar.gz` and the static musl
+build as `freej-linux-amd64-static.tar.gz`. The static release extracts into
 `freej/`, with its release number in `freej/VERSION`, the executable at
 `freej/bin/freej`, and the JavaScript and interview examples under
 `freej/examples/`.
