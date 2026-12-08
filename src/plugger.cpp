@@ -48,6 +48,7 @@ struct Plugger::State {
     bool source;
   };
   std::map<std::string, Registration> effects;
+  std::map<std::string, std::string> failures;
 };
 
 Plugger::Plugger() : state(new State) {
@@ -100,7 +101,10 @@ bool Plugger::register_builtin(Context *env, const f0r_plugin_descriptor_t *desc
 
   std::shared_ptr<Freior> fr(static_cast<Freior *>(env ? Factory<Filter>::new_instance("Frei0rFilter") :
       Factory<Filter>::new_instance("Frei0rFilter","core")));
-  if (!fr || !fr->open_descriptor(descriptor)) return false;
+  if (!fr || !fr->open_descriptor(descriptor)) {
+    state->failures[id] = fr ? fr->open_failure : "native prototype factory unavailable";
+    return false;
+  }
   if (env && fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
     func("frei0r mixer %s (type %d) unsupported", fr->name, fr->info.plugin_type);
     return false;
@@ -191,4 +195,9 @@ std::vector<std::pair<std::string,std::shared_ptr<Filter>>> Plugger::catalog() {
   std::vector<std::pair<std::string,std::shared_ptr<Filter>>> result;
   for(auto &entry:state->effects) result.emplace_back(entry.first,entry.second.effect);
   return result;
+}
+
+std::string Plugger::registration_failure(const std::string &identity) const {
+  auto found = state->failures.find(identity);
+  return found == state->failures.end() ? "registration rejection detail unavailable" : found->second;
 }

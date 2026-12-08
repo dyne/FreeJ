@@ -34,6 +34,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/provider.txt" "${FREEJ_FREI0R_BACKEND_RESOLVED};
         assert result.returncode == 0, result.stdout + result.stderr
         capability = 'frei0r-builtin' if expected == 'BUNDLE' else 'frei0r-directory'
         assert (build / 'provider.txt').read_text() == expected + ';' + capability
+        if expected == 'BUNDLE':
+            assert (build / 'frei0r-inventory.h').is_file(), 'included selector must resolve its own metadata template'
         print('PASS', profile, requested, expected)
     incomplete = root / 'headers-only'
     (incomplete / 'include/frei0r').mkdir(parents=True)

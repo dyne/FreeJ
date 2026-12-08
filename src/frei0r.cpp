@@ -92,6 +92,7 @@ struct Freior::Module {
   std::vector<f0r_param_info_t> parameters;
   std::string plugin_name, plugin_author, plugin_explanation;
   std::vector<std::string> parameter_names, parameter_explanations;
+  std::string failure;
 
   Module(Frei0rCallbacks callbacks, const void *key) : abi(callbacks), identity(key) {}
   ~Module() {
@@ -114,23 +115,24 @@ struct Freior::Module {
   }
 
   bool start() {
+    auto reject = [&](const char *reason) { failure = reason; return false; };
     if (!abi.init || !abi.deinit || !abi.info || !abi.construct || !abi.destruct)
-      return false;
-    if (!abi.init()) return false;
+      return reject("required lifecycle callback is missing");
+    if (!abi.init()) return reject("plugin init returned failure");
     initialized = true;
     abi.info(&info);
     if (!info.name || !*info.name || info.frei0r_version != FREI0R_MAJOR_VERSION ||
         info.num_params < 0 || info.plugin_type < F0R_PLUGIN_TYPE_FILTER ||
         info.plugin_type > F0R_PLUGIN_TYPE_MIXER3 ||
         info.color_model < F0R_COLOR_MODEL_BGRA8888 || info.color_model > F0R_COLOR_MODEL_PACKED32)
-      return false;
+      return reject("invalid plugin name, ABI version, kind, color model or parameter count");
     bool mixer = info.plugin_type == F0R_PLUGIN_TYPE_MIXER2 || info.plugin_type == F0R_PLUGIN_TYPE_MIXER3;
-    if ((mixer && !abi.update2) || (!mixer && !abi.update)) return false;
+    if ((mixer && !abi.update2) || (!mixer && !abi.update)) return reject("required frame callback is missing");
     if (info.plugin_type == F0R_PLUGIN_TYPE_SOURCE && info.color_model == F0R_COLOR_MODEL_PACKED32) {
       warning("frei0r source %s has no defined channel order (PACKED32)", info.name);
-      return false;
+      return reject("source PACKED32 has no defined channel order");
     }
-    if (info.num_params && (!abi.parameter || !abi.set || !abi.get)) return false;
+    if (info.num_params && (!abi.parameter || !abi.set || !abi.get)) return reject("required parameter callback is missing");
     plugin_name = info.name;
     plugin_author = info.author ? info.author : "";
     plugin_explanation = info.explanation ? info.explanation : "";
@@ -143,7 +145,7 @@ struct Freior::Module {
     for (int i = 0; i < info.num_params; ++i) {
       auto &p = parameters[i];
       abi.parameter(&p, i);
-      if (!p.name || p.type < F0R_PARAM_BOOL || p.type > F0R_PARAM_STRING) return false;
+      if (!p.name || p.type < F0R_PARAM_BOOL || p.type > F0R_PARAM_STRING) return reject("invalid parameter name or type");
       if (p.type == F0R_PARAM_STRING)
         warning("frei0r string parameter unsupported: %s / %s", info.name, p.name);
       // frei0r.hpp rebuilds its global parameter strings when constructing
@@ -157,7 +159,7 @@ struct Freior::Module {
     return true;
   }
 
-  static Module *acquire(Catalog &loaded, const void *key, const Frei0rCallbacks &abi) {
+  static Module *acquire(Catalog &loaded, const void *key, const Frei0rCallbacks &abi, std::string *failure = nullptr) {
     auto found = loaded.entries.find(key);
     if (found != loaded.entries.end()) {
 #ifndef FREEJ_FREI0R_BUNDLED
@@ -167,7 +169,10 @@ struct Freior::Module {
       return found->second;
     }
     std::unique_ptr<Module> candidate(new Module(abi, key));
-    if (!candidate->start()) return nullptr;
+    if (!candidate->start()) {
+      if (failure) *failure = candidate->failure;
+      return nullptr;
+    }
     candidate->users = 1;
     loaded.entries.emplace(key, candidate.get());
     return candidate.release();
@@ -180,14 +185,17 @@ struct Freior::Module {
     return handle ? acquire(loaded, handle, directory_callbacks(handle)) : nullptr;
   }
 #else
-  static Module *open(const f0r_plugin_descriptor_t *d) {
-    if (!d->get_param_info || !d->set_param_value || !d->get_param_value) return nullptr;
+  static Module *open(const f0r_plugin_descriptor_t *d, std::string *failure) {
+    if (!d->get_param_info || !d->set_param_value || !d->get_param_value) {
+      *failure = "required bundle parameter callback is missing";
+      return nullptr;
+    }
     Frei0rCallbacks abi{d->init, d->deinit, d->get_plugin_info, d->get_param_info,
                         d->construct, d->destruct, d->set_param_value, d->get_param_value,
                         d->update, d->update2};
     Catalog &loaded = catalog();
     std::lock_guard<std::mutex> lock(loaded.mutex);
-    return acquire(loaded, d, abi);
+    return acquire(loaded, d, abi, failure);
   }
 #endif
 
@@ -220,7 +228,7 @@ int Freior::open(char *file) {
 
 #ifdef FREEJ_FREI0R_BUNDLED
 bool Freior::open_descriptor(const f0r_plugin_descriptor_t *descriptor) {
-  return !opened && finish_open(Module::open(descriptor));
+  return !opened && finish_open(Module::open(descriptor, &open_failure));
 }
 #endif
 
