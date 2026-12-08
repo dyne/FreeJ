@@ -1,12 +1,10 @@
 # Linux native CI
 
-The [build workflow](../.github/workflows/build.yml) runs the shared Linux amd64
-build, release policy tests and WebAssembly probe on pull requests, topic-branch
-pushes, tags, manual dispatch and nightly at 03:17 UTC on the default branch.
-The static musl build runs on releases, tags, manual dispatch and nightly.
-Pull request runs normally check the synthetic merge revision.
-Use a topic-branch push run when the check must identify the topic commit itself.
-Manual dispatch becomes available after the workflow reaches the default branch.
+The [build workflow](../.github/workflows/build.yml) runs the shared and static
+musl Linux amd64 builds, release policy tests and WebAssembly probe on pull
+requests, tag pushes, manual dispatch and nightly at 03:17 UTC on the default
+branch. On branch updates, the pull request event runs CI once against the
+synthetic merge revision. Use manual dispatch to test a branch directly.
 
 Website changes run the Pages workflow. Changes limited to project prose,
 manuals or issue templates skip native CI. Changes to the installer, editor
@@ -156,7 +154,7 @@ independent meter within 0.2 LU and 0.35 dB, respectively, on the line-up
 and intersample fixtures where applicable. The static test checks that an
 unsupported WebM preset fails before project load or output publication.
 
-The standard CTest suite on pull requests and topic-branch pushes excludes the
+The standard CTest suite on pull requests excludes the
 `nightly` label. Nightly runs, manual build dispatches, tag pushes and release
 builds run the full shared suite. Both shared suites include `edit-verify`, the
 installed runtime checks and the frei0r frame fixture.

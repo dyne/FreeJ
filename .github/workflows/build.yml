@@ -3,7 +3,7 @@ name: Linux native builds
 on:
   pull_request:
     # Keep in sync with the master push filter in version.yml.
-    paths-ignore: &non_code
+    paths-ignore:
       - 'docs/**'
       - '.github/workflows/website.yml'
       - '.github/ISSUE_TEMPLATE/**'
@@ -29,9 +29,7 @@ on:
       - 'doc/images/*.png'
       - 'tests/show-replay/*.md'
   push:
-    branches-ignore: [master]
     tags: ['**']
-    paths-ignore: *non_code
   schedule:
     - cron: '17 3 * * *'
   workflow_call:
@@ -231,7 +229,6 @@ jobs:
 
   musl:
     name: Linux amd64 musl source-built SpiderMonkey
-    if: inputs.version != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
