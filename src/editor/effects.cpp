@@ -283,7 +283,7 @@ Json plugin_inventory(const std::map<std::string,CatalogEntry> &registered,const
       {"seek_replay",operation(fr && kind!=1 && std::get<bool>(row["evaluation"].at("seek_replay_verified").value),
         "no verified repeatable frame-effect evaluation; see evaluation limitations")}};
     auto &mixer=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("mixer").value);
-    mixer["support_basis"]="native process_frames_at and saved sequence transitions/composites; JavaScript mixer calls are not implemented";
+    mixer["support_basis"]="native process_frames_at and saved sequence transitions/composites; JavaScript Picture operations use the same adapter";
     mixer["requires_geometry_validation"]=true;
     auto &saved_operation=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("saved_filter").value);
     if(fr && kind==0 && !std::get<bool>(row["evaluation"].at("saved_render_eligible").value))
@@ -366,6 +366,29 @@ double clip_control(const SequenceClip &c,const std::string &name,Rational t,dou
 }
 std::unique_ptr<FilterInstance> effect_instance(const Effect &effect,int width,int height) {
   return instance(effect.prototype,width,height);
+}
+Effect script_effect(const std::string &plugin,const Json &parameters,unsigned arity) {
+  auto installed=catalog();auto entry=installed.find(plugin);
+  if(entry==installed.end()) throw Error("unavailable_effect","/picture/plugin","unknown stable plugin ID: "+plugin);
+  Effect effect;effect.plugin=plugin;effect.prototype=entry->second.prototype;effect.descriptor=entry->second.description;
+  auto *native=dynamic_cast<Freior *>(effect.prototype.get());
+  if(!native || native->info.plugin_type==F0R_PLUGIN_TYPE_SOURCE || native->input_count()!=arity)
+    bad("/picture/inputs","wrong arity or kind for "+plugin);
+  script_parameters(effect,parameters);
+  return effect;
+}
+void script_parameters(Effect &effect,const Json &parameters) {
+  auto supplied=std::get_if<Json::Object>(&parameters.value);
+  if(!supplied) bad("/picture/parameters","expected pN parameter object");
+  const auto &descriptors=std::get<Json::Array>(effect.descriptor.at("parameters").value);
+  std::map<std::string,Automation> validated;
+  for(const auto &[id,value]:*supplied) {
+    auto found=std::find_if(descriptors.begin(),descriptors.end(),[&](const auto &d){return str(d.at("id"),"/picture")==id;});
+    if(found==descriptors.end()) bad("/picture/parameters/"+id,"unknown stable parameter ID");
+    typed(value,str(found->at("type"),"/picture"),"/picture/parameters/"+id);
+    validated.emplace(id,Automation{value,"hold",{}});
+  }
+  effect.parameters=std::move(validated);
 }
 void effect_parameters(const Effect &effect,FilterInstance &inst,Rational t) {
   apply_parameters(effect,inst,t);

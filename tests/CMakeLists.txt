@@ -183,6 +183,23 @@ set_tests_properties(edit-clock PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIV
 freej_engine_test(lifetime-test show-replay/lifetime-test.cpp)
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
+add_executable(picture-driver show-replay/picture-driver.cpp)
+target_include_directories(picture-driver PRIVATE "${PROJECT_SOURCE_DIR}/src/include")
+if(FREEJ_STRICT_STATIC)
+    freej_link_static_profile(picture-driver)
+else()
+    target_link_libraries(picture-driver PRIVATE libfreej)
+endif()
+add_test(NAME freej-script-picture COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-picture.py" "$<TARGET_FILE:freej>"
+    "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/picture.js" --driver "$<TARGET_FILE:picture-driver>"
+    --output "${PROJECT_BINARY_DIR}/tests/picture-evidence")
+set_tests_properties(freej-script-picture PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+add_test(NAME freej-script-recipes COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-recipes.py" "$<TARGET_FILE:freej>"
+    "${PROJECT_SOURCE_DIR}/scripts/javascript" --driver "$<TARGET_FILE:picture-driver>"
+    --output "${PROJECT_BINARY_DIR}/tests/recipe-evidence")
+set_tests_properties(freej-script-recipes PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 add_test(NAME freej-script-scene COMMAND freej-script-test scene)
 add_test(NAME freej-layer-formats COMMAND freej-script-test layer-formats
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/fixtures/legacy-layout/source.mkv")
