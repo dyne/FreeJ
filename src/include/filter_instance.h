@@ -30,6 +30,7 @@
 #include <factory.h>
 
 class Filter;
+struct Frei0rFrame;
 
 class FilterInstance : public Entry {
   friend class Filter;
@@ -44,10 +45,19 @@ class FilterInstance : public Entry {
   virtual uint32_t *process(float fps, uint32_t *inframe);
   // Timeline entry point; additive, without changing the existing vtable/layout.
   uint32_t *process_at(double seconds, uint32_t *inframe);
+  // Packed, top-first BGRA bytes with straight alpha. Inputs are borrowed for
+  // this call; output belongs to the instance until its next call or resize.
+  // Sources retain the generator API. Failure returns nullptr before dispatch.
+  uint32_t *process_frames_at(double seconds, const Frei0rFrame *inputs, size_t count);
   bool prepare_frame(unsigned width,unsigned height);
+  // Reset plugin history at the current geometry, preserving cached controls.
+  // Reproducible seeking must then replay every input/control tick from its
+  // stable origin; reset cannot reset process-global randomness in a plugin.
+  bool reset_frame();
 
   virtual bool set_parameter(int idx); ///< apply the parameter value
   bool set_parameter_value(int idx, void *value); ///< store and apply a typed parameter
+  bool set_parameter_value(int idx, Parameter::Type type, const void *value);
   virtual bool get_parameter(int idx); ///< get the parameter value
   virtual bool apply(Layer *lay);
 

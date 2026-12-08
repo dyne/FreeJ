@@ -1,5 +1,6 @@
 #include "render.h"
 #include "limiter.h"
+#include "frei0r_evaluation.h"
 #include <config.h>
 #include <filter_instance.h>
 #include <frei0r_freej.h>
@@ -51,12 +52,18 @@ std::string hash_file(const std::string &path) {
 void typed(const Json &v,const std::string &type,const std::string &f,double low=0,double high=1) {
   if(type=="number") {(void)real(v,f,low,high);return;}
   if(type=="boolean") {(void)boolean(v,f);return;}
+  if(type=="string") {
+    auto text=std::get_if<std::string>(&v.value);
+    if(!text || text->find('\0')!=std::string::npos || text->size()>1024*1024)
+      bad(f,"expected string without NUL, at most 1048576 UTF-8 bytes");
+    return;
+  }
   if(type=="color" || type=="position") {
     auto a=std::get_if<Json::Array>(&v.value);const std::size_t count=type=="color" ? 3:2;
     if(!a || a->size()!=count) bad(f,"expected normalized component array");
     for(auto &c:*a) (void)real(c,f,0,1);return;
   }
-  throw Error("unavailable_capability",f,"string parameters are unsupported by the native host adapter");
+  throw Error("unavailable_capability",f,"unknown native parameter type");
 }
 Automation automation(const Json &v,const std::string &type,const std::string &f,double low=0,double high=1) {
   fields(v,f,{"value","interpolation","keys"});Automation a;
@@ -89,18 +96,20 @@ Json read_parameter(FilterInstance &instance,int index) {
   auto p=instance.parameters.pick(index);
   if(!p || !instance.get_parameter(index)) return nullptr;
   if(p->type==Parameter::BOOL) return *static_cast<bool *>(p->get());
+  if(p->type==Parameter::STRING) return static_cast<char *>(p->get());
   auto values=static_cast<double *>(p->get());
   if(p->type==Parameter::NUMBER) return values[0];
   Json::Array out;for(int n=0;n<(p->type==Parameter::COLOR ? 3:2);++n) out.emplace_back(values[n]);return out;
 }
 void set_parameter(FilterInstance &instance,int index,const Json &v) {
   auto p=instance.parameters.pick(index);bool ok=false;
-  if(p->type==Parameter::BOOL) {bool b=std::get<bool>(v.value);ok=instance.set_parameter_value(index,&b);}
-  else if(p->type==Parameter::NUMBER) {double d=real(v,"/effects",0,1);ok=instance.set_parameter_value(index,&d);}
+  if(p->type==Parameter::BOOL) {bool b=std::get<bool>(v.value);ok=instance.set_parameter_value(index,p->type,&b);}
+  else if(p->type==Parameter::NUMBER) {double d=real(v,"/effects",0,1);ok=instance.set_parameter_value(index,p->type,&d);}
+  else if(p->type==Parameter::STRING) {ok=instance.set_parameter_value(index,p->type,std::get<std::string>(v.value).c_str());}
   else {
     double values[3]{};auto &a=std::get<Json::Array>(v.value);
     for(std::size_t n=0;n<a.size();++n) values[n]=real(a[n],"/effects",0,1);
-    ok=instance.set_parameter_value(index,values);
+    ok=instance.set_parameter_value(index,p->type,values);
   }
   if(!ok) throw Error("unavailable_capability","/effects","native parameter setter rejected a validated value");
   p->changed=false;
@@ -113,16 +122,26 @@ Json parameters(FilterInstance *instance,Freior &prototype) {
   Json::Array out;
   for(int n=0;n<prototype.info.num_params;++n) {
     auto &info=prototype.param_infos[n];auto type=Parameter::type_name(static_cast<Parameter::Type>(info.type));
-    bool supported=info.type!=F0R_PARAM_STRING;
+    bool supported=info.type>=F0R_PARAM_BOOL && info.type<=F0R_PARAM_STRING;
     out.emplace_back(Json::Object{{"id","p"+std::to_string(n+1)},{"index",n+1},{"display_name",info.name},{"type",type},
-      {"domain",supported ? Json(Json::Object{{"min",0},{"max",1},{"components",info.type==F0R_PARAM_COLOR ? 3:info.type==F0R_PARAM_POSITION ? 2:1}}) : Json()},
+      {"domain",info.type==F0R_PARAM_STRING ? Json(Json::Object{{"max_bytes",1048576},{"encoding","UTF-8"}}):
+        Json(Json::Object{{"min",0},{"max",1},{"components",info.type==F0R_PARAM_COLOR ? 3:info.type==F0R_PARAM_POSITION ? 2:1}})},
       {"default",instance && supported ? read_parameter(*instance,n+1):Json()},
       {"supported",supported},{"interpolation",info.type==F0R_PARAM_DOUBLE ? Json(Json::Array{"hold","linear","ease-in-out"}):Json(Json::Array{"hold"})},
-      {"unavailable_reason",supported ? Json():Json("native string ABI unsupported")}});
+      {"unavailable_reason",supported ? Json():Json("unknown native parameter type")}});
   }
   return out;
 }
 struct CatalogEntry {std::shared_ptr<Filter> prototype;Json description;};
+Json evaluation_policy(const std::string &identity) {
+#ifdef FREEJ_FREI0R_BUNDLED
+  static const Json binding=detail::evaluation_binding(Json::parse(freej_inventory_provenance),
+    Json::parse(freej_inventory_manifest),FREEJ_INVENTORY_ARCHIVE_SHA256);
+#else
+  static const Json binding;
+#endif
+  return detail::evaluation_policy(identity,binding);
+}
 std::map<std::string,CatalogEntry> catalog(std::map<std::string,std::string> *failures=nullptr) {
   std::map<std::string,CatalogEntry> out;
 #ifdef WITH_FREI0R
@@ -140,11 +159,19 @@ std::map<std::string,CatalogEntry> catalog(std::map<std::string,std::string> *fa
     // These dimensions/defaults have pixel oracles in the native fixtures.
     // Other bundled plugins may require larger geometry or expensive state.
 #ifdef FREEJ_FREI0R_BUNDLED
-    bool probe=identity=="brightness" || identity=="invert0r" || identity=="onecol0r";
+    auto evaluation=evaluation_policy(identity);
+    const bool reviewed=!evaluation.at("implementation_binding").null();
+    bool probe=identity=="brightness" || identity=="invert0r" || identity=="onecol0r" || identity=="colortap" ||
+               identity=="sleid0r_wipe-left" || identity=="RGB" || identity=="delay0r";
+    if(identity!="brightness" && identity!="invert0r" && identity!="onecol0r") probe=probe && reviewed;
+    unsigned probe_width=(identity=="colortap" || identity=="delay0r") ? 16:(identity=="sleid0r_wipe-left" || identity=="RGB") ? 32:8;
+    unsigned probe_height=probe_width==8 ? 8:16;
 #else
+    auto evaluation=evaluation_policy(identity);
     bool probe=true; // Preserve the established directory-provider contract.
+    unsigned probe_width=8,probe_height=8;
 #endif
-    auto defaults=probe ? instance(prototype,8,8):nullptr;
+    auto defaults=probe ? instance(prototype,probe_width,probe_height):nullptr;
     Json description=Json::Object{{"id",id},{"provider_id",provider},{"plugin_id",plugin_key},{"registration",identity},
       {"display_name",fr->info.name},{"author",fr->author()},{"description",fr->description()},
       {"plugin_type",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER ? "filter":fr->info.plugin_type==F0R_PLUGIN_TYPE_SOURCE ? "source":
@@ -152,10 +179,13 @@ std::map<std::string,CatalogEntry> catalog(std::map<std::string,std::string> *fa
       {"plugin_version",Json::Array{fr->info.major_version,fr->info.minor_version}}, {"build_sha256",build},
       // This is adapter/kind eligibility, not proof for every canvas size.
       // load_effects always constructs at the requested geometry below.
-      {"render_supported",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER && (!probe || bool(defaults))},
+      {"render_supported",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER && (!probe || bool(defaults)) &&
+        std::get<bool>(evaluation.at("saved_render_eligible").value)},
       {"render_support_basis","registered one-input filter; requested canvas must pass construction"},
       {"render_requires_geometry_validation",true},
-      {"default_geometry",defaults ? Json(Json::Object{{"width",8},{"height",8}}):Json()},{"parameters",parameters(defaults.get(),*fr)}};
+      {"evaluation",evaluation},
+      {"default_geometry",defaults ? Json(Json::Object{{"width",int(probe_width)},{"height",int(probe_height)}}):Json()},
+      {"parameters",parameters(defaults.get(),*fr)}};
     out.emplace(id,CatalogEntry{prototype,std::move(description)});
   }
 #ifdef FREEJ_FREI0R_BUNDLED
@@ -211,7 +241,7 @@ Json plugin_inventory(const std::map<std::string,CatalogEntry> &registered,const
         auto &info=fr->param_infos[p];auto control=std::get<Json::Object>(std::get<Json::Array>(legacy.at("parameters").value)[p].value);
         control["abi_index"]=p;control["abi_type"]=info.type;control["explanation"]=info.explanation;
         control["default_verified"]=!control.at("default").null();
-        control["default_unknown_reason"]=control.at("default").null() ? Json(info.type==F0R_PARAM_STRING ? "native string ABI unsupported":"no verified safe discovery geometry"):Json();
+        control["default_unknown_reason"]=control.at("default").null() ? Json("no verified safe discovery geometry"):Json();
         controls.emplace_back(std::move(control));
       }
       row["default_geometry"]=legacy.at("default_geometry");
@@ -236,6 +266,7 @@ Json plugin_inventory(const std::map<std::string,CatalogEntry> &registered,const
     row["kind"]=kind==0 ? "filter":kind==1 ? "source":kind==2 ? "mixer2":kind==3 ? "mixer3":"unknown";
     row["arity"]=kind==0 ? Json(1):kind==1 ? Json(0):kind==2 ? Json(2):kind==3 ? Json(3):Json();
     row["parameters"]=controls;
+    row["evaluation"]=evaluation_policy(d->id);
     row["geometry"]=Json::Object{{"operation","saved_filter"},{"min",8},{"max",2048},{"multiple",8},{"verified",!row["default_geometry"].null()},
       {"verification_reason",!fr ? Json("plugin not registered; geometry is unverified"):
         row["default_geometry"].null() ? Json("not constructed during discovery; validate at requested geometry"):Json()}};
@@ -244,7 +275,16 @@ Json plugin_inventory(const std::map<std::string,CatalogEntry> &registered,const
     row["operations"]=Json::Object{{"saved_filter",operation(saved_eligible,"saved edits require a registered one-input filter and any discovery probe must succeed")},
       {"live_filter",operation(fr && kind==0,"live filters support registered one-input filters only")},
       {"live_source",operation(fr && kind==1,"live generators support registered sources only")},
-      {"mixer",operation(false,"multi-input invocation is not implemented")}};
+      {"mixer",operation(fr && (kind==2 || kind==3),"native multi-input invocation requires a registered mixer2 or mixer3")},
+      {"saved_mixer",operation(false,"saved mixer placements are not implemented")},
+      {"seek_replay",operation(fr && kind!=1 && std::get<bool>(row["evaluation"].at("seek_replay_verified").value),
+        "no verified repeatable frame-effect evaluation; see evaluation limitations")}};
+    auto &mixer=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("mixer").value);
+    mixer["support_basis"]="native process_frames_at only; saved placements and JavaScript mixer calls are not implemented";
+    mixer["requires_geometry_validation"]=true;
+    auto &saved_operation=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("saved_filter").value);
+    if(fr && kind==0 && !std::get<bool>(row["evaluation"].at("saved_render_eligible").value))
+      saved_operation["failure_reason"]=row["evaluation"].at("limitation");
     auto &saved=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("saved_filter").value);
     saved["support_basis"]="native adapter kind and registration; requested canvas must pass construction";
     saved["requires_geometry_validation"]=true;
@@ -293,6 +333,10 @@ Json edit_capabilities() {
     {"dialogue_limiter",limiter_capability()},
     {"effect_scope","ordered post-composition filters after titles"},
     {"effect_geometry",Json::Object{{"min",8},{"max",2048},{"multiple",8}}},
+    {"frei0r_frame_adapter",Json::Object{{"input_format","packed top-first BGRA8888, straight alpha"},
+      {"output_ownership","instance-owned until next evaluation or resize"},{"input_ownership","borrowed; copied before dispatch"},
+      {"kinds",Json::Array{"filter","mixer2","mixer3"}},{"sources","legacy generator path"},
+      {"seeking","reset and replay from frame zero at the same cadence with the same inputs and controls; repeatability is reported per plugin"}}},
     {"clip_controls",Json::Object{{"opacity",Json::Object{{"min",0},{"max",1},{"default",1}}},
       {"x",Json::Object{{"min",-32768},{"max",32768},{"default",0}}},{"y",Json::Object{{"min",-32768},{"max",32768},{"default",0}}},
       {"scale",Json::Object{{"min",0.0625},{"max",16},{"default",1}}}}}};
@@ -327,7 +371,12 @@ void load_effects(Project &p) {
     auto entry=installed.find(effect.plugin);
     if(entry==installed.end()) throw Error("unavailable_effect",f+"/plugin","stable plugin ID is not installed");
     effect.prototype=entry->second.prototype;effect.descriptor=entry->second.description;
-    if(!std::get<bool>(effect.descriptor.at("render_supported").value)) throw Error("unavailable_capability",f+"/plugin","only constructible one-input filters are supported");
+    if(!std::get<bool>(effect.descriptor.at("render_supported").value)) {
+      auto &policy=effect.descriptor.at("evaluation");
+      auto reason=std::get<bool>(policy.at("saved_render_eligible").value) ? "only constructible one-input filters are supported":
+        std::get<std::string>(policy.at("limitation").value);
+      throw Error("unavailable_capability",f+"/plugin",reason);
+    }
     auto prepared=instance(effect.prototype,p.width,p.height);
     if(!prepared) throw Error("unavailable_capability",f+"/plugin","filter construction failed; canvas must be 8..2048 and a multiple of 8");
     auto actual=parameters(prepared.get(),*static_cast<Freior *>(effect.prototype.get()));
@@ -377,11 +426,10 @@ class EffectSource final : public freej_engine::CompositionSource {
     for(std::size_t n=0;n<p_.effects.size();++n) {
       const auto &effect=p_.effects[n];if(effect.bypass) continue;if(check) check();
       apply_parameters(effect,*instances_[n],r.begin);
-      bool rgba=static_cast<Freior *>(effect.prototype.get())->info.color_model==F0R_COLOR_MODEL_RGBA8888;
-      auto swap=[](std::uint32_t p){return (p&0xff00ff00)|((p&255)<<16)|((p>>16)&255);};
-      if(rgba) for(auto &pixel:out->pixels) pixel=swap(pixel);
-      auto pixels=instances_[n]->process_at(r.seconds(),out->pixels.data());
-      for(std::size_t i=0;i<out->pixels.size();++i) out->pixels[i]=rgba ? swap(pixels[i]):pixels[i];
+      const Frei0rFrame frame{out->pixels.data(),unsigned(width_),unsigned(height_)};
+      auto pixels=instances_[n]->process_frames_at(r.seconds(),&frame,1);
+      if(!pixels) throw Error("unavailable_capability","/effects","filter frame dispatch failed");
+      std::copy(pixels,pixels+out->pixels.size(),out->pixels.begin());
     }
     if (gain<Rational(1)) {
       // Fade the completed RGB raster, with the same half-up rounding as clip blends.

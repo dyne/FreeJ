@@ -3,12 +3,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef TEMPORAL
+#define TEMPORAL 0
+#endif
 
 struct effect {
   unsigned width, height;
   double enabled, amount;
   f0r_param_color_t color;
   f0r_param_position_t point;
+  char *text;
+  unsigned history;
 };
 
 static unsigned live, initialized;
@@ -59,6 +64,8 @@ f0r_instance_t f0r_construct(unsigned w, unsigned h) {
   fx->width = w;
   fx->height = h;
   fx->enabled = 0.75;
+  fx->text = strdup("default text");
+  if(!fx->text) { free(fx);return NULL; }
   /* Like frei0r.hpp, construction invalidates the borrowed metadata strings. */
   for (int i = 0; i < 5; ++i) strcpy(metadata_names[i], "retired");
   live++;
@@ -68,6 +75,7 @@ f0r_instance_t f0r_construct(unsigned w, unsigned h) {
 
 void f0r_destruct(f0r_instance_t instance) {
   if (!instance || !live--) abort();
+  free(((struct effect *)instance)->text);
   free(instance);
   event("destruct");
 }
@@ -87,6 +95,12 @@ void f0r_set_param_value(f0r_instance_t inst, f0r_param_t value, int i) {
     case 1: fx->amount = *(f0r_param_double *)value; break;
     case 2: fx->color = *(f0r_param_color_t *)value; break;
     case 3: fx->point = *(f0r_param_position_t *)value; break;
+    case 4: {
+      char *copy=strdup(*(char **)value);
+      if(!copy) abort();
+      free(fx->text);fx->text=copy;
+      break;
+    }
     default: abort();
   }
 }
@@ -98,6 +112,7 @@ void f0r_get_param_value(f0r_instance_t inst, f0r_param_t value, int i) {
     case 1: *(f0r_param_double *)value = fx->amount; break;
     case 2: *(f0r_param_color_t *)value = fx->color; break;
     case 3: *(f0r_param_position_t *)value = fx->point; break;
+    case 4: *(char **)value = fx->text; break;
     default: abort();
   }
 }
@@ -106,6 +121,12 @@ void f0r_update(f0r_instance_t inst, double time, const uint32_t *input, uint32_
   struct effect *fx = inst;
   if ((uintptr_t)input % 16 || (uintptr_t)output % 16 ||
       (!!input != (KIND == F0R_PLUGIN_TYPE_FILTER))) abort();
+  if(TEMPORAL) {
+    fx->history+=(unsigned)(fx->amount*100+0.5)+(unsigned)strlen(fx->text)+1;
+    for(unsigned i=0;i<fx->width*fx->height;++i)
+      output[i]=(input[i]&UINT32_C(0xff000000))|(fx->history&255)*UINT32_C(0x00010101);
+    return;
+  }
 #ifdef EDITOR_PARAMETERS
   memcpy(output, input, fx->width * fx->height * 4);
   unsigned char *p = (unsigned char *)output;
@@ -117,6 +138,7 @@ void f0r_update(f0r_instance_t inst, double time, const uint32_t *input, uint32_
   p[5] = (unsigned char)(fx->point.y * 255 + 0.5);
   p[6] = (unsigned char)(time * 255 + 0.5);
   p[7] = 255;
+  p[8] = (unsigned char)strlen(fx->text);
 #else
   for (unsigned i = 0; i < fx->width * fx->height; ++i)
     output[i] = input ? input[i] : UINT32_C(0xef563412);
@@ -127,5 +149,22 @@ void f0r_update(f0r_instance_t inst, double time, const uint32_t *input, uint32_
 }
 
 void f0r_update2(f0r_instance_t inst, double time, const uint32_t *a,
-                 const uint32_t *b, const uint32_t *c, uint32_t *out) { abort(); }
+                 const uint32_t *b, const uint32_t *c, uint32_t *out) {
+  struct effect *fx = inst;
+  if (!a || !b || (!!c != (KIND == F0R_PLUGIN_TYPE_MIXER3)) ||
+      (uintptr_t)a % 16 || (uintptr_t)b % 16 || (uintptr_t)c % 16 ||
+      (uintptr_t)out % 16 || out == a || out == b || out == c ||
+      (KIND != F0R_PLUGIN_TYPE_MIXER2 && KIND != F0R_PLUGIN_TYPE_MIXER3)) abort();
+  for (unsigned i = 0; i < fx->width * fx->height; ++i) {
+    const unsigned char *x = (const unsigned char *)(a+i);
+    const unsigned char *y = (const unsigned char *)(b+i);
+    const unsigned char *z = (const unsigned char *)((c ? c : b)+i);
+    unsigned char *o = (unsigned char *)(out+i);
+    o[0] = x[0]; o[1] = y[1]; o[2] = z[2]; o[3] = x[3];
+  }
+  memcpy(out + fx->width * fx->height - 2, &time, sizeof(time));
+  /* A hostile plugin must only damage the host's private input copy. */
+  ((uint32_t *)a)[0] = 0;
+  event("update2");
+}
 

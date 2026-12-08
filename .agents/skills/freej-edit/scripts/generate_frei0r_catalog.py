@@ -63,6 +63,14 @@ def validate(capabilities, producer, tags):
         if row['registered']:
             if [p['id'] for p in row['parameters']] != [p['id'] for p in legacy[row['id']]['parameters']]:
                 raise ValueError('host control mismatch: ' + row['canonical_id'])
+            for control, host_control in zip(row['parameters'], legacy[row['id']]['parameters']):
+                for key in ['type', 'supported', 'interpolation', 'domain', 'default']:
+                    if control[key] != host_control[key]:
+                        raise ValueError('host control support drift: ' + row['canonical_id'] + '/' + control['id'] + '/' + key)
+            if row['operations']['saved_filter']['supported'] != legacy[row['id']]['render_supported']:
+                raise ValueError('saved filter support drift: ' + row['canonical_id'])
+            if row['operations']['mixer']['supported'] != (row['kind'] in ['mixer2', 'mixer3']):
+                raise ValueError('native mixer support drift: ' + row['canonical_id'])
     if producer is not None:
         expected = {row['id']: row for row in producer['plugins']}
         if len(expected) != len(producer['plugins']):
@@ -132,8 +140,10 @@ def generate(capabilities, producer, tags):
     bundle = inventory['bundle']
     revision = ((bundle or {}).get('provenance') or {}).get('source', {}).get('revision', 'unknown')
     preface = [f"Executable SHA-256: `{identity['executable_sha256']}`. Profile: `{identity['profile']}`. Bundle revision: `{revision}`.",
-        '', 'Membership and execution support are separate. Embedded mixers are listed for discovery; multi-input invocation is unavailable in this build. String controls remain unsupported.',
+        '', 'Membership and execution support are separate. The native frame adapter executes filters and ordered two/three-input mixers. Sources retain the generator path. Saved mixer placements and JavaScript mixer calls are unavailable.',
+        'Registered typed controls include owned strings. Boolean, string, color and position keys use hold; doubles can interpolate. Per-plugin operation flags and control limits below are authoritative.',
         'Filter support is structural: validate a saved project at its requested canvas before rendering. Discovery probes defaults only at explicitly verified geometry; unknown defaults are not zero.',
+        'Seeking reconstructs the instance and replays inputs and automated controls from frame zero at the same output cadence. Reset preserves cached controls; unknown state/determinism remains unverified. Known process-global or wall-clock randomness cannot be reproduced by instance reset.',
         '', 'Browsing categories and progress aliases are authored use tags. Names, inputs, controls, callbacks, defaults and support flags come from the executable ABI inventory. A progress alias does not define endpoint or direction behavior.', '']
     index = ['# Embedded frei0r index', '', *preface,
         '[Detailed reference](frei0r-reference.md) · [Machine inventory](frei0r-inventory.json)', '',
@@ -157,6 +167,18 @@ def generate(capabilities, producer, tags):
                 f"Registered: {'yes' if row['registered'] else 'no: ' + cell(row['registration_failure'])}.", '']
             if row.get('metadata_unavailable_reason'):
                 detail += ['Metadata unavailable: ' + cell(row['metadata_unavailable_reason']) + '.', '']
+            evaluation = row.get('evaluation')
+            if evaluation:
+                detail += [f"Evaluation state: `{evaluation['state']}`. Repeatability: `{evaluation['repeatability']}`.",
+                           cell(evaluation['reset']) + '.', cell(evaluation['seek']) + '.',
+                           'Limitation: ' + cell(evaluation['limitation']) + '.' if evaluation['limitation'] else
+                           'Verified repeatability applies to this pinned implementation and the tested controls and geometry.', '']
+                binding=evaluation.get('implementation_binding')
+                if binding:
+                    detail += [f"Classification bound to source `{binding['source_revision']}` (archive SHA-256 `{binding['source_sha256']}`), "
+                               f"target `{binding['target']}`, profile `{binding['profile']}`, and embedded library SHA-256 `{binding['archive_sha256']}`.", '']
+                else:
+                    detail += ['No reviewed portable implementation binding; matching IDs do not establish repeatability.', '']
             if row['canonical_id'] in authored:
                 tag = authored[row['canonical_id']]
                 detail += [f"Authored use tag: {tag['group']}." + (f" Progress alias: `{tag['progress_control']}`; endpoint behavior is not verified here." if 'progress_control' in tag else ''), '']

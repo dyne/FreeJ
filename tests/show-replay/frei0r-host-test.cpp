@@ -8,6 +8,7 @@
 #include <frei0r/bundle.h>
 extern "C" const f0r_plugin_descriptor_t freej_fixture_descriptor;
 extern "C" int freej_fixture_kind;
+extern "C" int freej_fixture_temporal;
 #endif
 #include <array>
 #include <cmath>
@@ -15,8 +16,11 @@ extern "C" int freej_fixture_kind;
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <atomic>
 
 struct PluggerTestAccess {
 #ifdef FREEJ_FREI0R_BUNDLED
@@ -58,6 +62,15 @@ void parameters(FilterInstance &instance, GeneratorLayer *layer = nullptr) {
   }
   auto *toggle = instance.parameters.pick(1);
   require(instance.get_parameter(1) && *static_cast<bool *>(toggle->get()), "ABI boolean threshold");
+  require(instance.get_parameter(2) && *static_cast<double *>(instance.parameters.pick(2)->get())==0 &&
+          instance.get_parameter(3) && static_cast<double *>(instance.parameters.pick(3)->get())[2]==0 &&
+          instance.get_parameter(4) && static_cast<double *>(instance.parameters.pick(4)->get())[1]==0 &&
+          instance.get_parameter(5) && std::string(static_cast<char *>(instance.parameters.pick(5)->get()))=="default text", "verified typed defaults");
+  char *provider_text=const_cast<char *>("provider replacement");
+  prototype->f0r_set_param_value(instance.core,&provider_text,4);
+  require(std::string(static_cast<char *>(instance.parameters.pick(5)->get()))=="default text" &&
+          instance.get_parameter(5) && std::string(static_cast<char *>(instance.parameters.pick(5)->get()))==provider_text,
+          "getter retained provider-owned string storage");
   for (int step = 0; step < 64; ++step) {
     bool enabled = step % 2;
     double n = step / 64.0;
@@ -80,10 +93,131 @@ void parameters(FilterInstance &instance, GeneratorLayer *layer = nullptr) {
       require(std::memcmp(param->get(), values[idx-1], sizes[idx-1]) == 0, "round trip");
     }
   }
-  char text[] = "unchanged";
-  require(!instance.set_parameter_value(5, text) && !instance.get_parameter(5), "unsupported string");
+  for(const std::string text:{std::string("replacement"),std::string("Grüße €"),std::string(8192,'x'),std::string()}) {
+    auto owned=text;
+    require(instance.set_parameter_value(5,Parameter::STRING,owned.c_str()), "owned string setter");
+    std::fill(owned.begin(),owned.end(),'!');
+    require(instance.get_parameter(5) && std::string(static_cast<char *>(instance.parameters.pick(5)->get()))==text,
+            "string replacement, empty value or borrowed caller storage");
+  }
+  double invalid=std::numeric_limits<double>::quiet_NaN(),out_of_range=1.1;
+  double invalid_color[]={0,0,invalid},invalid_point[]={0,2};
+  require(!instance.set_parameter_value(1,Parameter::NUMBER,&out_of_range) &&
+          !instance.set_parameter_value(2,Parameter::NUMBER,&invalid) &&
+          !instance.set_parameter_value(3,Parameter::COLOR,invalid_color) &&
+          !instance.set_parameter_value(4,Parameter::POSITION,invalid_point), "checked native parameter types/domains");
+  auto *text=instance.parameters.pick(5);
+  const std::string too_large(1024*1024+1,'x');
+  require(!instance.set_parameter_value(5,Parameter::STRING,too_large.c_str()), "string limit unchecked");
+  auto setter=text->filter_set_f;auto getter=text->filter_get_f;
+  text->filter_set_f=nullptr;text->filter_get_f=nullptr;
+  require(!instance.set_parameter_value(5,Parameter::STRING,"missing") && !instance.get_parameter(5), "missing parameter callbacks");
+  text->filter_set_f=setter;text->filter_get_f=getter;
   require(!instance.get_parameter(0) && !instance.set_parameter(6), "one-based index bounds");
-  if (layer) require(!layer->set_parameter(5), "unsupported generator string");
+  if (layer) require(text->set(const_cast<char *>("source string")) && layer->set_parameter(5), "generator string ABI");
+}
+
+void temporal_replay(const std::shared_ptr<Filter> &prototype) {
+  std::unique_ptr<FilterInstance> linear(prototype->new_instance()),seek(prototype->new_instance());
+  require(linear && seek,"temporal instances");
+  double early=0.25;
+  require(!seek->set_parameter_value(2,Parameter::NUMBER,&early) && !seek->get_parameter(2) &&
+          seek->set_parameter_value(2,&early), "legacy pending/checked constructed controls");
+  require(linear->prepare_frame(16,8) && seek->prepare_frame(16,8) && seek->get_parameter(2) &&
+          *static_cast<double *>(seek->parameters.pick(2)->get())==early, "pending control lost at first construction");
+  require(linear->get_parameter(5) && std::string(static_cast<char *>(linear->parameters.pick(5)->get()))=="default text", "verified string default");
+  std::array<uint32_t,128> input;input.fill(0x71123456);
+  const Frei0rFrame frame{input.data(),16,8};
+  auto tick=[&](FilterInstance &inst,int n) {
+    double amount=n/8.0;
+    const char *text=n<2 ? "a":"longer";
+    require(inst.set_parameter_value(2,Parameter::NUMBER,&amount) &&
+            inst.set_parameter_value(5,Parameter::STRING,text), "temporal controls");
+    auto *output=inst.process_frames_at(n/25.0,&frame,1);
+    require(output,"temporal dispatch");return output[0];
+  };
+  std::array<uint32_t,5> expected;
+  for(int n=0;n<5;++n) expected[n]=tick(*linear,n);
+  require(tick(*seek,4)!=expected[4], "temporal fixture has no history dependence");
+  for(int target:{3,1,4,0}) {
+    require(seek->reset_frame(), "explicit temporal reset");
+    for(int n=0;n<=target;++n) require(tick(*seek,n)==expected[n], "reset/replay differs from linear play");
+  }
+  double selected=0.625;const std::string owned(4096,'z');
+  bool enabled=false;double color[]={0.125,0.25,0.875},point[]={0.25,0.75};
+  require(seek->set_parameter_value(2,Parameter::NUMBER,&selected) &&
+          seek->set_parameter_value(5,Parameter::STRING,owned.c_str()) &&
+          seek->set_parameter_value(1,Parameter::BOOL,&enabled) &&
+          seek->set_parameter_value(3,Parameter::COLOR,color) &&
+          seek->set_parameter_value(4,Parameter::POSITION,point), "selected controls before resize");
+  auto selected_controls=[&] {
+    for(int i=1;i<=5;++i) if(!seek->get_parameter(i)) return false;
+    return *static_cast<bool *>(seek->parameters.pick(1)->get())==enabled &&
+      *static_cast<double *>(seek->parameters.pick(2)->get())==selected &&
+      !std::memcmp(seek->parameters.pick(3)->get(),color,sizeof(color)) &&
+      !std::memcmp(seek->parameters.pick(4)->get(),point,sizeof(point)) &&
+      std::string(static_cast<char *>(seek->parameters.pick(5)->get()))==owned;
+  };
+  require(seek->prepare_frame(32,16) && selected_controls(), "resize lost selected controls");
+  require(seek->reset_frame() && selected_controls(), "reset lost selected controls");
+  require(linear->get_parameter(5) && std::string(static_cast<char *>(linear->parameters.pick(5)->get()))=="longer", "cross-instance string ownership");
+}
+
+void fixture_mixer(const std::shared_ptr<Filter> &prototype) {
+  auto *native = static_cast<Freior *>(prototype.get());
+  const auto count = native->input_count();
+  require(count == 2 || count == 3, "mixer arity");
+  Input layer;
+  require(layer.init(16, 8, 32) && !prototype->apply(&layer), "mixer admitted as unary filter");
+  std::unique_ptr<FilterInstance> first(prototype->new_instance()), second(prototype->new_instance());
+  require(first && second && first->prepare_frame(16,8) && second->prepare_frame(16,8), "mixer instances");
+  // Deliberately offset all caller rasters from the ABI's alignment boundary.
+  alignas(16) std::array<uint32_t,129> a,b,c;
+  a.fill(0x71123456); b.fill(0xa9789abc); c.fill(0xe2def012);
+  const auto saved_a=a,saved_b=b,saved_c=c;
+  Frei0rFrame frames[] = {{a.data()+1,16,8},{b.data()+1,16,8},{c.data()+1,16,8}};
+  FilterInstance unprepared(prototype.get());
+  require(!unprepared.process_frames_at(0,frames,count), "unconstructed mixer dispatched");
+  require(!first->process_frames_at(0,frames,count-1) &&
+          !first->process_frames_at(0,frames,count+1) &&
+          !first->process_frames_at(0,nullptr,count), "wrong mixer arity dispatched");
+  frames[0].width=8;
+  require(!first->process_frames_at(0,frames,count), "wrong mixer geometry dispatched");
+  frames[0].width=16;
+  frames[1].pixels=nullptr;
+  require(!first->process_frames_at(0,frames,count), "null mixer input dispatched");
+  frames[1].pixels=b.data()+1;
+  require(!first->process_frames_at(std::numeric_limits<double>::quiet_NaN(),frames,count), "invalid time dispatched");
+  constexpr double seconds=0.123456789012345;
+  auto *output=first->process_frames_at(seconds,frames,count);
+  const bool rgba=native->info.color_model==F0R_COLOR_MODEL_RGBA8888;
+  const uint32_t expected=rgba ? (count==3 ? 0x71129a12 : 0x71129abc) :
+                                 (count==3 ? 0x71de9a56 : 0x71789a56);
+  require(output && output!=frames[0].pixels && output[0]==expected && output[125]==expected,
+          "ordered RGBA mixer channels and straight alpha");
+  double actual;
+  std::memcpy(&actual,output+126,sizeof(actual));
+  // The fixture writes timestamp bytes in ABI RGBA order. Undo canonical conversion.
+  auto *bytes=reinterpret_cast<unsigned char *>(&actual);
+  if(rgba) { std::swap(bytes[0],bytes[2]); std::swap(bytes[4],bytes[6]); }
+  require(actual==seconds, "mixer seconds precision");
+  require(a==saved_a && b==saved_b && c==saved_c, "mixer mutated borrowed input");
+  std::swap(frames[0],frames[1]);
+  auto *other=second->process_frames_at(1.25,frames,count);
+  require(other && other!=output && other[0]!=(output[0]), "swapped mixer inputs or instance output isolation");
+  bool first_ok=true,second_ok=true;
+  auto concurrent=[&](FilterInstance &instance,bool &ok) {
+    for(unsigned i=0;i<8;++i) ok=bool(instance.process_frames_at(i/8.0,frames,count)) && ok;
+  };
+  std::thread one(concurrent,std::ref(*first),std::ref(first_ok));
+  std::thread two(concurrent,std::ref(*second),std::ref(second_ok));
+  one.join(); two.join();
+  require(first_ok && second_ok && a==saved_a && b==saved_b && c==saved_c, "concurrent mixer instances");
+  require(!first->prepare_frame(7,8) && first->process_frames_at(seconds,frames,count), "invalid resize destroyed instance");
+  require(first->prepare_frame(8,16), "mixer resize");
+  require(!first->process_frames_at(seconds,frames,count), "old geometry dispatched after resize");
+  for(auto &frame:frames) { frame.width=8; frame.height=16; }
+  require(first->process_frames_at(seconds,frames,count), "resized mixer dispatch");
 }
 
 void real_effects(Context &context, Input &input) {
@@ -151,6 +285,128 @@ void write_frames(const char *path) {
 }
 
 #ifdef FREEJ_FREI0R_BUNDLED
+void bundled_controls() {
+  Context env;
+  const auto entries=env.plugger.catalog();
+  auto prototype=[&](const char *id) {
+    auto found=std::find_if(entries.begin(),entries.end(),[&](const auto &row){return row.first==id;});
+    require(found!=entries.end(),"shipping control fixture missing");return found->second;
+  };
+  auto color=prototype("colortap");
+  std::unique_ptr<FilterInstance> host(color->new_instance()),other(color->new_instance());
+  require(host && other && host->prepare_frame(16,16) && other->prepare_frame(16,16),"real string instances");
+  std::string selected="sepia";
+  require(host->set_parameter_value(1,Parameter::STRING,selected.c_str()),"real string setter");
+  selected="overwritten caller";
+  require(host->get_parameter(1) && std::string(static_cast<char *>(host->parameters.pick(1)->get()))=="sepia" &&
+          other->get_parameter(1) && std::string(static_cast<char *>(other->parameters.pick(1)->get()))=="esses", "real string ownership/defaults");
+  auto descriptor=f0r_bundle_plugin_by_id("colortap");
+  auto direct=descriptor->construct(16,16);
+  require(direct,"direct string instance");
+  char *text=const_cast<char *>("sepia");descriptor->set_param_value(direct,&text,0);
+  alignas(16) std::array<uint32_t,256> input,abi,expected;
+  input.fill(0x71123456);abi=input;
+  auto swap=[](uint32_t p){return (p&0xff00ff00u)|((p&255)<<16)|((p>>16)&255);};
+  const bool rgba=static_cast<Freior *>(color.get())->info.color_model==F0R_COLOR_MODEL_RGBA8888;
+  if(rgba) for(auto &pixel:abi) pixel=swap(pixel);
+  descriptor->update(direct,0.25,abi.data(),expected.data());
+  if(rgba) for(auto &pixel:expected) pixel=swap(pixel);
+  const Frei0rFrame frame{input.data(),16,16};
+  auto pixels=host->process_frames_at(0.25,&frame,1);
+  require(pixels && std::equal(expected.begin(),expected.end(),pixels),"real string descriptor parity");
+  descriptor->destruct(direct);
+  require(host->prepare_frame(32,16) && host->get_parameter(1) &&
+          std::string(static_cast<char *>(host->parameters.pick(1)->get()))=="sepia" &&
+          host->reset_frame() && host->get_parameter(1) &&
+          std::string(static_cast<char *>(host->parameters.pick(1)->get()))=="sepia", "real string lost on resize/reset");
+  auto delay=prototype("delay0r");
+  std::unique_ptr<FilterInstance> linear(delay->new_instance()),seek(delay->new_instance());
+  require(linear && seek && linear->prepare_frame(16,16) && seek->prepare_frame(16,16),"real temporal instances");
+  double amount=0.075;
+  require(linear->set_parameter_value(1,Parameter::NUMBER,&amount) && seek->set_parameter_value(1,Parameter::NUMBER,&amount), "real delay control");
+  auto tick=[&](FilterInstance &inst,int n) {
+    input.fill(0x71000000u+unsigned(n)*0x00112345u);
+    auto *out=inst.process_frames_at(n/25.0,&frame,1);require(out,"real temporal dispatch");return out[0];
+  };
+  std::array<uint32_t,5> frames;
+  for(int n=0;n<5;++n) frames[n]=tick(*linear,n);
+  require(tick(*seek,4)!=frames[4],"real delay fixture did not depend on history");
+  for(int target:{3,1,4,0}) {
+    require(seek->reset_frame() && seek->get_parameter(1) &&
+            *static_cast<double *>(seek->parameters.pick(1)->get())==amount,"real delay reset lost control");
+    for(int n=0;n<=target;++n) require(tick(*seek,n)==frames[n],"real delay reset/replay differs from linear play");
+  }
+  // frei0r.hpp replaces its global parameter table in each constructor. Keep
+  // an existing instance's controls active while other instances are created.
+  std::atomic<bool> go{false},ok{true};
+  std::thread constructing([&] {
+    while(!go.load()) std::this_thread::yield();
+    for(unsigned n=0;n<3000 && ok.load();++n) {
+      std::unique_ptr<FilterInstance> current(delay->new_instance());
+      if(!current || !current->prepare_frame(16,16)) ok=false;
+    }
+  });
+  std::thread controlling([&] {
+    while(!go.load()) std::this_thread::yield();
+    for(unsigned n=0;n<50000 && ok.load();++n) {
+      double value=(n%8)/8.0;
+      if(!linear->set_parameter_value(1,Parameter::NUMBER,&value) || !linear->get_parameter(1) ||
+          *static_cast<double *>(linear->parameters.pick(1)->get())!=value) ok=false;
+    }
+  });
+  go=true;constructing.join();controlling.join();
+  require(ok,"real C++ plugin construction/control concurrency");
+  std::puts("colortap: owned string/defaults, resize/reset and exact descriptor frame parity; delay0r: 4 seeks match linear replay from origin");
+  std::puts("delay0r: 3000 constructions overlap 50000 existing-instance control round trips; both threads settled");
+}
+
+void bundled_mixers() {
+  Context env;
+  const auto mixers=env.plugger.mixers();
+  for (const char *id : {"sleid0r_wipe-left","RGB"}) {
+    const auto *descriptor=f0r_bundle_plugin_by_id(id);
+    require(descriptor, "shipping mixer descriptor missing");
+    auto found=std::find_if(mixers.begin(),mixers.end(),[&](const auto &row){return row.first==id;});
+    require(found!=mixers.end(), "shipping mixer registration missing");
+    auto *prototype=static_cast<Freior *>(found->second.get());
+    const auto count=prototype->input_count();
+    require(count==2 || count==3, "shipping mixer kind");
+    std::unique_ptr<FilterInstance> host(prototype->new_instance());
+    require(host && host->prepare_frame(32,16), "shipping mixer instance");
+    auto direct=descriptor->construct(32,16);
+    require(direct, "direct shipping mixer instance");
+    alignas(16) std::array<uint32_t,512> a,b,c,expected;
+    a.fill(0x71123456); b.fill(0xa9789abc); c.fill(0xe2def012);
+    const auto saved_a=a,saved_b=b,saved_c=c;
+    auto swap=[](uint32_t p){return (p&0xff00ff00u)|((p&255)<<16)|((p>>16)&255);};
+    const bool rgba=prototype->info.color_model==F0R_COLOR_MODEL_RGBA8888;
+    for (double position : {0.0,0.25,0.5,1.0}) {
+      if(count==2) {
+        require(host->set_parameter_value(1,&position), "wipe control");
+        descriptor->set_param_value(direct,&position,0);
+      }
+      for (bool reverse : {false,true}) {
+        alignas(16) std::array<uint32_t,512> x=reverse ? b:a, y=reverse ? a:b, z=c;
+        if(rgba) for(auto *frame:{&x,&y,&z}) for(auto &pixel:*frame) pixel=swap(pixel);
+        descriptor->update2(direct,0.123456789012345,x.data(),y.data(),count==3 ? z.data():nullptr,expected.data());
+        if(rgba) for(auto &pixel:expected) pixel=swap(pixel);
+        Frei0rFrame frames[]={{reverse ? b.data():a.data(),32,16},
+                             {reverse ? a.data():b.data(),32,16},{c.data(),32,16}};
+        auto *output=host->process_frames_at(0.123456789012345,frames,count);
+        require(output && std::equal(expected.begin(),expected.end(),output), "host differs from direct shipping descriptor");
+        if(count==2 && position==0.5) {
+          require(output[0]==(reverse ? saved_b[0]:saved_a[0]) &&
+                  output[31]==(reverse ? saved_a[31]:saved_b[31]), "wipe spatial direction or alpha");
+        }
+        if(count==3 && !reverse) require(output[0]==0xff349aa0, "RGB mixer channel order");
+      }
+    }
+    require(a==saved_a && b==saved_b && c==saved_c, "shipping mixer mutated input");
+    descriptor->destruct(direct);
+    std::printf("%s: 8 exact full-frame descriptor comparisons, channels, alpha and ordered inputs\n",id);
+  }
+}
+
 void check_builtin() {
   char trace[] = "frei0r-static-trace-XXXXXX";
   int fd = mkstemp(trace);
@@ -183,10 +439,16 @@ void check_builtin() {
     require(!bind(&bad), "failed init");
     bad = fixture; bad.update = nullptr;
     require(!bind(&bad), "missing single-input update");
+    bad = fixture; bad.update2 = nullptr;
     freej_fixture_kind = F0R_PLUGIN_TYPE_MIXER3;
-    require(!bind(&fixture) && !env.filters.search("Embedded clock"), "mixer routed");
-    freej_fixture_kind = F0R_PLUGIN_TYPE_FILTER;
+    require(!bind(&bad), "missing mixer update2");
+    require(bind(&fixture) && !env.filters.search("Embedded clock") && !env.generators.search("Embedded clock"), "mixer routed");
+    auto mixers=env.plugger.mixers();
+    auto found=std::find_if(mixers.begin(),mixers.end(),[](const auto &row){return row.first=="test-clock";});
+    require(found!=mixers.end(), "separate mixer registration");
+    fixture_mixer(found->second);
   }
+  freej_fixture_kind = F0R_PLUGIN_TYPE_FILTER;
   {
     std::unique_ptr<Context> env(new Context);
     require(PluggerTestAccess::bind(*env, &fixture) && !PluggerTestAccess::bind(*env, &fixture),
@@ -231,16 +493,26 @@ void check_builtin() {
     source.close();
     require(!source.parameters && source.open("Embedded clock"), "static source parameter alias");
   }
+  {
+    freej_fixture_kind=F0R_PLUGIN_TYPE_FILTER;
+    freej_fixture_temporal=1;
+    Context env;
+    require(PluggerTestAccess::bind(env,&fixture), "static temporal registration");
+    for(auto &row:env.plugger.catalog()) if(row.first=="test-clock") temporal_replay(row.second);
+  }
+  freej_fixture_temporal=0;
   std::ifstream events(trace);
   std::string row;
-  unsigned init = 0, deinit = 0, construct = 0, destruct = 0;
+  unsigned init = 0, deinit = 0, construct = 0, destruct = 0, dispatch = 0;
   while (std::getline(events, row)) {
     init += row == "bound init"; deinit += row == "bound deinit";
     construct += row == "bound construct"; destruct += row == "bound destruct";
+    dispatch += row == "bound update2";
   }
-  require(init == 4 && deinit == init && construct == 4 && destruct == construct, "static lifecycle counts");
+  require(init == 6 && deinit == init && construct == 15 && destruct == construct, "static lifecycle counts");
+  require(dispatch == 20, "invalid mixer invocation reached callback");
   unlink(trace);
-  std::puts("embedded descriptors: malformed, failed init/construct, mixer, 512 parameter round trips, 4 instance pairs");
+  std::puts("embedded descriptors: typed defaults/strings, reset/replay, resize controls, 15 balanced constructions and 20 mixer dispatches");
 }
 #else
 void check(bool real) {
@@ -254,6 +526,21 @@ void check(bool real) {
   auto *prototype = context->filters.search("Clock filter");
   require(prototype && std::string(prototype->description()) == "filter", "user-directory name precedence");
   require(!context->filters.search("Clock mixer") && !context->generators.search("Clock mixer"), "mixer routed");
+  unsigned mixers=0;
+  std::unique_ptr<FilterInstance> retired_mixer;
+  for (auto &row:context->plugger.mixers()) if (std::string(row.second->name)=="Clock mixer") {
+    fixture_mixer(row.second); ++mixers;
+    if(static_cast<Freior *>(row.second.get())->input_count()==3) {
+      retired_mixer.reset(row.second->new_instance());
+      require(retired_mixer && retired_mixer->prepare_frame(16,8), "retained mixer instance");
+    }
+  }
+  require(mixers==4, "all mixer kinds and pixel models retained");
+  unsigned temporal=0;
+  for(auto &row:context->plugger.catalog()) if(std::string(row.second->name)=="Temporal fixture") {
+    temporal_replay(row.second);++temporal;
+  }
+  require(temporal==1,"directory temporal fixture missing");
   require(!context->generators.search("Packed source"), "undefined source byte order admitted");
   require(!context->filters.search("Failed") && !context->filters.search("Missing"), "invalid plugin admitted");
   auto *native = static_cast<Freior *>(prototype);
@@ -273,12 +560,20 @@ void check(bool real) {
   auto *out = static_cast<uint32_t *>(input.do_filters(pixels.data() + 1));
   expect_timestamp(out, 37.0);
   require(out[0] == 3700 && std::equal(out+4, out+128, pixels.begin()+5), "filter time/alignment/pixels");
+  const Frei0rFrame canonical_frame{pixels.data()+1,16,8};
+  const auto saved_pixels=pixels;
+  auto *canonical=first->process_frames_at(0.123456789012345,&canonical_frame,1);
+  require(canonical && canonical[1]==(pixels[2]^0x00ff0000u) && pixels==saved_pixels,
+          "canonical unary RGBA conversion or input ownership");
+  require(!first->process_frames_at(0,&canonical_frame,2), "filter admitted mixer arity");
   std::unique_ptr<FilterInstance> second(prototype->apply(&input));
   require(second != nullptr, "second filter instance");
   GeneratorLayer source;
   source.register_generators(&context->generators);
   source.init(16, 8, 32);
   require(source.open("Clock source"), "source discovery");
+  const Frei0rFrame wrong_source{pixels.data()+1,16,8};
+  require(!source.generator->process_frames_at(0,&wrong_source,1), "source admitted on frame-effect API");
   parameters(*source.generator, &source);
   source.fps.set(37);
   auto *generated = static_cast<uint32_t *>(source.feed());
@@ -304,6 +599,9 @@ void check(bool real) {
   require(plugger.refresh(context.get()) == 0 &&
           std::string(context->filters.search("Clock filter")->description()) == "filter", "reload original name");
   context.reset();
+  const Frei0rFrame retained_frames[]={{pixels.data()+1,16,8},{pixels.data()+1,16,8},{pixels.data()+1,16,8}};
+  require(retired_mixer->process_frames_at(2.5,retained_frames,3), "mixer retired across refresh/context teardown");
+  retired_mixer.reset();
   require(first->get_parameter(1) && second->get_parameter(1), "prototype retired before live filters");
   source.close();
   first.reset();
@@ -315,6 +613,10 @@ void check(bool real) {
 
 int main(int argc, char **argv) {
   try {
+#ifdef FREEJ_FREI0R_BUNDLED
+    if(argc==2 && std::string(argv[1])=="--bundled-mixers") { bundled_mixers(); return 0; }
+    if(argc==2 && std::string(argv[1])=="--bundled-controls") { bundled_controls(); return 0; }
+#endif
     if (argc == 2 && std::string(argv[1]) == "--backend-sentinel") {
       Context env;
 #ifdef FREEJ_FREI0R_BUNDLED

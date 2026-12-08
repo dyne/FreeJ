@@ -30,6 +30,7 @@
 #endif
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <string>
@@ -93,6 +94,10 @@ struct Freior::Module {
   std::string plugin_name, plugin_author, plugin_explanation;
   std::vector<std::string> parameter_names, parameter_explanations;
   std::string failure;
+  // Some C++ plugins rebuild their global parameter table on construction.
+  // Serialize foreign calls per module so another placement cannot read that
+  // table while it is being replaced. Instance buffers/controls stay separate.
+  std::mutex calls;
 
   Module(Frei0rCallbacks callbacks, const void *key) : abi(callbacks), identity(key) {}
   ~Module() {
@@ -146,8 +151,6 @@ struct Freior::Module {
       auto &p = parameters[i];
       abi.parameter(&p, i);
       if (!p.name || p.type < F0R_PARAM_BOOL || p.type > F0R_PARAM_STRING) return reject("invalid parameter name or type");
-      if (p.type == F0R_PARAM_STRING)
-        warning("frei0r string parameter unsupported: %s / %s", info.name, p.name);
       // frei0r.hpp rebuilds its global parameter strings when constructing
       // another instance. Keep the facade's metadata independent of those
       // borrowed pointers, for every provider and every live prototype.
@@ -258,49 +261,73 @@ void Freior::init_parameters(Linklist<Parameter> &parameters) {
     auto *param = new Parameter(static_cast<Parameter::Type>(p.type));
     param->set_name(p.name);
     snprintf(param->description, sizeof(param->description), "%s", p.explanation ? p.explanation : "");
-    if (p.type != F0R_PARAM_STRING) {
-      param->filter_set_f = set_parameter;
-      param->filter_get_f = get_parameter;
-    }
+    param->filter_set_f = set_parameter;
+    param->filter_get_f = get_parameter;
     parameters.append(param);
   }
 }
 
 void Freior::get_parameter(FilterInstance *instance, Parameter *param, int index) {
-  if (!instance->core) return;
-  const auto get = static_cast<Freior *>(instance->proto)->module->abi.get;
+  read_parameter(instance,param,index);
+}
+
+bool Freior::read_parameter(FilterInstance *instance, Parameter *param, int index) {
+  auto *prototype=static_cast<Freior *>(instance->proto);
+  if (!instance->core || !param || index<1 || index>prototype->info.num_params ||
+      int(param->type)!=prototype->get_parameter_type(index-1) || !prototype->module->abi.get) return false;
+  std::lock_guard<std::mutex> call_lock(prototype->module->calls);
+  const auto get = prototype->module->abi.get;
   const int i = index - 1;
+  bool ok=false, changed=param->changed;
   switch (param->type) {
   case Parameter::BOOL: {
     f0r_param_bool v{};
     get(instance->core, &v, i);
-    *static_cast<bool *>(param->value) = v >= 0.5;
+    bool value=v>=0.5;
+    ok=std::isfinite(v) && v>=0 && v<=1 && param->set(&value);
     break;
   }
-  case Parameter::NUMBER:
-    get(instance->core, param->value, i);
+  case Parameter::NUMBER: {
+    double v{};
+    get(instance->core, &v, i);
+    ok=param->set(&v);
     break;
+  }
   case Parameter::COLOR: {
     f0r_param_color_t v{};
     get(instance->core, &v, i);
-    auto *color = static_cast<double *>(param->value);
-    color[0] = v.r; color[1] = v.g; color[2] = v.b;
+    double color[] = {v.r,v.g,v.b};
+    ok=param->set(color);
     break;
   }
   case Parameter::POSITION: {
     f0r_param_position_t v{};
     get(instance->core, &v, i);
-    auto *point = static_cast<double *>(param->value);
-    point[0] = v.x; point[1] = v.y;
+    double point[] = {v.x,v.y};
+    ok=param->set(point);
+    break;
+  }
+  case Parameter::STRING: {
+    // The string value crosses the ABI as char**. The legacy directory-host
+    // header has an older char typedef, so spell the pointer explicitly.
+    char *v=nullptr;
+    get(instance->core,&v,i);
+    ok=param->set(v ? v:const_cast<char *>(""));
     break;
   }
   default: break;
   }
+  param->changed=changed;
+  return ok;
 }
 
 void Freior::set_parameter(FilterInstance *instance, Parameter *param, int index) {
   if (!instance->core) return;
-  const auto set = static_cast<Freior *>(instance->proto)->module->abi.set;
+  auto *prototype=static_cast<Freior *>(instance->proto);
+  if(index<1 || index>prototype->info.num_params || int(param->type)!=prototype->get_parameter_type(index-1)) return;
+  const auto set = prototype->module->abi.set;
+  if(!set) return;
+  std::lock_guard<std::mutex> call_lock(prototype->module->calls);
   const int i = index - 1;
   const auto *values = static_cast<const double *>(param->value);
   switch (param->type) {
@@ -324,18 +351,43 @@ void Freior::set_parameter(FilterInstance *instance, Parameter *param, int index
     set(instance->core, &v, i);
     break;
   }
+  case Parameter::STRING: {
+    char *value=static_cast<char *>(param->value);
+    set(instance->core,&value,i);
+    break;
+  }
   default: break;
   }
 }
 
 bool Freior::construct(FilterInstance *inst, unsigned width, unsigned height) {
-  if (!module || !width || !height || inst->core) return false;
-  inst->core = module->abi.construct(width, height);
-  if (!inst->core) return false;
+  // Legacy live layers also construct at smaller dimensions. The canonical
+  // frame API enforces the supported ABI geometry in prepare_frame instead.
+  if (!module || inst->proto != this || inst->core || !width || !height ||
+      width > UINT16_MAX || height > UINT16_MAX) return false;
+  // One aligned slot per input. Copy even aligned input: the plugin
+  // never receives a caller-owned raster or the output as an input buffer.
+  const unsigned slots = input_count();
+  const size_t pixels = size_t(width) * height;
+  if (slots && pixels > SIZE_MAX / 4 / slots) return false;
+  void *scratch = nullptr;
+  if (slots && posix_memalign(&scratch, 16, pixels * 4 * slots) != 0) return false;
+  {
+    std::lock_guard<std::mutex> call_lock(module->calls);
+    inst->core = module->abi.construct(width, height);
+  }
+  if (!inst->core) { free(scratch); return false; }
   free(inst->frei0r_input_);
-  inst->frei0r_input_ = nullptr;
+  inst->frei0r_input_ = static_cast<uint32_t *>(scratch);
   inst->frame_width_ = width;
   inst->frame_height_ = height;
+  // First construction imports verified defaults. Reconstruction restores all
+  // cached controls; pending pre-construction values also take precedence.
+  int index=1;
+  for(auto *p=inst->parameters.begin();p;p=static_cast<Parameter *>(p->next),++index) {
+    if(p->changed) { set_parameter(inst,p,index);p->changed=false; }
+    else if(!read_parameter(inst,p,index)) { destruct(inst);return false; }
+  }
   return true;
 }
 
@@ -349,25 +401,76 @@ bool Freior::apply(Layer *layer, FilterInstance *instance) {
 
 void Freior::destruct(FilterInstance *inst) {
   if (inst->core) {
+    std::lock_guard<std::mutex> call_lock(module->calls);
     module->abi.destruct(inst->core);
     inst->core = nullptr;
   }
 }
 
 void Freior::update(FilterInstance *inst, double time, uint32_t *in, uint32_t *out) {
-  if (!inst->core || !out) return;
-  Filter::update(inst, time, in, out);
-  if (in && reinterpret_cast<uintptr_t>(in) % 16) {
-    const size_t bytes = size_t(inst->frame_width_) * inst->frame_height_ * sizeof(*in);
-    if (!inst->frei0r_input_) {
-      void *aligned = nullptr;
-      if (posix_memalign(&aligned, 16, bytes) != 0) return;
-      inst->frei0r_input_ = static_cast<uint32_t *>(aligned);
-    }
-    memcpy(inst->frei0r_input_, in, bytes);
-    in = inst->frei0r_input_;
+  // Preserve the historic physical byte lanes on the legacy live API.
+  // Canonical BGRA consumers use process_frames instead.
+  const uint32_t *inputs[] = {in};
+  if (info.plugin_type == F0R_PLUGIN_TYPE_FILTER && in)
+    dispatch(inst, time, inputs, 1, out, false);
+  else if (info.plugin_type == F0R_PLUGIN_TYPE_SOURCE && !in)
+    dispatch(inst, time, inputs, 0, out, false);
+}
+
+unsigned Freior::input_count() const {
+  switch (info.plugin_type) {
+  case F0R_PLUGIN_TYPE_FILTER: return 1;
+  case F0R_PLUGIN_TYPE_MIXER2: return 2;
+  case F0R_PLUGIN_TYPE_MIXER3: return 3;
+  default: return 0;
   }
-  module->abi.update(inst->core, time, in, out);
+}
+
+bool Freior::process_frames(FilterInstance *inst, double seconds, const Frei0rFrame *inputs, size_t count) {
+  const unsigned expected = input_count();
+  if (!expected || count != expected || !inputs || inst->frame_width_ < 8 || inst->frame_height_ < 8 ||
+      inst->frame_width_ > 2048 || inst->frame_height_ > 2048 ||
+      inst->frame_width_ % 8 || inst->frame_height_ % 8) return false;
+  const uint32_t *frames[3] = {};
+  for (unsigned i = 0; i < expected; ++i) {
+    if (!inputs[i].pixels || inputs[i].width != inst->frame_width_ ||
+        inputs[i].height != inst->frame_height_) return false;
+    frames[i] = inputs[i].pixels;
+  }
+  return dispatch(inst, seconds, frames, expected, inst->outframe, true);
+}
+
+bool Freior::dispatch(FilterInstance *inst, double seconds, const uint32_t *const *inputs,
+                      unsigned count, uint32_t *out, bool convert_bgra) {
+  if (!module || inst->proto != this || !inst->core || (count && !inst->frei0r_input_) || !out ||
+      !std::isfinite(seconds) || count != input_count() ||
+      (count > 1 ? !module->abi.update2 : !module->abi.update)) return false;
+  const size_t pixels = size_t(inst->frame_width_) * inst->frame_height_;
+  const bool rgba = convert_bgra && info.color_model == F0R_COLOR_MODEL_RGBA8888;
+  const uint32_t *frames[3] = {};
+  for (unsigned i = 0; i < count; ++i) {
+    if (!inputs[i]) return false;
+    auto *copy = inst->frei0r_input_ + i * pixels;
+    memcpy(copy, inputs[i], pixels * 4);
+    if (rgba) {
+      auto *bytes = reinterpret_cast<unsigned char *>(copy);
+      for (size_t p = 0; p < pixels; ++p) std::swap(bytes[p*4], bytes[p*4+2]);
+    }
+    frames[i] = copy;
+  }
+  Filter::update(inst, seconds, nullptr, out);
+  {
+    std::lock_guard<std::mutex> call_lock(module->calls);
+    if (count > 1)
+      module->abi.update2(inst->core, seconds, frames[0], frames[1], frames[2], out);
+    else
+      module->abi.update(inst->core, seconds, frames[0], out);
+  }
+  if (rgba) {
+    auto *bytes = reinterpret_cast<unsigned char *>(out);
+    for (size_t p = 0; p < pixels; ++p) std::swap(bytes[p*4], bytes[p*4+2]);
+  }
+  return true;
 }
 
 const char *Freior::description()
