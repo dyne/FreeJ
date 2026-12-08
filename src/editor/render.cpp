@@ -160,8 +160,8 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
       if (layout.subtitles && std::filesystem::equivalent(final,layout.subtitles->font,ec))
         throw Error("invalid_request","/output","output must not replace a pinned subtitle font");
     }
-    for (const auto &effect:p.effects) if (std::get<std::string>(effect.descriptor.at("provider_id").value)=="frei0r.directory" &&
-        std::filesystem::equivalent(final,std::get<std::string>(effect.descriptor.at("registration").value),ec))
+    for (const auto *effect:picture_effects(p)) if (std::get<std::string>(effect->descriptor.at("provider_id").value)=="frei0r.directory" &&
+        std::filesystem::equivalent(final,std::get<std::string>(effect->descriptor.at("registration").value),ec))
       throw Error("invalid_request","/output","output must not replace an effect dependency");
   }
   return final;
@@ -287,14 +287,16 @@ std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &p
   return delivery_source(project,false);
 }
 std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout) {
-  return effect_source(project,title_source(project,layout,sequence_source(project,layout,false,false)),layout.width,layout.height);
+  return effect_source(project,title_source(project,layout,pre_title_effect_source(project,
+      sequence_source(project,layout,false,false),layout.width,layout.height)),layout.width,layout.height);
 }
 namespace {
 std::shared_ptr<freej_engine::CompositionSource> source_with_audio(const Project &project,
     std::shared_ptr<const AudioData> audio,bool delivery_color) {
   if (project.sequence) {
     const auto &layout=project.layout();
-    return effect_source(project,title_source(project,layout,sequence_source(project,layout,delivery_color)),layout.width,layout.height);
+    return effect_source(project,title_source(project,layout,pre_title_effect_source(project,
+        sequence_source(project,layout,delivery_color),layout.width,layout.height)),layout.width,layout.height);
   }
   return effect_source(project,std::make_shared<ProjectSource>(project,std::move(audio),delivery_color));
 }

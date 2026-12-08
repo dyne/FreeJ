@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Installed effect identity, controls, exact pixels and swatch contracts."""
 from fractions import Fraction as F
+import copy
 import hashlib
 import importlib.util
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,12 +17,191 @@ from test_probe import run
 from test_resolve import workspace, document_time as q
 
 
+def placement_oracles(cli,root,env,original,brightness,invert,pictures,catalog,evidence,passed):
+    """Independent order/clock pixels at each saved picture boundary."""
+    font=Path(__file__).parent/'fonts/DejaVuSans.ttf';shutil.copyfile(font,root/'placement-font.ttf')
+    path=root/'placements.json';serial=0;observations=[]
+    def control(value,keys=()):return dict(value=value,interpolation='linear',keys=[dict(at=q(F(n,25)),value=v) for n,v in keys])
+    def effect(name,plugin,parameters=None,**extra):return dict(id=name,plugin=plugin['id'],bypass=False,parameters=parameters or {},**extra)
+    doc=copy.deepcopy(original);doc.pop('canvas');doc['layouts']=[dict(id='Square',canvas=dict(width=32,height=32)),dict(id='Wide',canvas=dict(width=64,height=32))];doc['default_layout']='Square'
+    a=doc['clips'][0];a['id']='shot-a';a['transform']['fit']='fill'
+    b=copy.deepcopy(a);b['id']='shot-b';b['at']=q(F(5,25));doc['clips'].append(b)
+    a['effects']=[effect('a-grade',brightness,dict(p1=control(.75))),effect('a-invert',invert)]
+    b['effects']=[effect('b-grade',brightness,dict(p1=control(.5)))]
+    base=copy.deepcopy(doc)
+    def call(document,command,*args,error=False):
+        path.write_text(json.dumps(document))
+        result=subprocess.run([str(cli),'edit',command,str(path),*map(str,args),'--json'],env=env,capture_output=True,timeout=60)
+        answer=json.loads(result.stdout)
+        assert (result.returncode!=0)==error,(command,answer,result.stderr)
+        return answer
+    def decode(output):return run(['ffmpeg','-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough','-f','rawvideo','-']).stdout
+    def render(document,layout='Square'):
+        nonlocal serial
+        serial+=1;output=root/f'placement-{serial}.mkv'
+        call(document,'render','--layout',layout,'-o',output)
+        return decode(output)
+    def bright(picture,value=.75):
+        offset=int((value-.5)*512)
+        return bytes(min(255,p+((256-p)*offset)//256) for p in picture)
+    def inv(picture):return bytes(255-p for p in picture)
+    def fitted(picture,w,h,small=False):
+        scale=max(F(w,16),F(h,16))*(F(1,2) if small else 1);left=F(w-16*scale,2)+(8 if small else 0);top=F(h-16*scale,2)
+        result=bytearray(w*h*3);mask=[]
+        for y in range(h):
+            for x in range(w):
+                sx=(F(2*x+1,2)-left)/scale;sy=(F(2*y+1,2)-top)/scale
+                if 0<=sx<16 and 0<=sy<16:
+                    i=(y*w+x)*3;j=(int(sy)*16+int(sx))*3;result[i:i+3]=picture[j:j+3];mask.append(i)
+        return bytes(result),mask
+    # Noncommuting order and bypass, with two occurrences of the same plugin.
+    expected=[inv(bright(fitted(p,32,32)[0])) for p in pictures]+[fitted(p,32,32)[0] for p in pictures]
+    assert render(doc)==b''.join(expected)
+    doc['clips'][0]['effects'].reverse();assert render(doc)==b''.join([bright(inv(fitted(p,32,32)[0])) for p in pictures]+expected[5:])
+    doc=copy.deepcopy(base);doc['clips'][0]['effects'][0]['bypass']=True
+    assert render(doc)==b''.join([inv(fitted(p,32,32)[0]) for p in pictures]+expected[5:])
+    passed('clip-filter-order-bypass-and-independent-occurrence-controls')
+    translucent=copy.deepcopy(base);translucent['clips'][1]['at']=q(F(0));translucent['clips'][1]['range']['start']=1
+    for c in translucent['clips']:
+        c['effects']=[];c['transform']['controls']=dict(opacity=control(.5))
+    translucent['tracks'][0]['effects']=[effect('transparent-track',invert)]
+    alpha_expected=[]
+    for n in range(5):
+        a=fitted(pictures[n],32,32)[0]
+        if n<4:
+            b=fitted(pictures[n+1],32,32)[0]
+            mixed=bytes((y*255+x*128+191)//383 for x,y in zip(a,b));alpha=192
+        else:mixed=a;alpha=128
+        alpha_expected.append(bytes(((255-v)*alpha+127)//255 for v in mixed))
+    assert render(translucent)==b''.join(alpha_expected)
+    translucent['tracks'][0]['effects'][0]['bypass']=True
+    bypass_expected=[]
+    for n in range(5):
+        a=fitted(pictures[n],32,32)[0]
+        if n<4:
+            b=fitted(pictures[n+1],32,32)[0]
+            bypass_expected.append(bytes((y+(x+1)//2+1)//2 for x,y in zip(a,b)))
+        else:bypass_expected.append(bytes((v+1)//2 for v in a))
+    assert render(translucent)==b''.join(bypass_expected),'bypassed track chain changed alpha rounding'
+    passed('straight-alpha-overlapping-clips-through-a-composited-track-filter')
+    # The second occurrence starts its local automation at zero despite its
+    # nonzero placement; opting into project time changes the same pixels.
+    doc=copy.deepcopy(base)
+    for n,c in enumerate(doc['clips']):c['effects']=[effect(f'clock-{n}',brightness,dict(p1=control(.5,[(0,.5),(4,.75)])))]
+    expected_clock=[bright(fitted(p,32,32)[0],.5+n/16) for n,p in enumerate(pictures)]
+    assert render(doc)==b''.join(expected_clock*2)
+    explanation=call(doc,'explain','--frame',5)['scoped_effects'];entry=next(x for x in explanation if x['target']=='shot-b')['effects'][0]
+    assert entry['clock']=='local' and entry['time']==q(F(0)) and entry['parameters']['p1']==.5
+    doc['clips'][1]['effects'][0]['clock']='project'
+    assert render(doc)==b''.join(expected_clock+[bright(fitted(p,32,32)[0]) for p in pictures])
+    passed('clip-local-and-project-automation-clocks-at-distinct-occurrences')
+    # Track filters must finish before the ungraded upper track. Master
+    # before-title processing protects the opaque title raster; later stages
+    # process that raster too. Existing effects remain the final filter list.
+    doc=copy.deepcopy(base);doc['tracks'][0]['effects']=[effect('track-invert',invert)]
+    doc['tracks'].append(dict(id='overlay',kind='video'))
+    overlay=copy.deepcopy(original['clips'][0]);overlay.update(id='overlay-shot',track='overlay')
+    overlay['transform']=dict(fit='fill',rotation=0,crop=None,controls=dict(scale=control(.5),x=control(8)))
+    doc['clips'].append(overlay)
+    title=dict(id='title',text='I',begin=q(F(0)),end=q(F(10,25)),font=dict(path='placement-font.ttf',sha256=hashlib.sha256(font.read_bytes()).hexdigest()),
+               size=8,wrap_width=16,align='left',padding=2,foreground='#ffffffff',background='#f02010ff',
+               outline=dict(width=0,color='#00000000'),safe=dict(left=0,right=0,top=0,bottom=0),transform=dict(x=0,y=0,scale=q(F(1)),rotation=0))
+    for layout,w,h in [('Square',32,32),('Wide',64,32)]:
+        size=w*h*3
+        reference=copy.deepcopy(doc);reference['tracks'][0].pop('effects')
+        for c in reference['clips']:c.pop('effects',None)
+        reference['titles']=[title];title_pixels=render(reference,layout)
+        info=call(dict(reference,default_layout=layout),'validate')['resolved']['titles'][0]['painted_bounds']
+        assert info and info['width']>0 and info['height']>0
+        for titles_on in [False,True]:
+            for stage in ['clip','track','pre','post','legacy']:
+                candidate=copy.deepcopy(doc)
+                if stage=='clip':candidate['tracks'][0].pop('effects')
+                if titles_on:candidate['titles']=[title]
+                if stage in ['pre','post','legacy']:candidate['master_effects']=dict(before_titles=[effect('master-pre',brightness,dict(p1=control(.75)))])
+                if stage in ['post','legacy']:candidate['master_effects']['after_titles']=[effect('master-post',invert)]
+                if stage=='legacy':candidate['effects']=[effect('legacy-last',brightness,dict(p1=control(.75)))]
+                expected=[]
+                for n in range(10):
+                    raw=fitted(pictures[n%5],w,h)[0];picture=inv(bright(raw)) if n<5 else raw
+                    if stage!='clip':picture=inv(picture)
+                    picture=bytearray(picture)
+                    if n<5:
+                        pixels,mask=fitted(pictures[n],w,h,True)
+                        for i in mask:picture[i:i+3]=pixels[i:i+3]
+                    if stage in ['pre','post','legacy']:picture=bytearray(bright(picture))
+                    if titles_on:
+                        for y in range(info['y'],info['y']+info['height']):
+                            for x in range(info['x'],info['x']+info['width']):
+                                i=(y*w+x)*3;picture[i:i+3]=title_pixels[n*size+i:n*size+i+3]
+                    if stage in ['post','legacy']:picture=bytearray(inv(picture))
+                    if stage=='legacy':picture=bytearray(bright(picture))
+                    expected.append(bytes(picture))
+                actual=render(candidate,layout);assert actual==b''.join(expected),(layout,titles_on,stage,'placement order')
+                swatch=root/f'placement-swatch-{layout}-{titles_on}-{stage}'
+                call(candidate,'swatch','--layout',layout,'--frame',6,'-o',swatch)
+                assert decode(swatch/'after.bmp')==expected[6],(layout,titles_on,stage,'swatch')
+                if titles_on and stage=='legacy':
+                    preview=root/f'placement-preview-{layout}'
+                    report=call(candidate,'preview','--layout',layout,'--around','shot-b','--context-frames',2,'-o',preview)
+                    span=report['media'];assert decode(preview/'preview.mkv')==actual[span['first_frame']*size:span['end_frame']*size]
+                    if shutil.which('Xvfb'):
+                        from test_play import await_title,capture_window,key,playback_environment,x11,xlib
+                        with x11(root,os.environ.copy()) as name:
+                            display=xlib['Display'](name)
+                            player_env=playback_environment(name,os.devnull);player_env.update(HOME=env['HOME'],PATH='/no-runtime-tools')
+                            for setting in ['FREEJ_EFFECT_TRACE','FREEJ_EFFECT_TRACE_SETS']:
+                                if setting in env:player_env[setting]=env[setting]
+                            command=[str(cli),'edit','play',str(path),'--layout',layout,'--start','00:00:00','--pause-at','00:00:00']
+                            try:
+                                with (root/f'placement-player-{layout}.log').open('wb') as log,subprocess.Popen(command,env=player_env,stdout=log,stderr=log) as player:
+                                    try:
+                                        window=await_title(display,player,layout,'Sequence 00:00:00.000','Paused')
+                                        for step in range(1,7):
+                                            key(display,window,0xff53)
+                                            await_title(display,player,layout,f'Sequence 00:00:00.{step*40:03d}','Paused')
+                                        screen,ww,hh=capture_window(display,window,root/f'placement-player-{layout}.png')
+                                        # These tiny canvases fit at native pixel size above the 72px footer.
+                                        left=(ww-w)//2;top=(hh-72-h)//2
+                                        visible=b''.join(bytes(screen[((top+y)*ww+left)*3:((top+y)*ww+left+w)*3]) for y in range(h))
+                                        assert visible==expected[6],(layout,'player differs from export')
+                                        shutil.copyfile(root/f'placement-player-{layout}.png',evidence/f'placement-player-{layout}.png')
+                                        key(display,window,ord('q'));assert player.wait(timeout=5)==0
+                                    finally:
+                                        if player.poll() is None:player.kill();player.wait(timeout=5)
+                            finally:display.x.XCloseDisplay(display.ptr)
+                        shutil.copyfile(root/f'placement-player-{layout}.log',evidence/f'placement-player-{layout}.log')
+                observations.append(dict(layout=layout,titles=titles_on,stage=stage,frames=10,max_error=0))
+    passed('clip-track-pre-title-post-title-and-legacy-order-exact-across-two-layouts-titles-swatch-player-preview-export')
+    # A temporal plugin instance must not carry the first occurrence's history
+    # into a later occurrence using the same stable plugin ID.
+    history=next((e for e in catalog if e['id']=='builtin:delay0r'),None)
+    if history:
+        doc=copy.deepcopy(base);doc['clips'][1]['range']['start']=2
+        for n,c in enumerate(doc['clips']):c['effects']=[effect(f'history-{n}',history,dict(p1=control(1)),clock='project')]
+        actual=render(doc);expected=[fitted(pictures[0],32,32)[0]]*5+[fitted(pictures[2],32,32)[0]]*3
+        assert actual==b''.join(expected)
+        for n in [6,2,7]:
+            swatch=root/f'placement-history-{n}';call(doc,'swatch','--frame',n,'-o',swatch);assert decode(swatch/'after.bmp')==expected[n]
+        passed('separate-stateful-clip-instances-sharing-plugin-ID-and-seek-replay')
+    invalid=copy.deepcopy(base);invalid['tracks'][0]['effects']=[effect('a-grade',invert)]
+    assert call(invalid,'validate',error=True)['error']['code']=='invalid_request'
+    invalid=copy.deepcopy(base);invalid['clips'][1]['effects'][0]['clock']='source'
+    assert call(invalid,'validate',error=True)['error']['code']=='invalid_request'
+    invalid=copy.deepcopy(base);invalid['clips'][1]['effects'][0]['parameters']['p1']=control(.5,[(6,.75)])
+    assert call(invalid,'validate',error=True)['error']['code']=='invalid_request'
+    invalid=copy.deepcopy(base);invalid['tracks'].append(dict(id='sound',kind='audio',effects=[effect('sound-grade',invert)]))
+    assert call(invalid,'validate',error=True)['error']['code']=='invalid_request'
+    passed('placement-ID-clock-duration-and-audio-track-errors-rejected')
+    (evidence/'placement-oracles.json').write_text(json.dumps(observations,indent=2)+'\n')
+
+
 def main():
     build,profile,compiler = Path(sys.argv[1]).resolve(),sys.argv[2],sys.argv[3]
     cache=dict(line.split('=',1) for line in (build/'CMakeCache.txt').read_text().splitlines() if '=' in line and not line.startswith(('#','//')))
     directory_backend=cache['FREEJ_FREI0R_BACKEND_RESOLVED:INTERNAL']=='DIRECTORY'
     ffmpeg=shutil.which('ffmpeg')
-    evidence=build/'tests/edit-effects-evidence';evidence.mkdir(exist_ok=True)
+    evidence=build/'tests/edit-effects-evidence';evidence.mkdir(parents=True,exist_ok=True)
     count=0
     def passed(name):
         nonlocal count
@@ -107,6 +288,7 @@ def main():
             answer=call('render','-o',output)
             assert answer['frames']==5
             return run([ffmpeg,'-v','error','-i',output,'-pix_fmt','rgb24','-fps_mode','passthrough','-f','rawvideo','-']).stdout
+        placement_oracles(cli,root,env,doc,brightness,invert,pictures,effects,evidence,passed)
         numeric=control(0.5,[(0,0.5),(4,1)],'linear')
         from native_design_patch_fixture import effects as patch_effects
         patch_effects(cli,root,env,doc,brightness,invert,passed)
@@ -222,6 +404,46 @@ def main():
             call('render','-o',dependency,error='invalid_request')
             assert dependency.read_bytes()==before
             passed('effect-module-dependency-protected-against-output')
+            clean=copy.deepcopy(doc);clean['effects']=[]
+            for placement in ['clip','track','before_titles','after_titles','composite']:
+                doc=copy.deepcopy(clean)
+                if placement=='clip':doc['clips'][0]['effects']=[effect('scoped',invert)]
+                elif placement=='track':doc['tracks'][0]['effects']=[effect('scoped',invert)]
+                elif placement in ['before_titles','after_titles']:doc['master_effects']={placement:[effect('scoped',invert)]}
+                else:
+                    extra=copy.deepcopy(doc['clips'][0]);extra['id']='other';doc['clips'].append(extra)
+                    mixer=named('Clock mixer')
+                    doc['composites']=[dict(id='scoped',inputs=['clip','other'],plugin=mixer['id'],parameters={},at=q(F(0)),duration=q(F(5,25)))]
+                entry=mixer if placement=='composite' else invert
+                dependency=Path(entry['registration']);original_dependency=dependency.read_bytes()
+                call('render','-o',dependency,error='invalid_request');assert dependency.read_bytes()==original_dependency
+                doc['layouts']=[dict(id='Named',canvas=doc.pop('canvas'))];doc['default_layout']='Named'
+                status=call('review-status');assert status['layouts'][0]['status']=='unverified'
+                assert status['layouts'][0]['error']['code']=='unverified_review_input'
+                snapshot=root/f'scoped-snapshot-{placement}.mkv';snapshot.write_bytes(b'previous delivery')
+                driver=build/'tests/editor-delivery-snapshot-driver'
+                process=subprocess.Popen([str(driver),str(project),'Named',str(snapshot)],env=env,
+                                         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                try:
+                    assert select.select([process.stdout],[],[],20)[0],placement
+                    loaded=json.loads(process.stdout.readline());assert loaded.get('loaded'),loaded
+                    replacement=root/'replacement-module.so';replacement.write_bytes(original_dependency+b'changed dependency after load');replacement.replace(dependency)
+                    stdout,stderr=process.communicate('render\n',timeout=30)
+                    assert stdout,(placement,process.returncode,stderr)
+                    answer=json.loads(stdout)
+                    assert process.returncode==2 and answer['error']['code']=='media_error',(placement,answer,stderr)
+                    assert answer['error']['field']=='/effects' and snapshot.read_bytes()==b'previous delivery'
+                    invalidated=call('validate',error='unavailable_effect')
+                    (evidence/f'scoped-dependency-{placement}.json').write_text(json.dumps(dict(
+                        placement=placement,loaded=loaded,publication=answer,reopened=invalidated,
+                        original_module_sha256=hashlib.sha256(original_dependency).hexdigest(),
+                        replacement_module_sha256=hashlib.sha256(dependency.read_bytes()).hexdigest(),
+                        previous_output_preserved=True),indent=2)+'\n')
+                finally:
+                    if process.poll() is None:process.kill();process.communicate(timeout=5)
+                    replacement=root/'restored-module.so';replacement.write_bytes(original_dependency);replacement.replace(dependency)
+            doc=clean
+            passed('all-scoped-directory-dependencies-protected-rechecked-after-load-and-unverified-for-approval')
         elif any(e['id']=='builtin:colortap' for e in effects):
             table=named('colortap')
             doc['effects']=[effect('table',table,{'p1':control('sepia')})]

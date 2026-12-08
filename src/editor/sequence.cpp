@@ -3,6 +3,8 @@
 #include "analysis.h"
 #include "layout.h"
 #include "cue_bindings.h"
+#include <filter_instance.h>
+#include <frei0r_freej.h>
 #include <layout_fit.h>
 #include <algorithm>
 #include <cmath>
@@ -53,6 +55,122 @@ const Json::Array &array(const Json &v,const std::string &path) {
 }
 double real(Rational t) { return double(t.num)/t.den; }
 Rational duration(const SequenceClip &c) { return c.end-c.begin; }
+
+void load_mixers(Project &p,std::set<std::string> &ids) {
+  for(const auto &layout:p.layouts) for(const auto &title:layout.titles) ids.insert(title.id);
+  for(const auto key:{"transitions","composites"}) {
+    if(!p.document.has(key)) continue;
+    const auto *list=std::get_if<Json::Array>(&p.document.at(key).value);
+    if(!list || list->size()>64) bad(std::string("/")+key,"expected at most 64 mixer placements");
+    const bool join=std::string(key)=="transitions";
+    for(std::size_t n=0;n<list->size();++n) {
+      const auto &v=(*list)[n];const auto f=std::string("/")+key+"/"+std::to_string(n);
+      if(join) fields(v,f,{"id","outgoing","incoming","inputs","plugin","parameters","progress","overlap","easing"});
+      else fields(v,f,{"id","inputs","plugin","parameters","at","duration"});
+      SequenceMixer m;
+      if(!ids.insert(str(v.at("id"),f+"/id")).second) bad(f+"/id","IDs must be globally unique");
+      m.effect=load_mixer_effect(p,v,f);
+      const auto &inputs=array(v.at("inputs"),f+"/inputs");
+      const auto count=str(m.effect.descriptor.at("plugin_type"),f)=="mixer3" ? 3u:2u;
+      if(inputs.size()!=count) bad(f+"/inputs","mixer requires exactly "+std::to_string(count)+" named clip occurrences; no implicit matte");
+      for(const auto &input:inputs) {
+        const auto name=str(input,f+"/inputs");
+        auto clip=std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==name && c.kind=="video";});
+        if(clip==p.clips.end()) bad(f+"/inputs","expected a known video clip occurrence ID");
+        const auto index=std::size_t(clip-p.clips.begin());
+        if(std::find(m.inputs.begin(),m.inputs.end(),index)!=m.inputs.end()) bad(f+"/inputs","input occurrences must be distinct");
+        if(!m.inputs.empty() && p.clips[m.inputs.front()].track!=clip->track) bad(f+"/inputs","mixer inputs must share one video track");
+        m.inputs.push_back(index);
+      }
+      if(join) {
+        m.outgoing=str(v.at("outgoing"),f+"/outgoing");m.incoming=str(v.at("incoming"),f+"/incoming");
+        auto find=[&](const std::string &name)->const SequenceClip & {
+          for(auto i:m.inputs) if(p.clips[i].id==name) return p.clips[i];
+          bad(f+"/inputs","outgoing and incoming must be named inputs");
+        };
+        const auto &out=find(m.outgoing),&in=find(m.incoming);
+        if(m.outgoing==m.incoming) bad(f+"/incoming","join occurrences must be distinct");
+        const auto cut=out.at+duration(out);
+        if(!(cut==in.at)) bad(f,"join requires adjacent outgoing end and incoming start; gaps and overlaps are ambiguous");
+        auto overlap=time(v.at("overlap"),f+"/overlap");
+        if(!(Rational()<overlap)) bad(f+"/overlap","expected positive overlap duration");
+        const auto half=overlap*Rational(1,2);m.begin=cut-half;m.end=cut+half;
+        if(m.begin<out.at || in.at+duration(in)<m.end) bad(f+"/overlap","overlap must fit both selected clip durations");
+        m.easing=str(v.at("easing"),f+"/easing");
+        if(m.easing!="linear" && m.easing!="ease-in-out") bad(f+"/easing","expected linear or ease-in-out");
+        const auto &progress=v.at("progress");fields(progress,f+"/progress",{"parameter","from","to"});
+        m.progress=str(progress.at("parameter"),f+"/progress/parameter");
+        const auto scalar=[&](const char *key) {
+          const auto &value=progress.at(key);double result;
+          if(auto i=std::get_if<std::int64_t>(&value.value)) result=*i;
+          else if(auto d=std::get_if<double>(&value.value)) result=*d;
+          else {bad(f+"/progress/"+key,"expected number in 0..1");}
+          if(!std::isfinite(result) || result<0 || 1<result) bad(f+"/progress/"+key,"expected number in 0..1");
+          return result;
+        };
+        m.from=scalar("from");m.to=scalar("to");
+        if(m.from==m.to) bad(f+"/progress","distinct endpoints are required; use composites for mixers without progress");
+        const auto &controls=std::get<Json::Array>(m.effect.descriptor.at("parameters").value);
+        auto control=std::find_if(controls.begin(),controls.end(),[&](const auto &c){return str(c.at("id"),f)==m.progress;});
+        if(control==controls.end() || str(control->at("type"),f)!="number") bad(f+"/progress/parameter","expected a numeric stable pN control; use composites for mixers without progress");
+        if(m.effect.parameters.count(m.progress)) bad(f+"/parameters/"+m.progress,"progress control cannot also be automated");
+        // A third named source is explicit coverage, never an inferred matte.
+        for(const auto &c:p.clips) if(c.kind=="video" && c.track==out.track && c.id!=out.id && c.id!=in.id &&
+            c.at<m.end && m.begin<c.at+duration(c) &&
+            std::none_of(m.inputs.begin(),m.inputs.end(),[&](auto i){return p.clips[i].id==c.id;}))
+          bad(f,"another clip intersects this join; choose an unambiguous pair");
+      } else {
+        m.begin=time(v.at("at"),f+"/at");m.end=m.begin+time(v.at("duration"),f+"/duration");
+        if(m.begin<Rational() || !(m.begin<m.end) || p.finish<m.end) bad(f,"composite interval must fit the project");
+      }
+      for(auto i:m.inputs) {
+        const auto &c=p.clips[i];
+        if(!join || (c.id!=m.outgoing && c.id!=m.incoming))
+          if(m.begin<c.at || c.at+duration(c)<m.end) bad(f+"/inputs","composite inputs must cover the complete interval");
+        const auto first=c.source_time(m.begin),end=c.source_time(m.end);
+        auto covered=first;
+        for(const auto &stamp:c.frames) {
+          if(!(covered<end)) break;
+          if(!(covered<stamp.end)) continue;
+          if(covered<stamp.begin) break;
+          covered=stamp.end;
+        }
+        if(covered<end) bad(f+"/overlap","both trimmed source handles must cover every picture in the overlap without gaps");
+      }
+      m.first=ceiling(m.begin*p.cadence);m.last=ceiling(m.end*p.cadence)-1;
+      if(m.last<m.first) bad(f,"mixer interval contains no project frames");
+      for(const auto &old:p.mixers) if(old.begin<m.end && m.begin<old.end)
+        for(auto i:m.inputs) if(std::find(old.inputs.begin(),old.inputs.end(),i)!=old.inputs.end())
+          bad(f+"/inputs","simultaneous mixer placements cannot consume the same occurrence");
+      p.mixers.push_back(std::move(m));
+    }
+  }
+}
+double mixer_progress(const SequenceMixer &m,std::int64_t frame) {
+  if(m.first==m.last || m.last<=frame) return m.to;
+  if(frame<=m.first) return m.from;
+  double u=double(frame-m.first)/double(m.last-m.first);
+  u=std::clamp(u,0.0,1.0);if(m.easing=="ease-in-out") u=u*u*(3-2*u);
+  return m.from+(m.to-m.from)*u;
+}
+Json mixer_report(const Project &p,std::optional<std::int64_t> frame={}) {
+  Json::Array result;
+  for(const auto &m:p.mixers) {
+    if(frame && (*frame<m.first || m.last<*frame)) continue;
+    Json::Array inputs;for(auto i:m.inputs) inputs.emplace_back(p.clips[i].id);
+    Json::Object row{{"id",m.effect.id},{"plugin",m.effect.plugin},{"inputs",std::move(inputs)},
+      {"begin",m.begin.json()},{"end",m.end.json()},{"first_frame",m.first},{"last_frame",m.last},
+      {"descriptor",m.effect.descriptor},{"kind",m.progress.empty() ? "composite":"transition"}};
+    if(!m.progress.empty()) {
+      row["outgoing"]=m.outgoing;row["incoming"]=m.incoming;
+      row["progress"]=Json::Object{{"parameter",m.progress},{"from",m.from},{"to",m.to},{"easing",m.easing}};
+      if(frame) row["progress_value"]=mixer_progress(m,*frame);
+      row["one_frame_policy"]="cut to incoming occurrence without invoking the mixer";
+    }
+    result.emplace_back(std::move(row));
+  }
+  return result;
+}
 
 void load_subtitles(Project &p,const std::map<std::string,MediaInfo> &assets,std::set<std::string> &ids) {
   if (!p.document.has("subtitle_attachments")) return;
@@ -138,6 +256,15 @@ Rational weight(const SequenceClip &c,Rational t) {
   if (Rational()<c.fade_out && remaining<c.fade_out)
     value=std::min(value,remaining*Rational(c.fade_out.den,c.fade_out.num));
   return value;
+}
+Rational clip_alpha(const SequenceClip &c,Rational at,bool handle) {
+  auto envelope=weight(c,at);
+  if(handle && !c.active_at(at)) {
+    envelope=Rational(1);
+    if(at<c.at && c.fade_in.num) envelope={};
+    if(!(at<c.at+duration(c)) && c.fade_out.num) envelope={};
+  }
+  return envelope*Rational(std::llround(clip_control(c,"opacity",at,1)*1000000000),1000000000);
 }
 std::int64_t frame_at(const SequenceClip &c,Rational output) {
   auto source=c.source_time(output);
@@ -300,6 +427,24 @@ void load_named_layouts(Project &p) {
 }
 
 void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
+  if(!(pixel>>24)) {
+    pixel=(std::uint32_t((__int128(255)*alpha.num+alpha.den/2)/alpha.den)<<24)|
+        (std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
+    return;
+  }
+  if((pixel>>24)!=255) {
+    const auto da=pixel>>24;
+    const __int128 a=__int128(255)*alpha.num+__int128(da)*(alpha.den-alpha.num);
+    if(!a) {pixel=0;return;}
+    std::uint32_t value=std::uint32_t((a+alpha.den/2)/alpha.den)<<24;
+    for(int component=0;component<3;++component) {
+      const auto shift=16-component*8;
+      const __int128 mixed=__int128(rgb[component])*255*alpha.num+
+          __int128((pixel>>shift)&255)*da*(alpha.den-alpha.num);
+      value|=std::uint32_t((mixed+a/2)/a)<<shift;
+    }
+    pixel=value;return;
+  }
   if (alpha.num==alpha.den) {
     pixel=0xff000000u|(std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
     return;
@@ -313,6 +458,15 @@ void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
     value|=std::uint32_t((mixed+alpha.den/2)/alpha.den)<<shift;
   }
   pixel=value;
+}
+void blend_frame(freej_engine::Frame &target,const freej_engine::Frame &source,Rational gain=Rational(1)) {
+  if(!gain.num) return;
+  for(std::size_t n=0;n<source.pixels.size();++n) {
+    const auto value=source.pixels[n],alpha=value>>24;
+    if(!alpha) continue;
+    const std::uint8_t rgb[]={std::uint8_t(value>>16),std::uint8_t(value>>8),std::uint8_t(value)};
+    blend_rgb(target.pixels[n],rgb,Rational(alpha,255)*gain);
+  }
 }
 
 const std::uint8_t *oriented_pixel(const VideoPicture &pic,const SequenceClip &c,int x,int y) {
@@ -361,6 +515,7 @@ public:
     :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),readers_(p.clips.size()),
       delivery_color_(delivery_color) {
     if (include_audio && p.audio_channels) mix_.emplace(p);
+    initialize_mixers();
   }
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override { return {r.frame,r.begin,{}}; }
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &) override {
@@ -383,7 +538,29 @@ public:
     control.checkpoint();
     return result;
   }
+  bool stateful() const override {
+    return !p_.mixers.empty() || !p_.track_effects.empty() ||
+        std::any_of(p_.clips.begin(),p_.clips.end(),[](const auto &c){return !c.effects.empty();});
+  }
+  void reset(const freej_engine::Preparation &control) override {
+    control.checkpoint();initialize_mixers();
+    for(auto &reader:readers_) reader.reset();
+    std::fill(indices_.begin(),indices_.end(),-1);
+    for(auto &pic:pictures_) pic={};
+    control.checkpoint();
+  }
 private:
+  void initialize_mixers() {
+    mixers_.clear();
+    clip_effects_.clear();track_effects_.clear();
+    for(const auto &clip:p_.clips) clip_effects_.push_back(effect_instances(clip.effects,layout_.width,layout_.height));
+    for(const auto &[track,chain]:p_.track_effects) track_effects_.emplace(track,effect_instances(chain,layout_.width,layout_.height));
+    for(const auto &m:p_.mixers) {
+      auto inst=effect_instance(m.effect,layout_.width,layout_.height);
+      if(!inst) throw Error("unavailable_capability","/transitions","mixer construction failed");
+      mixers_.push_back(std::move(inst));
+    }
+  }
   void paint_fitted(freej_engine::Frame &frame,const VideoPicture &pic,const SequenceClip &c,
       const VideoPlacement &placement,bool lanczos,Rational time,Rational alpha,const std::function<void()> &check) {
     const auto &box=placement.box;
@@ -426,26 +603,28 @@ private:
     }
   }
 
-  freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
-    auto out=std::make_shared<freej_engine::Frame>();
-    out->layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
-    const bool has_art=layout_.scene && std::any_of(p_.clips.begin(),p_.clips.end(),
-        [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;});
-    if (has_art) out->pixels=layout_.scene->artwork;
-    else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
-    for (std::size_t n=0;n<p_.clips.size();++n) {
+  void paint_clip(std::size_t n,freej_engine::Frame &out,Rational at,bool handle,const std::function<void()> &check,bool unweighted=false) {
       const auto &c=p_.clips[n];
-      if (c.kind!="video") continue;
-      if (!c.active_at(r.begin)) {
+      if (c.kind!="video") return;
+      if (!handle && !c.active_at(at)) {
         if (readers_[n]) {
           readers_[n].reset();
           pictures_[n]={};
           indices_[n]=-1;
         }
-        continue;
+        return;
+      }
+      if(!unweighted && std::any_of(c.effects.begin(),c.effects.end(),[](const auto &effect){return !effect.bypass;})) {
+        freej_engine::Frame input;
+        input.layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
+        input.pixels.resize(std::size_t(layout_.width)*layout_.height,0);
+        paint_clip(n,input,at,handle,check,true);
+        process_effects(c.effects,clip_effects_[n],input,at,std::max(Rational(),at-c.at),check);
+        blend_frame(out,input,clip_alpha(c,at,handle));
+        return;
       }
       if (check) check();
-      auto index=frame_at(c,r.begin);
+      auto index=frame_at(c,at);
       if (index!=indices_[n]) {
         if (!readers_[n]) readers_[n]=std::make_unique<PictureReader>(c.source.input_path(),c.stream);
         pictures_[n]=readers_[n]->read(c.frames,index,[&]{if(check) check();return false;},delivery_color_);
@@ -454,19 +633,21 @@ private:
       const auto &pic=pictures_[n];
       if (c.crop_x+c.crop_width>pic.width || c.crop_y+c.crop_height>pic.height)
         throw Error("media_error","/canvas","source geometry changed");
-      const auto alpha=weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000);
-      if (!alpha.num) continue;
+      // Extend the input's edge envelope over its trimmed handle. Existing
+      // fades retain their endpoint value; automation keeps project time.
+      const auto alpha=unweighted ? Rational(1):clip_alpha(c,at,handle);
+      if (!alpha.num) return;
       const auto &placement=layout_.placement(c);
       const bool lanczos=placement.lanczos.value_or(c.lanczos);
       if (placement.box || lanczos) {
-        paint_fitted(*out,pic,c,placement,lanczos,r.begin,alpha,check);
-        continue;
+        paint_fitted(out,pic,c,placement,lanczos,at,alpha,check);
+        return;
       }
       const auto rotated=c.rotation==90 || c.rotation==270;
       const double w=rotated ? c.crop_height : c.crop_width*real(c.aspect);
       const double h=rotated ? c.crop_width*real(c.aspect) : c.crop_height;
-      const double scale=(c.fit=="fit" ? std::min(layout_.width/w,layout_.height/h) : std::max(layout_.width/w,layout_.height/h))*clip_control(c,"scale",r.begin,1);
-      const double left=(layout_.width-w*scale)/2+clip_control(c,"x",r.begin,0),top=(layout_.height-h*scale)/2+clip_control(c,"y",r.begin,0);
+      const double scale=(c.fit=="fit" ? std::min(layout_.width/w,layout_.height/h) : std::max(layout_.width/w,layout_.height/h))*clip_control(c,"scale",at,1);
+      const double left=(layout_.width-w*scale)/2+clip_control(c,"x",at,0),top=(layout_.height-h*scale)/2+clip_control(c,"y",at,0);
       for (int y=0;y<layout_.height;++y) {
         if (check && y%64==0) check();
         for (int x=0;x<layout_.width;++x) {
@@ -480,9 +661,68 @@ private:
           int ix=c.crop_x+std::min(c.crop_width-1,int(sx*c.crop_width));
           int iy=c.crop_y+std::min(c.crop_height-1,int(sy*c.crop_height));
           auto offset=(std::size_t(iy)*pic.width+ix)*3;
-          blend_rgb(out->pixels[std::size_t(y)*layout_.width+x],pic.rgb.data()+offset,alpha);
+          blend_rgb(out.pixels[std::size_t(y)*layout_.width+x],pic.rgb.data()+offset,alpha);
         }
       }
+  }
+  freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
+    auto out=std::make_shared<freej_engine::Frame>();
+    out->layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
+    const bool has_art=layout_.scene && std::any_of(p_.clips.begin(),p_.clips.end(),
+        [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;});
+    if (has_art) out->pixels=layout_.scene->artwork;
+    else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
+    std::map<std::size_t,std::size_t> consumed,anchors;
+    for(std::size_t i=0;i<p_.mixers.size();++i) if(p_.mixers[i].active_at(r.begin)) {
+      for(auto input:p_.mixers[i].inputs) consumed.emplace(input,i);
+      anchors.emplace(*std::max_element(p_.mixers[i].inputs.begin(),p_.mixers[i].inputs.end()),i);
+    }
+    for(std::size_t first=0;first<p_.clips.size();) {
+      auto end=first+1;while(end<p_.clips.size() && p_.clips[end].track==p_.clips[first].track) ++end;
+      const auto chain=p_.track_effects.find(p_.clips[first].track);
+      const bool filtered=chain!=p_.track_effects.end() &&
+          std::any_of(chain->second.begin(),chain->second.end(),[](const auto &effect){return !effect.bypass;});
+      freej_engine::Frame track;track.layout=out->layout;
+      if(filtered) track.pixels.resize(out->pixels.size(),0);
+      auto &target=filtered ? track:*out;
+      for(std::size_t n=first;n<end;++n) {
+      if(!consumed.count(n)) {paint_clip(n,target,r.begin,false,check);continue;}
+      auto anchor=anchors.find(n);if(anchor==anchors.end()) continue;
+      const auto i=anchor->second;const auto &m=p_.mixers[i];
+      if(!m.progress.empty() && m.first==m.last) {
+        for(auto input:m.inputs) if(p_.clips[input].id==m.incoming) paint_clip(input,target,r.begin,true,check);
+        continue;
+      }
+      std::vector<freej_engine::Frame> inputs(m.inputs.size());
+      std::vector<Frei0rFrame> frames;
+      for(std::size_t input=0;input<inputs.size();++input) {
+        inputs[input].layout=out->layout;
+        inputs[input].pixels.resize(out->pixels.size(),0);
+        paint_clip(m.inputs[input],inputs[input],r.begin,true,check);
+        frames.push_back({inputs[input].pixels.data(),unsigned(layout_.width),unsigned(layout_.height)});
+      }
+      effect_parameters(m.effect,*mixers_[i],r.begin);
+      if(!m.progress.empty()) {
+        auto value=mixer_progress(m,r.frame);
+        if(!mixers_[i]->set_parameter_value(std::stoi(m.progress.substr(1)),Parameter::NUMBER,&value))
+          throw Error("unavailable_capability","/transitions/progress","numeric progress setter failed");
+      }
+      if(check) check();
+      auto pixels=mixers_[i]->process_frames_at(r.seconds(),frames.data(),frames.size());
+      if(!pixels) throw Error("unavailable_capability","/transitions","mixer frame dispatch failed");
+      for(std::size_t pixel=0;pixel<target.pixels.size();++pixel) {
+        const auto value=pixels[pixel];const auto alpha=value>>24;
+        if(alpha) {
+          const std::uint8_t rgb[]={std::uint8_t(value>>16),std::uint8_t(value>>8),std::uint8_t(value)};
+          blend_rgb(target.pixels[pixel],rgb,Rational(alpha,255));
+        }
+      }
+      }
+      if(filtered) {
+        process_effects(chain->second,track_effects_.at(chain->first),track,r.begin,r.begin,check);
+        blend_frame(*out,track);
+      }
+      first=end;
     }
     paint_geometry_cues(p_,layout_,*out,r.begin,check);
     return out;
@@ -492,6 +732,9 @@ private:
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
   std::vector<std::unique_ptr<PictureReader>> readers_;
+  std::vector<std::unique_ptr<FilterInstance>> mixers_;
+  std::vector<EffectInstances> clip_effects_;
+  std::map<std::string,EffectInstances> track_effects_;
   Scaler scaler_{nullptr,sws_freeContext};
   std::optional<AudioWindow> mix_;
   bool delivery_color_;
@@ -510,7 +753,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
 
 Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
-      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues"});
+      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues","transitions","composites","master_effects"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
@@ -553,7 +796,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   load_subtitles(p,assets,ids);
   const auto &tt=array(d.at("tracks"),"/tracks");
   for (std::size_t n=0;n<tt.size();++n) {
-    auto f="/tracks/"+std::to_string(n); fields(tt[n],f,{"id","kind"},{"mix"}); auto name=id(tt[n].at("id"),f+"/id");
+    auto f="/tracks/"+std::to_string(n); fields(tt[n],f,{"id","kind"},{"mix","effects"}); auto name=id(tt[n].at("id"),f+"/id");
     auto kind=str(tt[n].at("kind"),f+"/kind"); if (kind!="video" && kind!="audio") bad(f+"/kind","expected video or audio");
     tracks.emplace(name,std::make_pair(kind,n));
   }
@@ -561,7 +804,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   std::map<std::pair<std::string,int>,std::vector<FrameStamp>> picture_indexes;
   for (std::size_t n=0;n<cc.size();++n) {
     auto f="/clips/"+std::to_string(n); const auto &v=cc[n];
-    fields(v,f,{"id","asset","track","stream","at","range","fade_in","fade_out","transform"});
+    fields(v,f,{"id","asset","track","stream","at","range","fade_in","fade_out","transform"},{"effects"});
     SequenceClip c; c.id=id(v.at("id"),f+"/id"); c.asset=str(v.at("asset"),f+"/asset"); c.track=str(v.at("track"),f+"/track");
     if (!assets.count(c.asset)) bad(f+"/asset","unknown asset ID");
     if (!tracks.count(c.track)) bad(f+"/track","unknown track ID");
@@ -656,6 +899,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   p.width=p.layout().width;
   p.height=p.layout().height;
   load_geometry_cues(p,ids);
+  load_mixers(p,ids);
   load_effects(p);
   load_reactions(p,mode);
   return p;
@@ -685,6 +929,8 @@ Json sequence_report(const Project &p) {
       {"sampling","picture interval hold; nearest pixel center by default, optional Lanczos; differing-rate PCM linear resampling, equal-rate interval hold"},{"mix",mix_report(p)},
       {"audio_reactions",p.reactions},
       {"composition","tracks bottom-to-top, clips in document order; straight alpha over opaque black; SDR RGB code-value interpolation"}};
+  if(!p.mixers.empty()) resolved["mixers"]=mixer_report(p);
+  auto scoped=scoped_effect_explain(p,{});if(!std::get<Json::Array>(scoped.value).empty()) resolved["scoped_effects"]=std::move(scoped);
   if (p.picture_fade_out.num)
     resolved["picture_fade_out"]=Json::Object{{"start",(p.finish-p.picture_fade_out).json()},
         {"end",p.finish.json()},{"end_gain",p.picture_gain(p.finish).json()}};
@@ -746,6 +992,8 @@ Json sequence_explain(const Project &p,std::int64_t index) {
   if (!p.subtitles.empty()) result["subtitles"]=subtitle_explain(p,layout,r.begin);
   if (!p.geometry_cues.empty()) result["geometry_cues"]=geometry_cue_report(p,r.begin);
   if (p.picture_fade_out.num) result["picture_gain"]=p.picture_gain(r.begin).json();
+  if(!p.mixers.empty()) result["mixers"]=mixer_report(p,index);
+  auto scoped=scoped_effect_explain(p,r.begin);if(!std::get<Json::Array>(scoped.value).empty()) result["scoped_effects"]=std::move(scoped);
   if (!layout.id.empty()) result["layout"]=layout.id;
   return result;
 }

@@ -3,6 +3,12 @@
 #include "delivery.h"
 #include <functional>
 namespace freej_edit {
+using EffectInstances=std::vector<std::unique_ptr<FilterInstance>>;
+EffectInstances effect_instances(const std::vector<Effect> &effects,int width,int height);
+void process_effects(const std::vector<Effect> &effects,EffectInstances &instances,
+    freej_engine::Frame &frame,Rational project_time,Rational local_time,const std::function<void()> &check);
+std::shared_ptr<freej_engine::CompositionSource> pre_title_effect_source(const Project &project,
+    std::shared_ptr<freej_engine::CompositionSource> source,int width,int height);
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,std::shared_ptr<freej_engine::CompositionSource> source);
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,
     std::shared_ptr<freej_engine::CompositionSource> source,int width,int height);

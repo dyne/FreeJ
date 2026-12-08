@@ -77,8 +77,9 @@ def main():
                 assert legacy[row['id']]['render_requires_geometry_validation']
                 assert 'requested canvas must pass construction' in legacy[row['id']]['render_support_basis']
             assert row['operations']['mixer']['supported'] == (row['registered'] and row['kind'] in ['mixer2','mixer3'])
-            assert 'native process_frames_at only' in row['operations']['mixer']['support_basis']
-            assert not row['operations']['saved_mixer']['supported']
+            assert 'native process_frames_at and saved sequence' in row['operations']['mixer']['support_basis']
+            assert row['operations']['saved_mixer']['supported'] == (row['registered'] and
+                row['kind'] in ['mixer2','mixer3'] and row['evaluation']['saved_render_eligible'])
             assert row['operations']['seek_replay']['supported'] == (row['registered'] and row['kind']!='source' and row['evaluation']['seek_replay_verified'])
             for operation, kind in [('saved_filter', 'filter'), ('live_filter', 'filter'), ('live_source', 'source')]:
                 expected=(row['registered'] and row['kind'] == kind)

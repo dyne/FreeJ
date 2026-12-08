@@ -6,6 +6,7 @@
 #include "../engine/composition_tick.h"
 #include <optional>
 class Filter;
+class FilterInstance;
 namespace freej_edit {
 struct AudioTrack {
   std::string id, replace, sidechain;
@@ -19,6 +20,7 @@ struct AutomationKey { Rational at; Json value; };
 struct Automation { Json value; std::string interpolation; std::vector<AutomationKey> keys; };
 struct Effect {
   std::string id,plugin;
+  std::string clock="project";
   bool bypass=false;
   std::shared_ptr<Filter> prototype;
   Json descriptor;
@@ -43,9 +45,19 @@ struct SequenceClip {
   std::vector<FrameStamp> frames;
   AudioIndex audio_index;
   std::map<std::string,Automation> controls;
+  std::vector<Effect> effects;
   bool lanczos=false;
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
   bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
+};
+struct SequenceMixer {
+  Effect effect;
+  std::vector<std::size_t> inputs;
+  std::string outgoing,incoming,progress,easing;
+  double from=0,to=1;
+  Rational begin,end;
+  std::int64_t first=0,last=0;
+  bool active_at(Rational t) const { return !(t<begin) && t<end; }
 };
 struct SubtitleCue {
   std::string id, text;
@@ -129,6 +141,9 @@ struct Project {
   std::vector<GeometryCueBinding> geometry_cues;
   CaptionGlossary caption_glossary;
   std::vector<Effect> effects;
+  std::vector<Effect> before_titles,after_titles;
+  std::map<std::string,std::vector<Effect>> track_effects;
+  std::vector<SequenceMixer> mixers;
   std::vector<AudioTrack> audio_tracks;
   double master_gain=1;
   Json::Array reactions;
@@ -171,7 +186,12 @@ SrtFile read_srt(const std::filesystem::path &path,const std::string &field);
 Json import_srt(const std::filesystem::path &path);
 Json edit_capabilities();
 void load_effects(Project &project);
+std::vector<const Effect *> picture_effects(const Project &project);
+Effect load_mixer_effect(const Project &project,const Json &value,const std::string &field);
+std::unique_ptr<FilterInstance> effect_instance(const Effect &effect,int width,int height);
+void effect_parameters(const Effect &effect,FilterInstance &instance,Rational time);
 Json effect_explain(const Project &project,Rational time);
+Json scoped_effect_explain(const Project &project,Rational time);
 std::map<std::string,Automation> load_clip_controls(const Json &value,const std::string &field);
 double clip_control(const SequenceClip &clip,const std::string &name,Rational time,double fallback);
 Json sequence_report(const Project &project);
