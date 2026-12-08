@@ -180,3 +180,7 @@ if __name__ == "__main__":
             verify(args.driver, Path(directory))
             from test_geometry_cues import check_cue_identity
             check_cue_identity(args.driver,Path(directory),watch)
+            from layout_identity import check_layout_identity
+            check_layout_identity(args.driver.parent.parent/'src/freej',Path(directory)/'layout-identity')
+            from delivery_snapshot import check_delivery_snapshot
+            check_delivery_snapshot(args.driver.parent.parent/'src/freej',args.driver.parent/'editor-delivery-snapshot-driver',Path(directory)/'delivery-snapshot')

@@ -138,6 +138,26 @@ freej edit render rough.json --preset reference -o delivery.mkv --json
 freej edit verify rough.json delivery.mkv --target technical --json
 ```
 
+For a named layout, use the same saved revision and ID for both operations:
+
+```sh
+freej edit render project.json --layout Portrait -o portrait.mkv --json
+freej edit verify project.json portrait.mkv --layout Portrait --target technical --json
+```
+
+Verify reports the effective `view` and `identity_version`. New exports bind
+version 2 identity to the selected layout and its inputs. Earlier tagged
+exports retain version 1 checks against the saved default; untagged files still
+fail verification. Keep the saved project and its local inputs with the file.
+
+For a project with named layouts, use the same `--layout NAME` on `explain`,
+`swatch`, file `preview` and `render` that you watched in the player. For example,
+`freej edit render project.json --layout Portrait -o portrait.mkv --json`.
+The response's `view` identifies its ID and dimensions. Omitted `--layout` keeps
+the saved `default_layout`; an unknown ID fails before output publication.
+Selection retains the saved revision, artwork, placements, captions and shared
+master mix. Review status belongs to the revision and inputs that were watched.
+
 Use a fresh destination for a preview bundle. Give the user the playable output, project, and the result of verification. The reference preset carries FFV1 picture and float PCM in Matroska. When capabilities advertise `webm-sdr`, validate its geometry, cadence and audio requirements and render to a .webm file. For web loudness and peak checks select the web target. A successful decode or matching duration alone cannot establish that the exported content matches the edit.
 
 ## JSON results and patch recovery

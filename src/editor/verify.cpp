@@ -422,7 +422,18 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
   if (target!="web" && target!="technical")
     throw Error("invalid_request","/target","expected web or technical");
   const auto settings=validate_delivery(p,preset);
-  const auto identity=delivery_identity(p);
+  const bool legacy=metadata.at("identity_version").null();
+  if (!legacy && text(metadata.at("identity_version"))!="2")
+    throw Error("verification_failed","/output/identity_version","unsupported delivery identity version");
+  if (legacy) {
+    // Earlier tags identify only the saved default. Never infer a different
+    // layout from its raster: distinct layouts may have identical dimensions.
+    if (p.sequence && p.document.has("default_layout") &&
+        p.layout().id!=text(p.document.at("default_layout")))
+      throw Error("verification_failed","/output/layout","earlier deliveries can verify only the saved default layout");
+  } else if (metadata.at("view").null() || text(metadata.at("view"))!=p.picture_view().dump())
+    throw Error("verification_failed","/output/layout","delivery layout differs from the selected project view");
+  const auto identity=legacy ? legacy_delivery_identity(p):delivery_identity(p);
   if (metadata.at("identity_sha256").null() || text(metadata.at("identity_sha256"))!=identity_digest(identity))
     throw Error("verification_failed","/output/project_identity","delivery was rendered from a different project, asset, font or effect build");
   Findings issues;
@@ -490,6 +501,8 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
   if (check_identity!=media.digest)
     throw Error("verification_failed","/output","artifact changed while it was being verified");
   check_delivery_inputs(p);
+  if (!legacy && identity_digest(delivery_identity(p))!=identity_digest(identity))
+    throw Error("verification_failed","/layout","layout inputs changed during verification");
   Json relative_lag;
   if (content.picture_lag && !content.sync.null())
     relative_lag=(Rational(number(content.sync.at("audio_lag_ms")),1000)-*content.picture_lag).json();
@@ -498,7 +511,7 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
           {"tolerance_lu",target=="web" ? Json(2) : Json()},{"max_dbtp",target=="web" ? Json(-1) : Json()}}},
       {"artifact",Json::Object{{"path",media.path.string()},{"bytes",std::int64_t(size)},{"sha256",media.digest},
           {"container",container},{"duration",container_duration}}},
-      {"identity",identity},{"expected_duration",duration.json()},
+      {"identity",identity},{"identity_version",legacy ? 1:2},{"view",p.picture_view()},{"expected_duration",duration.json()},
       {"video",Json::Object{{"stream",video},{"decoded_frames",std::int64_t(frames.size())},{"expected_frames",p.output_count()},
           {"end_time",video_end.json()},{"first",content.first},{"last",content.last},{"black",content.black.report()},
           {"content",content.picture_content}}},

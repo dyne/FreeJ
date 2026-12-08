@@ -23,6 +23,7 @@ Json delivery_capabilities();
 int delivery_channels(const Project &project);
 DeliveryVideo validate_delivery(const Project &project,DeliveryPreset preset);
 Json delivery_identity(const Project &project);
+Json legacy_delivery_identity(const Project &project);
 std::string identity_digest(const Json &identity);
 void check_delivery_inputs(const Project &project);
 Json verify_delivery(const Project &project,const std::filesystem::path &artifact, const std::string &target);

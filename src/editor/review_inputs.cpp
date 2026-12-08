@@ -32,6 +32,7 @@ ReviewInput::ReviewInput(const std::filesystem::path &path):state_(std::make_uni
 
 ReviewInput::~ReviewInput()=default;
 const std::filesystem::path &ReviewInput::opened_path() const { return state_->opened; }
+const std::filesystem::path &ReviewInput::original_path() const { return state_->original; }
 
 void ReviewInput::verify() const {
   const auto &s=*state_;

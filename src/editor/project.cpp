@@ -241,6 +241,22 @@ OutputFrame Project::resolve(std::int64_t index) const {
   return result;
 }
 
+std::size_t Project::resolve_layout(const std::optional<std::string> &id) const {
+  if (!id) return default_layout;
+  auto found=std::find_if(layouts.begin(),layouts.end(),[&](const auto &layout) {
+    return !layout.id.empty() && layout.id==*id;
+  });
+  if (found==layouts.end()) throw Error("invalid_request","/layout","unknown layout: "+*id);
+  return found-layouts.begin();
+}
+void Project::select_layout(const std::optional<std::string> &id) {
+  default_layout=resolve_layout(id);
+  if (sequence) { width=layout().width; height=layout().height; }
+}
+Json Project::picture_view() const {
+  return Json::Object{{"id",sequence && !layout().id.empty() ? Json(layout().id):Json()},
+      {"width",width},{"height",height}};
+}
 Json Project::explain(std::int64_t index) const {
   if (sequence) return sequence_explain(*this,index);
   auto resolved=resolve(index);
@@ -304,7 +320,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       std::cout<<"       freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json\n"
           "           (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)\n"
           "       append returns the patch and inverse; default placement is the named track's end\n";
-      std::cout<<"       freej edit explain PROJECT --frame N --json\n";
+      std::cout<<"       freej edit explain PROJECT --frame N [--layout NAME] --json\n";
       std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
       std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
       std::cout<<"       freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json\n";
@@ -313,15 +329,15 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       std::cout<<"       freej edit layout SCENE [-o NEW.png] --json\n";
       std::cout<<"       freej edit import-srt FILE --json\n";
       std::cout<<"       freej edit suggest-captions PROJECT --attachment ID --json\n";
-      std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY --json\n";
-      std::cout<<"       freej edit render PROJECT -o FILE [--preset reference|webm-sdr] [--json]\n"
-          "       freej edit verify PROJECT OUTPUT [--target technical|web] --json\n";
+      std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] --json\n";
+      std::cout<<"       freej edit render PROJECT -o FILE [--layout NAME] [--preset reference|webm-sdr] [--json]\n"
+          "       freej edit verify PROJECT OUTPUT [--layout NAME] [--target technical|web] --json\n";
       std::cout<<"       freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
           "       freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]\n"
           "       freej edit notes PROJECT --json\n"
           "       freej edit note PROJECT --id ID --json\n"
           "       freej edit review-status PROJECT --json\n"
-          "       freej edit preview PROJECT -o FILE [--json]\n"
+          "       freej edit preview PROJECT -o FILE [--layout NAME] [--json]\n"
           "       freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]\n"
           "       proposals are marked NOT SAVED; notes/approvals disabled; apply with edit patch, then R reloads saved revision\n"
           "       freej edit preview --show SHOW.js --screen   rehearse a trusted local script; native recording/streaming disabled\n"
@@ -333,6 +349,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
           "       typed entries use id/value; placements also layout; mix uses track/value (null removes mix)\n"
           "       schema patch documents exact operations, add-before ordering and generated inverse fields\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
+      std::cout<<"       explain/swatch/file preview/render: --layout selects a saved ID; omitted uses default_layout; results include view ID/width/height\n";
       std::cout<<"       geometry cue host API: GeometryLayer.exportCue(relativePath, JSONtext) returns SHA-256;\n"
           "       GeometryLayer.cueFrame(relativePath, SHA256, frame, layer) reads a pinned standalone cue\n"
           "       version-2 geometry_cues bind SHA-256-pinned drawings above footage; schema sequence documents timing/layers\n";
@@ -405,6 +422,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
     std::string preset_option,target,attachment_id,note_id;
+    std::optional<std::string> layout_id;
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
     if (command=="verify") {
@@ -415,6 +433,11 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     for (int i=command=="verify" ? 4 : 3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
+      else if ((command=="explain" || command=="swatch" || command=="preview" || command=="render" || command=="verify") &&
+               option=="--layout" && !layout_id && i+1<argc) {
+        layout_id=argv[++i];
+        if (layout_id->empty()) invalid("/layout","expected a saved layout ID");
+      }
       else if (command=="note" && option=="--id" && note_id.empty() && i+1<argc) {
         note_id=argv[++i];
         if (note_id.empty()) invalid("/id","expected a review note ID");
@@ -473,6 +496,11 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     if(!proposal.empty() && around.empty()) invalid("/proposal","proposal requires an explicit --around or --around-end boundary");
     if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
     Json result;
+    auto picture_project=[&] {
+      auto project=load_project(argv[2]);
+      project.select_layout(layout_id);
+      return project;
+    };
     const auto preset=delivery_preset(preset_option);
     if (!preset_option.empty()) require_delivery(preset);
     if (command=="layout") {
@@ -498,7 +526,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       result=patch_project(argv[2],patch,dry_run);
     } else if (command=="swatch") {
       if(frame<0 || output.empty()) invalid("/arguments","swatch requires --frame N and -o DIRECTORY");
-      result=swatch(load_project(argv[2]),output,frame);
+      result=swatch(picture_project(),output,frame);
     } else if(command=="suggest-cuts") {
       if(boundary_clip.empty() || request_file.empty()) invalid("/arguments","suggest-cuts requires --clip ID and --request FILE");
       result=suggest_command(load_project(argv[2]),boundary_clip,request_file,words);
@@ -519,13 +547,15 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       if (!preset_option.empty()) std::get<Json::Object>(result.value)["preset"]=delivery_name(preset);
     }
     else if (command=="verify") {
-      result=verify_delivery(load_project(argv[2]),output,target);
+      result=verify_delivery(picture_project(),output,target);
       std::cout<<result.dump()<<'\n';
       return std::get<bool>(result.at("ok").value) ? 0 : 2;
     }
     else if (command=="explain") {
       if (frame<0) invalid("/frame","explain requires --frame N");
-      result=load_project(argv[2]).explain(frame);
+      auto project=picture_project();
+      result=project.explain(frame);
+      std::get<Json::Object>(result.value)["view"]=project.picture_view();
     }
     else if (command=="render" || command=="preview") {
       if (output.empty()) invalid("/output","preview/render requires -o FILE");
@@ -533,9 +563,11 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
         Project candidate;
         if(proposal.empty()) candidate=load_project(argv[2]);
         else candidate=load_sequence(patch_project(argv[2],proposal,true).at("project"),std::filesystem::canonical(argv[2]));
+        candidate.select_layout(layout_id);
         result=preview_edge_command(candidate,output,around,context,around_end ? "end":"start");
+        std::get<Json::Object>(result.value)["view"]=candidate.picture_view();
         if(!proposal.empty()) std::get<Json::Object>(result.value)["proposal"]=Json::Object{{"path",proposal},{"applied",false}};
-      } else result=render_command(load_project(argv[2]),output,preset);
+      } else result=render_command(picture_project(),output,preset);
       std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);

@@ -135,7 +135,7 @@ std::string identity_digest(const Json &identity) {
   const auto bytes=identity.dump();
   return digest_bytes(reinterpret_cast<const std::uint8_t *>(bytes.data()),bytes.size());
 }
-Json delivery_identity(const Project &project) {
+Json legacy_delivery_identity(const Project &project) {
   Json::Object assets;
   Json::Array fonts,effects;
   if (project.sequence) for (const auto &clip:project.clips) assets[clip.asset]=clip.source.digest;
@@ -151,6 +151,35 @@ Json delivery_identity(const Project &project) {
     Json::Object cues;
     for (const auto &binding:project.geometry_cues) cues.emplace(binding.id,binding.cue->digest);
     identity.emplace("geometry_cues",std::move(cues));
+  }
+  return identity;
+}
+Json delivery_identity(const Project &project) {
+  auto identity=legacy_delivery_identity(project);
+  auto &fields=std::get<Json::Object>(identity.value);
+  fields["version"]=2;
+  fields["view"]=project.picture_view();
+  if (project.sequence) {
+    Json::Object artwork,subtitles;
+    const auto &layout=project.layout();
+    if (layout.scene) for (const auto &[name,input]:layout.scene->review_inputs) {
+      try {
+        const auto digest=input->digest();
+        // A symlink can be replaced without changing the opened inode. Bind
+        // the consumed snapshot and require the selected pathname to agree.
+        if (digest_file(input->original_path())!=digest)
+          throw Error("media_error","/layout","selected layout input changed after load; destination preserved");
+        artwork[std::filesystem::relative(input->original_path(),project.project_path.parent_path()).generic_string()]=digest;
+      } catch (const Error &error) {
+        if (error.code=="changed_review_input" || error.code=="unverified_review_input")
+          throw Error("media_error","/layout","selected layout input changed after load; destination preserved");
+        throw;
+      }
+    }
+    for (const auto &attachment:project.subtitles) subtitles[attachment.id]=attachment.srt.digest;
+    fields["artwork"]=std::move(artwork);
+    fields["subtitles"]=std::move(subtitles);
+    fields["caption_font"]=layout.subtitles ? Json(layout.subtitles->font_digest):Json();
   }
   return identity;
 }

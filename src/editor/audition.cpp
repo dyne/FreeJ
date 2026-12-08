@@ -311,6 +311,7 @@ Json preview_edge(const Project &p,const std::filesystem::path &output,const std
   }
   write_file(staging.path/"contact-sheet.html",html);
   Json report=Json::Object{{"ok",true},{"version",2},{"command","preview"},{"scheduler","timeline"},{"cut",cut},
+      {"view",p.picture_view()},
       {"revision",p.document.at("revision")},{"output",final.string()},{"media",std::move(media)},
       {"boundaries",std::move(boundaries)},{"frames",std::move(snapshots)},{"contact_sheet","contact-sheet.html"}};
   if (!p.geometry_cues.empty()) std::get<Json::Object>(report.value)["geometry_cues"]=geometry_cue_report(p);
@@ -352,7 +353,7 @@ Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t fr
     images.emplace_back(Json::Object{{"file",name},{"width",int(w)},{"height",int(h)}});
   }
   Json report=Json::Object{{"ok",true},{"command","swatch"},{"frame",frame},{"time",request.begin.json()},
-      {"output",final.string()},{"images",std::move(images)},{"explain",p.explain(frame)}};
+      {"output",final.string()},{"images",std::move(images)},{"explain",p.explain(frame)},{"view",p.picture_view()}};
   write_file(staging.path/"swatch.json",report.dump()+"\n");
   for(const auto &c:p.clips) if(inspect(c.source.path).digest!=c.source.digest)
     throw Error("media_error","/assets","source changed during swatch; bundle not published");

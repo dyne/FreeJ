@@ -567,6 +567,8 @@ def main():
             assert gap["video"] == gap["audio"] == []
             trace = call("explain", "--frame", 2)
             assert trace.pop("layout") == layout_id
+            assert trace.pop("view") == {"id":layout_id,"width":canvas_width,
+                                         "height":1080 if layout_id=="Landscape" else 1920}
             assert trace["video"][0].pop("destination") == destination
             assert trace["video"][0].pop("sampling") == ("nearest" if layout_id == "Landscape" else "lanczos")
             traces.append(trace)

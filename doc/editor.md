@@ -23,6 +23,44 @@ creates a lossless A/V artifact for the project's declared interval. Trim that
 interval to make a short preview. Results identify the command and scheduler.
 An explicit `live` scheduler is rejected before the project or output is opened.
 
+For named layouts, use the same saved view for inspection and file output:
+
+```sh
+freej edit explain project.json --layout Portrait --frame 75 --json
+freej edit swatch project.json --layout Portrait --frame 75 -o portrait-swatch --json
+freej edit preview project.json --layout Portrait -o portrait-preview.mkv --json
+freej edit render project.json --layout Portrait -o portrait.mkv --json
+```
+
+These commands return `view` with the resolved `id`, `width` and `height`.
+Selection uses the player's layout resolver and includes that view's artwork,
+clip placement, titles and captions. The shared cadence and master mix stay on
+the saved sequence clock. Omit `--layout` to retain `default_layout`; an unknown
+ID fails before creating a file or bundle. A version-1 or unnamed sequence has
+a null view ID and accepts no named selection. Cut bundles also accept
+`--layout` with `--around` or `--around-end`, including a proposed patch.
+The saved project and review notes are unchanged by selection.
+
+Verify a named delivery against that same saved revision and layout:
+
+```sh
+freej edit render project.json --layout Portrait -o portrait.mkv --json
+freej edit verify project.json portrait.mkv --layout Portrait --target technical --json
+```
+
+New exports carry identity version 2 and the resolved view ID and dimensions.
+Verification reports `identity_version` and `view`, and rejects a different
+layout even when both layouts have the same dimensions. The identity also binds
+the project, media, fonts, effects, geometry cues, selected artwork and captions.
+Omitting `--layout` still selects the saved default. Earlier tagged exports
+without an identity version retain their original identity checks and verify
+only against that saved default; they report version 1. Untagged files and
+changed revisions or inputs retain their verification failures. Selection and
+verification leave the project and its review notes unchanged.
+Scene identities use the input snapshots consumed during rasterization. A
+changed selected scene, image or scene font prevents publication and preserves
+the previous output; inputs belonging only to another layout do not affect it.
+
 ## Create a sequence from local media
 
 `edit create` writes a new version-2 sequence from selected picture and/or sound.
@@ -341,7 +379,8 @@ freej edit play project.json --layout Portrait --start 00:00:03 --pause-at 00:00
 
 In the reopened Portrait view the title is near the bottom. Switch to
 Landscape to see its earlier position. `validate` reports both placements
-under `resolved.layouts`. `explain` uses the project's default layout.
+under `resolved.layouts`. `explain` uses the project's default layout unless
+`--layout NAME` selects another saved ID.
 
 Close the player. Run the glossary review and apply the supplied patch for
 the first suggestion. The patch expects revision 3 and produces revision 4.

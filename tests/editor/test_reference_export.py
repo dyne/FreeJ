@@ -272,6 +272,9 @@ def main():
         cue_root=Path(evidence)/"reference" if evidence else root
         cue_root.mkdir(parents=True,exist_ok=True)
         check_reference_cues(cli,cue_root,Path(sys.argv[4]).resolve(),Path(sys.argv[5]).resolve())
+        from layout_selection import check_layout_selection
+        driver=Path(sys.argv[4]).resolve()
+        check_layout_selection(cli,cue_root/'layout-selection',driver,driver.parent/'editor-text-oracle')
 
 
 if __name__ == "__main__":

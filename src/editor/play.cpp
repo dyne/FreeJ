@@ -915,14 +915,7 @@ int play_command(int argc,char **argv,bool screen_preview) {
   }();
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
-  auto selected=p.default_layout;
-  if (layout_id && !note_id) {
-    auto found=std::find_if(p.layouts.begin(),p.layouts.end(),[&](const auto &layout) {
-      return !layout.id.empty() && layout.id==*layout_id;
-    });
-    if (found==p.layouts.end()) throw Error("invalid_request","/layout","unknown layout: "+*layout_id);
-    selected=found-p.layouts.begin();
-  }
+  auto selected=p.resolve_layout(note_id ? std::nullopt:layout_id);
   auto frame=[&](Rational t) {
     if (!(t<p.finish)) throw Error("invalid_request","/time","review time outside sequence");
     auto pos=t*p.cadence;
