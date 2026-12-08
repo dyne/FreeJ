@@ -9,6 +9,10 @@
 #include <cmath>
 #include <fstream>
 #include <set>
+#ifdef FREEJ_FREI0R_BUNDLED
+#include <frei0r/bundle.h>
+#include <frei0r-inventory.h>
+#endif
 
 namespace freej_edit {
 namespace {
@@ -119,7 +123,7 @@ Json parameters(FilterInstance *instance,Freior &prototype) {
   return out;
 }
 struct CatalogEntry {std::shared_ptr<Filter> prototype;Json description;};
-std::map<std::string,CatalogEntry> catalog() {
+std::map<std::string,CatalogEntry> catalog(std::map<std::string,std::string> *failures=nullptr) {
   std::map<std::string,CatalogEntry> out;
 #ifdef WITH_FREI0R
   Plugger plugger;
@@ -133,18 +137,145 @@ std::map<std::string,CatalogEntry> catalog() {
 #else
     auto provider="frei0r.directory";auto build=hash_file(identity);auto id="directory:"+build;auto plugin_key=build;
 #endif
-    auto defaults=instance(prototype,8,8);
+    // These dimensions/defaults have pixel oracles in the native fixtures.
+    // Other bundled plugins may require larger geometry or expensive state.
+#ifdef FREEJ_FREI0R_BUNDLED
+    bool probe=identity=="brightness" || identity=="invert0r" || identity=="onecol0r";
+#else
+    bool probe=true; // Preserve the established directory-provider contract.
+#endif
+    auto defaults=probe ? instance(prototype,8,8):nullptr;
     Json description=Json::Object{{"id",id},{"provider_id",provider},{"plugin_id",plugin_key},{"registration",identity},
       {"display_name",fr->info.name},{"author",fr->author()},{"description",fr->description()},
       {"plugin_type",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER ? "filter":fr->info.plugin_type==F0R_PLUGIN_TYPE_SOURCE ? "source":
         fr->info.plugin_type==F0R_PLUGIN_TYPE_MIXER2 ? "mixer2":"mixer3"},{"color_model",fr->info.color_model},
       {"plugin_version",Json::Array{fr->info.major_version,fr->info.minor_version}}, {"build_sha256",build},
-      {"render_supported",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER && bool(defaults)},
-      {"default_geometry",Json::Object{{"width",8},{"height",8}}},{"parameters",parameters(defaults.get(),*fr)}};
+      // This is adapter/kind eligibility, not proof for every canvas size.
+      // load_effects always constructs at the requested geometry below.
+      {"render_supported",fr->info.plugin_type==F0R_PLUGIN_TYPE_FILTER && (!probe || bool(defaults))},
+      {"render_support_basis","registered one-input filter; requested canvas must pass construction"},
+      {"render_requires_geometry_validation",true},
+      {"default_geometry",defaults ? Json(Json::Object{{"width",8},{"height",8}}):Json()},{"parameters",parameters(defaults.get(),*fr)}};
     out.emplace(id,CatalogEntry{prototype,std::move(description)});
   }
+#ifdef FREEJ_FREI0R_BUNDLED
+  if(failures) for(std::size_t n=0;n<f0r_bundle_plugin_count();++n) {
+    auto d=f0r_bundle_plugin_by_index(n);
+    if(d && d->id) failures->emplace(d->id,plugger.registration_failure(d->id));
+  }
+#endif
 #endif
   return out;
+}
+Json plugin_inventory(const std::map<std::string,CatalogEntry> &registered,const std::map<std::string,std::string> &failures) {
+  Json::Array plugins;
+  Json bundle;
+#ifdef FREEJ_FREI0R_BUNDLED
+  auto producer=Json::parse(freej_inventory_plugins);
+  std::map<std::string,Json> facts;
+  if(!producer.null()) for(auto &row:std::get<Json::Array>(producer.at("plugins").value)) {
+    auto id=str(row.at("id"),"/inventory");
+    if(!facts.emplace(id,row).second) throw Error("inventory_mismatch","/inventory", "duplicate producer ID: "+id);
+  }
+  std::set<std::string> seen;
+  for(std::size_t n=0;n<f0r_bundle_plugin_count();++n) {
+    auto d=f0r_bundle_plugin_by_index(n);
+    if(!d || d->descriptor_version!=F0R_PLUGIN_DESCRIPTOR_VERSION || d->descriptor_size<F0R_PLUGIN_DESCRIPTOR_SIZE ||
+        !d->id || !*d->id || f0r_bundle_plugin_by_id(d->id)!=d || !seen.insert(d->id).second)
+      throw Error("inventory_mismatch","/inventory","invalid or duplicate runtime descriptor at index "+std::to_string(n));
+    auto identity=std::string("builtin:")+d->id;
+    auto found=registered.find(identity);
+    Freior *fr=found==registered.end() ? nullptr:static_cast<Freior *>(found->second.prototype.get());
+    auto source=facts.find(d->id);
+    if(!producer.null() && source==facts.end()) throw Error("inventory_mismatch","/inventory","runtime ID absent from producer: "+std::string(d->id));
+    Json::Object row{{"id",identity},{"canonical_id",d->id},{"provider_id","frei0r.builtin"},
+      {"descriptor_index",std::int64_t(n)},{"descriptor_version",int(d->descriptor_version)},
+      {"descriptor_size",int(d->descriptor_size)},{"registered",bool(fr)},
+      {"registration_failure",fr ? Json():Json(failures.at(d->id))},
+      {"display_name",nullptr},{"author",nullptr},{"explanation",nullptr},{"color_model",nullptr},
+      {"frei0r_version",nullptr},{"plugin_version",nullptr},{"default_geometry",nullptr},
+      {"parameter_count",nullptr},{"parameters_known",false},
+      {"callbacks",Json::Object{{"init",bool(d->init)},{"deinit",bool(d->deinit)},{"get_plugin_info",bool(d->get_plugin_info)},
+        {"get_param_info",bool(d->get_param_info)},{"construct",bool(d->construct)},{"destruct",bool(d->destruct)},
+        {"set_param_value",bool(d->set_param_value)},{"get_param_value",bool(d->get_param_value)},
+        {"update",bool(d->update)},{"update2",bool(d->update2)}}}};
+    Json::Array controls;
+    int kind=fr ? fr->info.plugin_type:-1;
+    if(fr) {
+      row["parameter_count"]=fr->info.num_params;row["parameters_known"]=true;
+      row["display_name"]=fr->info.name;row["author"]=fr->info.author;row["explanation"]=fr->info.explanation;
+      row["color_model"]=fr->info.color_model;row["frei0r_version"]=fr->info.frei0r_version;
+      row["plugin_version"]=Json::Array{fr->info.major_version,fr->info.minor_version};
+      auto &legacy=found->second.description;
+      for(int p=0;p<fr->info.num_params;++p) {
+        auto &info=fr->param_infos[p];auto control=std::get<Json::Object>(std::get<Json::Array>(legacy.at("parameters").value)[p].value);
+        control["abi_index"]=p;control["abi_type"]=info.type;control["explanation"]=info.explanation;
+        control["default_verified"]=!control.at("default").null();
+        control["default_unknown_reason"]=control.at("default").null() ? Json(info.type==F0R_PARAM_STRING ? "native string ABI unsupported":"no verified safe discovery geometry"):Json();
+        controls.emplace_back(std::move(control));
+      }
+      row["default_geometry"]=legacy.at("default_geometry");
+    } else if(source!=facts.end()) {
+      // Rejected registrations still belong to the archive. Producer facts
+      // require no unsafe construction or second init/deinit lifecycle.
+      auto &fact=source->second;
+      row["parameter_count"]=fact.at("num_params");row["parameters_known"]=true;
+      row["display_name"]=fact.at("name");row["author"]=fact.at("author");row["explanation"]=fact.at("explanation");
+      row["color_model"]=fact.at("color_model");row["frei0r_version"]=fact.at("frei0r_version");
+      row["plugin_version"]=Json::Array{fact.at("major_version"),fact.at("minor_version")};
+      kind=int(std::get<std::int64_t>(fact.at("plugin_type").value));
+      for(auto &p:std::get<Json::Array>(fact.at("parameters").value)) {
+        int index=int(std::get<std::int64_t>(p.at("index").value));int type=int(std::get<std::int64_t>(p.at("type").value));
+        controls.emplace_back(Json::Object{{"id","p"+std::to_string(index+1)},{"index",index+1},{"abi_index",index},{"abi_type",type},
+          {"display_name",p.at("name")},{"type",Parameter::type_name(static_cast<Parameter::Type>(type))},{"explanation",p.at("explanation")},
+          {"default",nullptr},{"default_verified",false},{"default_unknown_reason","plugin not registered"},{"supported",false},
+          {"unavailable_reason","plugin not registered"}});
+      }
+      row["default_geometry"]=nullptr;
+    }
+    row["kind"]=kind==0 ? "filter":kind==1 ? "source":kind==2 ? "mixer2":kind==3 ? "mixer3":"unknown";
+    row["arity"]=kind==0 ? Json(1):kind==1 ? Json(0):kind==2 ? Json(2):kind==3 ? Json(3):Json();
+    row["parameters"]=controls;
+    row["geometry"]=Json::Object{{"operation","saved_filter"},{"min",8},{"max",2048},{"multiple",8},{"verified",!row["default_geometry"].null()},
+      {"verification_reason",!fr ? Json("plugin not registered; geometry is unverified"):
+        row["default_geometry"].null() ? Json("not constructed during discovery; validate at requested geometry"):Json()}};
+    auto operation=[&](bool supported,const char *reason) {return Json(Json::Object{{"supported",supported},{"failure_reason",supported ? Json():Json(reason)}});};
+    const bool saved_eligible=fr && std::get<bool>(found->second.description.at("render_supported").value);
+    row["operations"]=Json::Object{{"saved_filter",operation(saved_eligible,"saved edits require a registered one-input filter and any discovery probe must succeed")},
+      {"live_filter",operation(fr && kind==0,"live filters support registered one-input filters only")},
+      {"live_source",operation(fr && kind==1,"live generators support registered sources only")},
+      {"mixer",operation(false,"multi-input invocation is not implemented")}};
+    auto &saved=std::get<Json::Object>(std::get<Json::Object>(row["operations"].value).at("saved_filter").value);
+    saved["support_basis"]="native adapter kind and registration; requested canvas must pass construction";
+    saved["requires_geometry_validation"]=true;
+    row["metadata_source"]=fr ? "runtime":source!=facts.end() ? "producer":"unavailable";
+    row["metadata_unavailable_reason"]=!fr && source==facts.end() ? Json("registration failed and no producer catalog is available"):Json();
+    if(source!=facts.end()) {
+      auto &fact=source->second;
+      auto same=[&](const char *key,const Json &value) {if(fact.at(key).dump()!=value.dump()) throw Error("inventory_mismatch","/inventory",std::string(d->id)+": producer/runtime mismatch in "+key);};
+      same("index",std::int64_t(n));same("descriptor_version",int(d->descriptor_version));same("descriptor_size",int(d->descriptor_size));
+      same("update",bool(d->update));same("update2",bool(d->update2));
+      if(fr) {
+        same("name",row["display_name"]);same("author",row["author"]);same("explanation",row["explanation"]);
+        same("plugin_type",kind);same("color_model",row["color_model"]);same("frei0r_version",row["frei0r_version"]);
+        same("major_version",fr->info.major_version);same("minor_version",fr->info.minor_version);same("num_params",fr->info.num_params);
+        auto &params=std::get<Json::Array>(fact.at("parameters").value);
+        if(params.size()!=controls.size()) throw Error("inventory_mismatch","/inventory",std::string(d->id)+": parameter count mismatch");
+        for(std::size_t p=0;p<params.size();++p) {
+          Json actual=Json::Object{{"index",std::int64_t(p)},{"type",fr->param_infos[p].type},{"name",fr->param_infos[p].name},{"explanation",fr->param_infos[p].explanation}};
+          if(actual.dump()!=params[p].dump()) throw Error("inventory_mismatch","/inventory",std::string(d->id)+": parameter metadata mismatch");
+        }
+      }
+    }
+    plugins.emplace_back(std::move(row));
+  }
+  if(!producer.null() && facts.size()!=seen.size()) throw Error("inventory_mismatch","/inventory","producer contains IDs absent from runtime");
+  bundle=Json::Object{{"archive_sha256",FREEJ_INVENTORY_ARCHIVE_SHA256},{"manifest",Json::parse(freej_inventory_manifest)},
+    {"provenance",Json::parse(freej_inventory_provenance)},{"omissions",Json::parse(freej_inventory_omissions)},
+    {"producer_catalog_present",!producer.null()}};
+#endif
+  return Json::Object{{"version",1},{"membership",bundle.null() ? "no embedded bundle":"descriptor registry"},
+    {"bundle",std::move(bundle)},{"plugins",std::move(plugins)}};
 }
 void apply_parameters(const Effect &effect,FilterInstance &inst,Rational t) {
   for(const auto &[id,control]:effect.parameters) set_parameter(inst,std::stoi(id.substr(1)),evaluated(control,t));
@@ -152,9 +283,12 @@ void apply_parameters(const Effect &effect,FilterInstance &inst,Rational t) {
 }
 
 Json edit_capabilities() {
-  Json::Array effects;for(auto &[id,entry]:catalog()) effects.push_back(entry.description);
+  std::map<std::string,std::string> failures;
+  auto installed=catalog(&failures);
+  Json::Array effects;for(auto &[id,entry]:installed) effects.push_back(entry.description);
   return Json::Object{{"ok",true},{"version",1},{"profile",FREEJ_NATIVE_PROFILE},{"host_version",VERSION},
     {"executable_sha256",hash_file("/proc/self/exe")},{"effects",std::move(effects)},
+    {"frei0r_inventory",plugin_inventory(installed,failures)},
     {"delivery",delivery_capabilities()},
     {"dialogue_limiter",limiter_capability()},
     {"effect_scope","ordered post-composition filters after titles"},

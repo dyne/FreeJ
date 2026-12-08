@@ -1,0 +1,37 @@
+set(catalog_binary "$<TARGET_FILE:freej>")
+set(catalog_identity_args)
+set(catalog_output "@FREEJ_CATALOG_OUTPUT@")
+if(FREEJ_CATALOG_INSTALL_BINARY)
+    # Compatibility installation rewrites RPATH and therefore executable hash.
+    # DESTDIR and a relocated --prefix must identify the installed bytes too.
+    if(IS_ABSOLUTE "@CMAKE_INSTALL_BINDIR@")
+        set(catalog_installed_binary "$ENV{DESTDIR}@CMAKE_INSTALL_BINDIR@/freej")
+    else()
+        set(catalog_installed_binary "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@CMAKE_INSTALL_BINDIR@/freej")
+    endif()
+    # Discovery uses the matching build executable's working loader paths;
+    # installation need not supply the compatibility runtime environment.
+    set(catalog_identity_args --identity-binary "${catalog_installed_binary}")
+    # Each invocation owns its own generation inputs/outputs. The build target
+    # and concurrent installs cannot replace bytes before file(INSTALL).
+    string(RANDOM LENGTH 24 ALPHABET 0123456789abcdef catalog_nonce)
+    set(catalog_output "@PROJECT_BINARY_DIR@/doc/frei0r-install-${catalog_nonce}")
+endif()
+execute_process(COMMAND "@Python3_EXECUTABLE@" "@FREEJ_CATALOG_GENERATOR@"
+    --binary "${catalog_binary}" ${catalog_identity_args} --tags "@FREEJ_CATALOG_TAGS@"
+    --producer "@FREEJ_CATALOG_PRODUCER@" --output "${catalog_output}"
+    RESULT_VARIABLE catalog_status)
+if(NOT catalog_status STREQUAL "0")
+    message(FATAL_ERROR "frei0r catalog generation failed (${catalog_status}); use a runnable target executable")
+endif()
+if(FREEJ_CATALOG_INSTALL_BINARY)
+    if(IS_ABSOLUTE "@freej_editor_skill@")
+        set(catalog_destination "@freej_editor_skill@/references")
+    else()
+        set(catalog_destination "${CMAKE_INSTALL_PREFIX}/@freej_editor_skill@/references")
+    endif()
+    file(INSTALL DESTINATION "${catalog_destination}" TYPE FILE FILES
+        "${catalog_output}/frei0r-index.md" "${catalog_output}/frei0r-reference.md"
+        "${catalog_output}/frei0r-inventory.json")
+    file(REMOVE_RECURSE "${catalog_output}")
+endif()

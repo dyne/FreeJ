@@ -24,6 +24,7 @@
 #ifdef WITH_FREI0R
 
 #include <vector>
+#include <string>
 
 #include <linklist.h>
 #include <frei0r.h>
@@ -49,6 +50,7 @@ class Freior: public Filter {
   f0r_plugin_info_t info;
 
   bool opened;
+  std::string open_failure;
 
   // Public compatibility members used by existing native embeddings.
   std::vector<f0r_param_info_t> param_infos;

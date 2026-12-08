@@ -21,8 +21,10 @@ printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
 cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
-cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$docs/skills/freej-edit/scripts/"
+cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$skill"/scripts/*.json "$docs/skills/freej-edit/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej-edit/references/"
+# Generated BUNDLE references are install outputs, not checked-in ABI copies.
+touch "$docs/skills/freej-edit/references/"{frei0r-index.md,frei0r-inventory.json,frei0r-reference.md}
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
     "$docs/COPYING" "$docs/clay/LICENSE.md" "$docs/spidermonkey/"{LICENSE,engine.lock} \
     "$docs/scripts/javascript/examples/modern-show.js" "$docs/scripts/javascript/lib/param.js" \
@@ -45,11 +47,16 @@ freej/.agents/skills/freej-edit/SKILL.md
 freej/.agents/skills/freej-edit/references/automation.md
 freej/.agents/skills/freej-edit/references/design.md
 freej/.agents/skills/freej-edit/references/drawing.md
+freej/.agents/skills/freej-edit/references/frei0r-index.md
+freej/.agents/skills/freej-edit/references/frei0r-inventory.json
+freej/.agents/skills/freej-edit/references/frei0r-reference.md
 freej/.agents/skills/freej-edit/references/scripting.md
 freej/.agents/skills/freej-edit/references/timeline.md
 freej/.agents/skills/freej-edit/scripts/design_text.js
 freej/.agents/skills/freej-edit/scripts/fingerprint-show.js
 freej/.agents/skills/freej-edit/scripts/freej_edit.py
+freej/.agents/skills/freej-edit/scripts/frei0r-use-tags.json
+freej/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py
 freej/.agents/skills/freej-edit/scripts/hatch-study.js
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
