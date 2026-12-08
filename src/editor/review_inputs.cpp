@@ -89,7 +89,8 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
     // Keep the ordered per-attachment representation used by existing approvals.
     captions.assign(p.subtitles.size(),layout.subtitles->font_digest);
   }
-  for (const auto &effect:p.effects) if (!effect.bypass) {
+  for (const auto *binding:picture_effects(p)) if (!binding->bypass) {
+    const auto &effect=*binding;
     const auto &provider=effect.descriptor.at("provider_id");
     if (std::get<std::string>(provider.value)!="frei0r.builtin")
       throw Error("unverified_review_input","/effects/"+effect.id,

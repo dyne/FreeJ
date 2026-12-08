@@ -346,6 +346,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
           "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
           "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
           "       patch v1: add/update/remove_title, _effect, _reaction, _title_placement, _clip_placement; set_track_mix\n"
+          "       saved picture edits: add/update/remove_transition, _composite, _clip; set_effect_chain\n"
           "       typed entries use id/value; placements also layout; mix uses track/value (null removes mix)\n"
           "       schema patch documents exact operations, add-before ordering and generated inverse fields\n"
           "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";

@@ -12,6 +12,10 @@
   },
   "else": {"required": ["canvas"], "not": {"required": ["default_layout"]}},
   "properties": {
+    "master_effects": {"type": "object", "additionalProperties": false,
+      "properties": {"before_titles": {"$ref": "#/$defs/effectChain"}, "after_titles": {"$ref": "#/$defs/effectChain"}}},
+    "transitions": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/transition"}},
+    "composites": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/composite"}},
     "geometry_cues": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/geometryCue"}},
     "picture_fade_out": {"$ref": "#/$defs/nonnegativeTime", "description": "Sequence-wide linear fade to black over the final rational duration, after all picture layers and effects."},
     "design": {"$ref": "#/$defs/design"},
@@ -40,12 +44,14 @@
     }},
     "tracks": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
       "type": "object", "additionalProperties": false, "required": ["id", "kind"],
-      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["video", "audio"]}, "mix": {"$ref": "#/$defs/mix"}}
+      "properties": {"id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["video", "audio"]}, "mix": {"$ref": "#/$defs/mix"},
+        "effects": {"$ref": "#/$defs/effectChain"}}
     }},
     "clips": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {
       "type": "object", "additionalProperties": false,
       "required": ["id", "asset", "track", "stream", "at", "range", "fade_in", "fade_out", "transform"],
       "properties": {
+        "effects": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/clipEffect"}},
         "id": {"$ref": "#/$defs/id"}, "asset": {"$ref": "#/$defs/id"}, "track": {"$ref": "#/$defs/id"},
         "stream": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "at": {"$ref": "#/$defs/nonnegativeTime"}, "fade_in": {"$ref": "#/$defs/nonnegativeTime"}, "fade_out": {"$ref": "#/$defs/nonnegativeTime"},
@@ -74,6 +80,38 @@
       "properties": {"sample_rate": {"type": "integer", "minimum": 8000, "maximum": 192000}, "channels": {"type": "integer", "minimum": 1, "maximum": 8}, "master_gain": {"type": "number", "minimum": 0, "maximum": 16}}}
   },
   "$defs": {
+    "effectChain": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/filterEffect"}},
+    "filterEffect": {"type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "plugin": {"$ref": "#/$defs/id"}, "bypass": {"type": "boolean"},
+        "parameters": {"$ref": "#/$defs/mixerParameters"}}},
+    "clipEffect": {"type": "object", "additionalProperties": false, "required": ["id", "plugin", "bypass", "parameters"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "plugin": {"$ref": "#/$defs/id"}, "bypass": {"type": "boolean"},
+        "parameters": {"$ref": "#/$defs/mixerParameters"}, "clock": {"enum": ["local", "project"], "default": "local"}}},
+    "mixerInputs": {"type": "array", "minItems": 2, "maxItems": 3, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"}, "description": "Ordered, distinct video clip occurrence IDs on one track. Mixer3 requires exactly three explicit inputs."},
+    "mixerParameters": {"type": "object", "additionalProperties": {"$ref": "editor-control.schema.json"}},
+    "transition": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "outgoing", "incoming", "inputs", "plugin", "parameters", "progress", "overlap", "easing"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "outgoing": {"$ref": "#/$defs/id"}, "incoming": {"$ref": "#/$defs/id"},
+        "inputs": {"$ref": "#/$defs/mixerInputs"}, "plugin": {"$ref": "#/$defs/id"},
+        "parameters": {"$ref": "#/$defs/mixerParameters"}, "overlap": {"$ref": "#/$defs/nonnegativeTime"},
+        "easing": {"enum": ["linear", "ease-in-out"]},
+        "progress": {"type": "object", "additionalProperties": false, "required": ["parameter", "from", "to"],
+          "properties": {"parameter": {"type": "string", "pattern": "^p[1-9][0-9]*$"},
+            "from": {"type": "number", "minimum": 0, "maximum": 1}, "to": {"type": "number", "minimum": 0, "maximum": 1}}}
+      },
+      "$comment": "Positive overlap centered on an adjacent same-track cut. Both source handles must cover it without gaps. First project tick=ceil(begin*cadence), last=ceil(end*cadence)-1; progress includes both endpoints. A single tick cuts to the incoming occurrence. Existing clips/audio retain their timing. No implicit progress parameter or matte."
+    },
+    "composite": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "inputs", "plugin", "parameters", "at", "duration"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "inputs": {"$ref": "#/$defs/mixerInputs"},
+        "plugin": {"$ref": "#/$defs/id"}, "parameters": {"$ref": "#/$defs/mixerParameters"},
+        "at": {"$ref": "#/$defs/nonnegativeTime"}, "duration": {"$ref": "#/$defs/nonnegativeTime"}},
+      "$comment": "An arbitrary mixer without inferred progress. Every named clip covers the entire positive half-open interval. Output replaces its input occurrences at the highest input's document position, over lower tracks."
+    },
     "geometryCue": {
       "type": "object", "additionalProperties": false,
       "required": ["id", "path", "sha256", "at", "range", "layers", "fit"],

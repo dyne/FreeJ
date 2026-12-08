@@ -34,6 +34,11 @@ set_tests_properties(edit-skill PROPERTIES TIMEOUT 180)
 add_test(NAME edit-effects COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_effects.py"
     "${PROJECT_BINARY_DIR}" "${FREEJ_NATIVE_PROFILE}" "${CMAKE_C_COMPILER}")
 set_tests_properties(edit-effects PROPERTIES TIMEOUT 180)
+if(FREEJ_FREI0R_BUNDLED)
+    add_test(NAME edit-picture-operations COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_picture_operations.py"
+        "$<TARGET_FILE:freej>" "${PROJECT_BINARY_DIR}/tests/edit-picture-operations-evidence")
+    set_tests_properties(edit-picture-operations PROPERTIES TIMEOUT 180)
+endif()
 add_test(NAME edit-inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_inventory.py"
     "$<TARGET_FILE:freej>" "${FREEJ_FREI0R_BUNDLE}")
 set_tests_properties(edit-inventory PROPERTIES TIMEOUT 60)
