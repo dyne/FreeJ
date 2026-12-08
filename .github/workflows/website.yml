@@ -1,10 +1,10 @@
 name: FreeJ video mixer website
 on:
   pull_request:
-    paths: ['docs/**', '.github/workflows/website.yml']
+    paths: ['install.sh', 'docs/**', '.github/workflows/website.yml']
   push:
     branches: [master]
-    paths: ['docs/**', '.github/workflows/website.yml']
+    paths: ['install.sh', 'docs/**', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:

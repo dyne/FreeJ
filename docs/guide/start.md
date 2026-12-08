@@ -1,6 +1,20 @@
 # Install FreeJ video mixer
 
-The packaged runtime runs on Linux amd64. The static package is a good starting point for the live examples and the interview edit. It includes the executable, examples and three built-in frei0r effects.
+## One-line install for Linux x86_64
+
+Run this command in a terminal to install the latest static release for your user account. It works without sudo or a source checkout.
+
+<!--@include: ../.vitepress/theme/InstallCommand.md-->
+
+The installer verifies the release archive against its published SHA-256 checksum. It installs the runtime and examples in `~/.local/share/freej/current`, links the CLI to `~/.local/bin/freej`, and installs the editing skill at `~/.agents/skills/freej-edit`. Running the command again replaces the installed runtime with the latest release. [Read the installer](https://github.com/dyne/freej/blob/master/install.sh)
+
+Check the installed version:
+
+```sh
+~/.local/bin/freej -v
+```
+
+Include `~/.local/bin` on your PATH to run `freej` from any directory.
 
 ## Try it in a directory
 
@@ -14,10 +28,6 @@ tar -xzf freej-linux-amd64-static.tar.gz
 ```
 
 The version identifies the runtime. The capabilities report lists its effects, controls and delivery formats. Keep this directory for the [live show](/guide/live) and [interview edit](/guide/edit).
-
-## Install for your user account
-
-From a FreeJ source checkout, run `./install.sh`. The installer verifies the release checksum and replaces the runtime in `~/.local/share/freej/current`. It links the CLI into `~/.local/bin` and the editing skill into `~/.agents/skills/freej-edit`. Include `~/.local/bin` on your PATH to run `freej` anywhere. [Installer source](https://github.com/dyne/FreeJ/blob/master/install.sh)
 
 ## Choose a build for your set
 
