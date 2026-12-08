@@ -2,8 +2,8 @@
 
 ## Moving from FreeJ 1.x to 2.0
 
-Choose the Linux amd64 compatibility build if a set uses external frei0r
-modules. It searches the configured library directory,
+Build the Linux amd64 compatibility profile from source if a set uses external
+frei0r modules. It searches the configured library directory,
 `~/.freej/plugins`, and the system effect directories.
 Keep your existing show scripts, assets, and modules together, and replay a
 copy of the show with 2.0 before switching your performance setup.
@@ -34,9 +34,8 @@ prefix separate while investigating the difference.
 ### Check a staged package
 
 Build and stage each profile using the [Linux CI recipes](native-ci.md).
-GitHub provides the source archives for each release tag. The compatibility
-profile ships as `freej-<version>-linux-amd64-shared.tar.gz` and the static musl
-build as `freej-linux-amd64-static.tar.gz`. The static release extracts into
+GitHub provides the source archives for each release tag. The static musl
+release package, `freej-linux-amd64-static.tar.gz`, extracts into
 `freej/`, with its release number in `freej/VERSION`, the executable at
 `freej/bin/freej`, and the JavaScript and interview examples under
 `freej/examples/`.
@@ -57,7 +56,7 @@ PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$stage/lib/pkgconfig" pkg-config --variable=
 ```
 
 The CLI and pkg-config should report the release version. The pkg-config
-profile is `compatibility` for the shared package and `static` for the
+profile is `compatibility` for a local shared build and `static` for the
 staged static SDK. Use the external-effect show
 replay for compatibility and the installed static stage check below for
 the built-in effects.

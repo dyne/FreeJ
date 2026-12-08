@@ -1,10 +1,10 @@
 # Linux native CI
 
-The [build workflow](../.github/workflows/build.yml) runs the shared and static
-musl Linux amd64 builds, release policy tests and WebAssembly probe on pull
-requests, tag pushes, manual dispatch and nightly at 03:17 UTC on the default
-branch. On branch updates, the pull request event runs CI once against the
-synthetic merge revision. Use manual dispatch to test a branch directly.
+The [build workflow](../.github/workflows/build.yml) runs the static musl Linux
+amd64 build, release policy tests and WebAssembly probe on pull requests that
+change build inputs. It also runs on tag pushes, manual dispatch and nightly at
+03:17 UTC on the default branch. Pull request CI runs once against the synthetic
+merge revision. Use manual dispatch to test a branch directly.
 
 Website changes run the Pages workflow. Changes limited to project prose,
 manuals or issue templates skip native CI. Changes to the installer, editor
@@ -21,11 +21,10 @@ refactors and tests bump patch. A range containing only chores or documentation
 ends after version selection. Manual dispatch of the release workflow previews
 the version.
 
-The shared and static musl jobs build and test the calculated package version.
-When they and the policy and WebAssembly checks pass, the publish job downloads
-the binary packages from that run, generates SHA-256 checksums, and publishes a
-release tagged at the tested SHA. GitHub provides source archives for the tag.
-The libfreej SOVERSION is tracked separately.
+The musl job builds and tests the calculated package version. When the musl,
+policy and WebAssembly checks pass, the publish job downloads the binary package
+from that run, generates its SHA-256 checksum, and publishes a release tagged
+at the tested SHA. GitHub provides source archives for the tag.
 The static release asset, `freej-linux-amd64-static.tar.gz`, packages the
 tested CLI, script examples and licenses under `freej/`. Its `VERSION` file
 and compiled CLI report the release version.
@@ -46,9 +45,9 @@ git -C "$scratch/semver-action" checkout --detach 46feaa27e7375da0e3d602721e9fb9
 python3 tests/version-workflow.py "$scratch/semver-action"
 ```
 
-## Native build jobs
+## Static musl build
 
-The separate musl job pins `dyne/musl-action` at
+The musl job pins `dyne/musl-action` at
 `abc4ba007dfe8305b78ca772445db4418090e64f`, SDK `v3.2.0`, and x86_64.
 Its target CC/CXX and Rust linker come from that action; native GCC 12.4.0,
 rustc/cargo 1.95.0 and cbindgen 0.29.4 execute on the Debian host. The engine
@@ -105,19 +104,13 @@ binary/engine digests, evaluation output and staged provenance in an artifact
 named with the checkout SHA, run ID and attempt. On a release the job packages
 the tested executable with the examples and licenses.
 
-The job installs Debian build tools and runtime packages, records the exact
-package versions, and builds the SDKs using the same checksummed source inputs
-listed in [Native profiles](native-profiles.md). The SpiderMonkey recipe
-verifies the Firefox Release 161.0.1 archive, Rust and cbindgen inputs, applies
-the native-stack patch and builds the standalone engine with the pinned GCC
-12.4.0 SDK. CI restores separate ccache stores for the shared SDK, shared FreeJ
-build, musl build and WebAssembly probe. Ordinary builds and releases run one
-shared build using the restored cache. Nightly runs also start from an empty
-FreeJ compiler cache and compare the two clean builds. Both nightly passes run
-CTest, stage and audit the executable, and run the profile's show. The comparison
-checks capabilities, engine metadata, executed checks and rendered frame bytes.
-The warm nightly pass must record compiler cache hits. The archive and each
-staged binary have individual SHA-256 digests.
+CI persists separate ccache stores for the musl build and WebAssembly probe.
+Nightly and release builds on `master` populate caches that subsequent
+`master` builds and pull requests can restore. GitHub scopes writes from
+pull request runs to their merge ref. Publication uses the package from the
+release run on `master`.
+
+## Local GNU profile checks
 
 Compatibility replays the pinned Brightness show through SDL dummy and through
 X11 on Xvfb. The deliberately reversed fixture must exit 1 with the reordered
@@ -154,10 +147,9 @@ independent meter within 0.2 LU and 0.35 dB, respectively, on the line-up
 and intersample fixtures where applicable. The static test checks that an
 unsupported WebM preset fails before project load or output publication.
 
-The standard CTest suite on pull requests excludes the
-`nightly` label. Nightly runs, manual build dispatches, tag pushes and release
-builds run the full shared suite. Both shared suites include `edit-verify`, the
-installed runtime checks and the frei0r frame fixture.
+The local standard CTest suite excludes the `nightly` label. Both local suites
+include `edit-verify`, the installed runtime checks and the frei0r frame
+fixture.
 
 The `edit-demo` CTest carries the `nightly` label. It runs the installed
 interview recipe with a fresh home from two directories, then repeats the edit
@@ -170,25 +162,12 @@ The test records the preview commands actually run, cache decisions,
 independent media digests, the time to the first cut preview and the
 capabilities selected by the installed package.
 
-The shared job uploads an artifact named with the checkout SHA, run ID and
-attempt. It contains the warm `stage.tar.gz`, SDK build logs, test logs,
-capabilities, link audits and identities. Run `sha256sum -c SHA256SUMS`
-from the artifact's `evidence` directory. These are CI build artifacts. Use the
-recorded prefix and SDK inputs when reproducing the compatibility loader
-paths or using installed build metadata.
+### Run the GNU recipes on Debian 13 amd64
 
-The job summary reports whether the CLI built, staged and
-passed the link audits, then lists the completed runtime checks. The coverage
-report uses the staged package's selected capabilities to identify disabled
-backends. Physical checks are named separately. Runtime logs and `checks.json`
-retain the executed fixture identities and outcomes.
-
-## Run the same recipes on Debian 13 amd64
-
-Provision the packages listed in the workflow. From a FreeJ checkout, choose
-a new scratch directory outside the checkout. Both invocations require distinct
-empty work and evidence paths. The extracted Firefox source, engine objects
-and toolchain alone occupied about 5 GiB per profile in the standalone
+Use the dependencies listed in [Native profiles](native-profiles.md). From a
+FreeJ checkout, choose a new scratch directory outside the checkout. Both
+invocations require distinct empty work and evidence paths. The extracted
+Firefox source, engine objects and toolchain occupied about 5 GiB per profile in the standalone
 build. Allow additional room for the compiler installation, downloads,
 remaining SDKs, FreeJ builds and stage archives. Set
 `FREEJ_MOZJS_DOWNLOAD_CACHE` to reuse verified source and toolchain downloads.
@@ -203,7 +182,7 @@ tests/native-ci-run.sh "$profile" "$scratch/sdk" "$scratch/evidence"
 ```
 
 The local recipes default to the full suite. Set `FREEJ_CI_TEST_SUITE=standard`
-when running either build script to reproduce the pull request CTest selection.
+when running either build script to omit the `nightly` cases.
 
 Both runs start the pinned PipeWire daemon with a dummy driver and a private
 Unix socket, and use Xvfb. The static runtime file audit needs Linux Landlock

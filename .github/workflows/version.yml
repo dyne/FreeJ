@@ -3,7 +3,7 @@ name: FreeJ release
 on:
   push:
     branches: [master]
-    # Keep in sync with build.yml so docs-only merges skip the native matrix.
+    # Keep in sync with the pull request filter in build.yml.
     paths-ignore:
       - 'docs/**'
       - '.github/workflows/website.yml'
@@ -101,10 +101,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: release-*
-          merge-multiple: true
+          name: release-musl
           path: ${{ runner.temp }}/packages
-      - name: Publish verified packages and release notes
+      - name: Publish the verified musl package and release notes
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.nextStrict }}

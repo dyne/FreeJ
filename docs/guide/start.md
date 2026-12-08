@@ -29,11 +29,8 @@ tar -xzf freej-linux-amd64-static.tar.gz
 
 The version identifies the runtime. The capabilities report lists its effects, controls and delivery formats. Keep this directory for the [live show](/guide/live) and [interview edit](/guide/edit).
 
-## Choose a build for your set
+## Build from source
 
-| Profile | Effects | Delivery |
-| --- | --- | --- |
-| Static (musl) | Built-in Brightness, Invert0r and onecol0r | Lossless FFV1 picture and PCM audio in Matroska, plus WebM SDR |
-| Compatibility (shared) | Can load third-party frei0r modules | Reference output and WebM SDR when the installed encoders are available |
+Build the compatibility profile from source if you need to load third-party frei0r modules.
 
 For a source build, the project documents Debian 13 amd64, CMake 3.24 or newer, Ninja, a C++20 compiler and pinned SDKs. Start with the profile instructions, including the compiler and library environment, before configuring CMake. [Native build profiles](https://github.com/dyne/FreeJ/blob/master/doc/native-profiles.md) · [Installation reference](https://github.com/dyne/FreeJ/blob/master/INSTALL)

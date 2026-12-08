@@ -25,7 +25,8 @@ source=$work/source
 build=$work/build
 prefix=$work/install
 stage=$work/stage
-mkdir "$source" "$build" "$prefix" "$stage"
+dist=$work/dist
+mkdir "$source" "$build" "$prefix" "$stage" "$dist"
 git -C "$repo" archive --format=tar HEAD > "$work/source.tar"
 git -C "$repo" diff --binary HEAD -- > "$work/source.diff"
 git -C "$repo" ls-files --others --exclude-standard -z > "$work/source-untracked"
@@ -58,13 +59,8 @@ DESTDIR="$stage" cmake --install "$build"
 
 version=$(sed -n 's/^Version: //p' "$build/freej.pc")
 test "$version" = "${FREEJ_BUILD_VERSION:-$version}"
-printf 'Installed prefix: %s\nStaged prefix: %s\n' "$prefix" "$stage$prefix"
-if [ "${FREEJ_BUILD_DIST:-1}" = 1 ]; then
-    dist=$work/dist
-    archive="$work/freej-$version.tar.gz"
-    mkdir "$dist"
-    tar -C "$work" --transform "s,^source,freej-$version," -czf "$archive" source
-    tar -xzf "$archive" -C "$dist"
-    cmp "$repo/INSTALL" "$dist/freej-$version/INSTALL"
-    printf 'Distribution: %s\n' "$archive"
-fi
+archive="$work/freej-$version.tar.gz"
+tar -C "$work" --transform "s,^source,freej-$version," -czf "$archive" source
+tar -xzf "$archive" -C "$dist"
+cmp "$repo/INSTALL" "$dist/freej-$version/INSTALL"
+printf 'Installed prefix: %s\nStaged prefix: %s\nDistribution: %s\n' "$prefix" "$stage$prefix" "$archive"

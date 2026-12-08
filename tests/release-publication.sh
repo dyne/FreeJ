@@ -13,8 +13,6 @@ GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA GITHUB_REPOSITORY=test/freej GITHUB_RUN_ID=123 GITHUB_SERVER_URL=https://github.com
 mkdir -p packages bin stage/lib/pkgconfig stage/include stage/bin
 export PATH="$work/bin:$PATH" FIXTURE="$work"
-printf 'profile=compatibility\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
-tar -C stage -czf packages/freej-2.0.1-linux-amd64-shared.tar.gz .
 
 docs=stage/share/doc/freej
 mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/"{demo,layouts} "$docs/spidermonkey" "$docs/clay"
@@ -131,7 +129,8 @@ case "$1 $2" in
     'api --method') echo 'Changes by @contributor in #42' ;;
     'release create') test ! -f "$FIXTURE/draft"; touch "$FIXTURE/draft" ;;
     'release upload')
-        [[ $4 == freej-2.0.1-linux-amd64-shared.tar.gz && $5 == freej-linux-amd64-static.tar.gz && $6 == SHA256SUMS && $7 == --clobber ]]
+        [[ $# == 8 && $4 == freej-linux-amd64-static.tar.gz && $5 == SHA256SUMS &&
+           $6 == --clobber && $7 == --repo && $8 == "$GITHUB_REPOSITORY" ]] || exit 1
         sha256sum -c SHA256SUMS
         test ! -f "$FIXTURE/fail-upload"
         ;;
@@ -157,8 +156,7 @@ grep -Fq 'fix: preserve frames' notes
 grep -Fq 'Changes by @contributor in #42' notes
 grep -Fq 'static musl package' notes
 grep -Fq 'GitHub provides the source archives' notes
-test "$(wc -l < packages/SHA256SUMS)" -eq 2
-grep -Fq '  freej-2.0.1-linux-amd64-shared.tar.gz' packages/SHA256SUMS
+test "$(wc -l < packages/SHA256SUMS)" -eq 1
 grep -Fq '  freej-linux-amd64-static.tar.gz' packages/SHA256SUMS
 git tag v2.0.1 HEAD^
 if bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages; then exit 1; fi
