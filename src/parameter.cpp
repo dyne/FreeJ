@@ -25,6 +25,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <cmath>
+#include <string>
 #include <jutils.h>
 
 const char *Parameter::type_name(Type type) {
@@ -85,6 +87,13 @@ Parameter::~Parameter() {
 
 
 bool Parameter::set(void *val) {
+  if (!val || !value) return false;
+  if (type==NUMBER || type==POSITION || type==COLOR) {
+    auto *components=static_cast<const double *>(val);
+    const unsigned count=type==COLOR ? 3:type==POSITION ? 2:1;
+    for(unsigned i=0;i<count;++i)
+      if(!std::isfinite(components[i]) || components[i]<0 || components[i]>1) return false;
+  }
   ////////////////////////////////////////
   if(type == Parameter::NUMBER) {
     double v = *(double*)val;
@@ -122,8 +131,17 @@ bool Parameter::set(void *val) {
     
     //////////////////////////////////////
   } else if (type==Parameter::STRING) {
-    
-    strcpy((char*)value, (char*)val);
+    // Copy before reallocating: val may point into our current owned value.
+    constexpr size_t limit=1024*1024;
+    const auto length=strnlen(static_cast<const char *>(val),limit+1);
+    if(length>limit) return false;
+    const std::string owned(static_cast<const char *>(val),length);
+    if(length+1>value_size) {
+      void *replacement=realloc(value,length+1);
+      if(!replacement) return false;
+      value=replacement;value_size=length+1;
+    }
+    memcpy(value,owned.c_str(),length+1);
 
   } else {
     error("attempt to set value for a parameter of unknown type: %u", type);

@@ -105,14 +105,11 @@ bool Plugger::register_builtin(Context *env, const f0r_plugin_descriptor_t *desc
     state->failures[id] = fr ? fr->open_failure : "native prototype factory unavailable";
     return false;
   }
-  if (env && fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
-    func("frei0r mixer %s (type %d) unsupported", fr->name, fr->info.plugin_type);
-    return false;
-  }
   const bool source = fr->info.plugin_type == F0R_PLUGIN_TYPE_SOURCE;
   state->effects.emplace(id, State::Registration{fr, source});
   fr->registry_owner_ = fr;
-  if(env) (source ? env->generators : env->filters).append(fr.get());
+  if(env && fr->info.plugin_type <= F0R_PLUGIN_TYPE_SOURCE)
+    (source ? env->generators : env->filters).append(fr.get());
   return true;
 }
 #endif
@@ -156,17 +153,14 @@ int Plugger::refresh(Context *env) {
         std::shared_ptr<Freior> fr(static_cast<Freior *>(env ? Factory<Filter>::new_instance("Frei0rFilter") :
             Factory<Filter>::new_instance("Frei0rFilter","core")));
         if (fr && fr->open(&file[0])) {
-          if (env && fr->info.plugin_type > F0R_PLUGIN_TYPE_SOURCE) {
-            func("frei0r mixer %s (type %d) unsupported", fr->name, fr->info.plugin_type);
-            continue;
-          }
           reg = {fr, fr->info.plugin_type == F0R_PLUGIN_TYPE_SOURCE};
         }
 #endif
       }
       if (reg.effect) {
         reg.effect->registry_owner_ = reg.effect;
-        if(env) (reg.source ? env->generators : env->filters).append(reg.effect.get());
+        if(env && static_cast<Freior *>(reg.effect.get())->info.plugin_type <= F0R_PLUGIN_TYPE_SOURCE)
+          (reg.source ? env->generators : env->filters).append(reg.effect.get());
         state->effects.emplace(file, reg);
       }
     }
@@ -200,4 +194,16 @@ std::vector<std::pair<std::string,std::shared_ptr<Filter>>> Plugger::catalog() {
 std::string Plugger::registration_failure(const std::string &identity) const {
   auto found = state->failures.find(identity);
   return found == state->failures.end() ? "registration rejection detail unavailable" : found->second;
+}
+
+std::vector<std::pair<std::string,std::shared_ptr<Filter>>> Plugger::mixers() {
+  std::vector<std::pair<std::string,std::shared_ptr<Filter>>> result;
+#ifdef WITH_FREI0R
+  for (auto &entry : catalog()) {
+    const auto kind = static_cast<Freior *>(entry.second.get())->info.plugin_type;
+    if (kind == F0R_PLUGIN_TYPE_MIXER2 || kind == F0R_PLUGIN_TYPE_MIXER3)
+      result.push_back(entry);
+  }
+#endif
+  return result;
 }

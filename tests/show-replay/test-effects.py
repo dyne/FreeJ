@@ -85,8 +85,11 @@ def run(root, args):
     for directory, ident, title, kind, model, extra in [
         *((user, *spec) for spec in CLOCK_MODULES),
         (other, "alternative", "Clock filter", 0, 1, []),
-        (user, "mixer2", "Clock mixer", 2, 2, []),
-        (user, "mixer3", "Clock mixer", 3, 2, []),
+        (user, "mixer2", "Clock mixer", 2, 1, []),
+        (user, "mixer3", "Clock mixer", 3, 1, []),
+        (user, "mixer2-bgra", "Clock mixer", 2, 0, []),
+        (user, "mixer2-packed", "Clock mixer", 2, 2, []),
+        (user, "temporal", "Temporal fixture", 0, 0, ["-DTEMPORAL=1"]),
         (user, "invalid", "Packed source", 1, 2, []),
         (user, "failed", "Failed", 0, 1, ["-DFAIL_INIT"]),
         (user, "missing", "Missing", 0, 1, ["-DMISSING_DEINIT"]),
@@ -104,12 +107,15 @@ def run(root, args):
     subprocess.run(command, cwd=root, env=env, timeout=30, check=True)
     events = [s.split() for s in trace.read_text().splitlines()]
     for ident, constructions in [("filter", 2), ("source", 2), ("alternative", 0),
-                                 ("mixer2", 0), ("mixer3", 0), ("invalid", 0)]:
+                                 ("mixer2", 3), ("mixer3", 4), ("mixer2-bgra", 3),
+                                 ("mixer2-packed", 3), ("temporal", 8), ("invalid", 0)]:
         seq = [event for name, event in events if name == ident]
         counts = Counter(seq)
         assert seq[0] == "init" and seq[-1] == "deinit", (ident, seq)
         assert counts["init"] == counts["deinit"] >= 1, (ident, seq)
         assert counts["construct"] == counts["destruct"] == constructions, (ident, seq)
+        if ident.startswith("mixer"):
+            assert counts["update2"] == (21 if ident == "mixer3" else 20), (ident, counts)
         if ident in ("filter", "source"):
             assert counts["init"] == 1 and counts["construct-failed"] == 1, (ident, seq)
         print(ident, dict(counts))

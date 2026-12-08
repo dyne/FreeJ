@@ -68,12 +68,19 @@ def main():
         passed('machine inventory retains exact runtime facts and separates authored use tags')
         index = generated['frei0r-index.md'].decode()
         detail = generated['frei0r-reference.md'].decode()
+        assert 'String controls remain unsupported' not in detail
+        assert 'Saved mixer placements and JavaScript mixer calls are unavailable' in detail
         blocks = dict(re.findall(r'^## (builtin:[^\n]+)\n(.*?)(?=^## |\Z)', detail, re.M | re.S))
         assert blocks.keys() == {row['id'] for row in rows}
         for row in rows:
             assert index.count('(`'+row['id']+'`)') == 1
             controls = re.findall(r'^\| `(p[0-9]+)` \|', blocks[row['id']], re.M)
             assert controls == [p['id'] for p in row['parameters']], (row['id'], controls)
+            assert 'Repeatability: `'+row['evaluation']['repeatability']+'`' in blocks[row['id']]
+            if row['evaluation']['implementation_binding']:
+                assert row['evaluation']['implementation_binding']['archive_sha256'] in blocks[row['id']]
+            if row['canonical_id']=='rgbnoise' and row['evaluation']['implementation_binding']:
+                assert 'not-reproducible' in blocks[row['id']] and 'process-global libc rand state' in blocks[row['id']]
             if row['kind'] == 'filter' and row['canonical_id'] not in machine['authored_use_tags']:
                 assert '## Uncategorized filter' in index
         ordered = ['Transitions', 'Blend and compositing mixers', 'Correction', 'Stylization', 'Key and matte', 'Temporal effects', 'Generators', 'Uncategorized filter']
@@ -101,6 +108,13 @@ def main():
             result = run([sys.executable, generator, '--capabilities', path, '--output', root/'rejected'], success=False)
             assert b'ABI/pN mapping mismatch' in result.stderr
             passed('incorrect pN mapping fails instead of producing stale documentation')
+            changed=copy.deepcopy(capabilities)
+            row=next(r for r in changed['frei0r_inventory']['plugins'] if r['registered'])
+            row['operations']['mixer']['supported']=not row['operations']['mixer']['supported']
+            path.write_text(json.dumps(changed))
+            result=run([sys.executable,generator,'--capabilities',path,'--output',root/'rejected'],success=False)
+            assert b'native mixer support drift' in result.stderr
+            passed('execution support drift fails before generating a contradictory guide')
         package = root/'installed'
         directory_provider = capabilities['frei0r_inventory']['bundle'] is None
         trace = root/'install-opened.trace'

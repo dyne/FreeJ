@@ -31,6 +31,11 @@
 #include <filter.h>
 #include <factory.h>
 
+struct Frei0rFrame {
+  const uint32_t *pixels;
+  unsigned width, height;
+};
+
 class Freior: public Filter {
   friend class GenF0rLayer;
  public:
@@ -59,7 +64,10 @@ class Freior: public Filter {
   decltype(&::f0r_construct) f0r_construct = nullptr;
 
   bool construct(FilterInstance *instance, unsigned width, unsigned height);
+  unsigned input_count() const;
+  bool process_frames(FilterInstance *, double seconds, const Frei0rFrame *, size_t count);
   static void get_parameter(FilterInstance *, Parameter *, int);
+  static bool read_parameter(FilterInstance *, Parameter *, int);
   static void set_parameter(FilterInstance *, Parameter *, int);
 
  protected:
@@ -72,6 +80,8 @@ class Freior: public Filter {
   friend class FilterInstance;
   struct Module;
   int finish_open(Module *);
+  bool dispatch(FilterInstance *, double, const uint32_t *const *, unsigned,
+                uint32_t *, bool convert_bgra);
 #ifdef FREEJ_FREI0R_BUNDLED
   bool open_descriptor(const struct f0r_plugin_descriptor *);
 #endif

@@ -4,6 +4,14 @@
 #include <cstring>
 #include <iostream>
 
+// --wrap affects the static executable link. Shared libfreej calls instead
+// need the exported executable definitions to preempt the registry symbols.
+#ifdef FREEJ_TEST_SHARED_BUNDLE
+#define __wrap_f0r_bundle_plugin_count f0r_bundle_plugin_count
+#define __wrap_f0r_bundle_plugin_by_index f0r_bundle_plugin_by_index
+#define __wrap_f0r_bundle_plugin_by_id f0r_bundle_plugin_by_id
+#endif
+
 namespace {
 int reject_init() { return 0; }
 void no_deinit() {}
