@@ -254,6 +254,9 @@ set_tests_properties(edit-rank PROPERTIES TIMEOUT 240)
 add_test(NAME edit-verify COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_verify.py"
     "${PROJECT_BINARY_DIR}" "${FREEJ_NATIVE_PROFILE}")
 set_tests_properties(edit-verify PROPERTIES TIMEOUT 240)
+add_test(NAME edit-verify-long COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_verify_long.py"
+    "${PROJECT_BINARY_DIR}" "${FREEJ_NATIVE_PROFILE}")
+set_tests_properties(edit-verify-long PROPERTIES LABELS nightly TIMEOUT 900)
 add_test(NAME edit-demo COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_demo.py"
     "${PROJECT_BINARY_DIR}" "${FREEJ_NATIVE_PROFILE}")
 set_tests_properties(edit-demo PROPERTIES LABELS nightly TIMEOUT 900)

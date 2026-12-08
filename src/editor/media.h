@@ -54,6 +54,21 @@ struct AudioData {
   bool has_samples=false;
   std::int64_t leading_discard=0, trailing_discard=0;
 };
+// Sequential decoded PCM. Only the current codec block is retained; summary
+// carries the original sample clock and codec discard through EOF.
+struct AudioIndex;
+class AudioStreamReader {
+public:
+  AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t sample_limit=0);
+  AudioStreamReader(const std::filesystem::path &path,int stream,Rational begin,Rational end,
+                    std::int64_t sample_limit,AudioIndex *index);
+  ~AudioStreamReader();
+  bool next(AudioBlock &block);
+  const AudioData &summary() const;
+private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 struct AudioSeekPoint {
   std::int64_t pts;
   Rational begin;
@@ -99,6 +114,8 @@ void read_measurement_pictures(const std::filesystem::path &path,int stream,cons
                               const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
 void read_delivery_pictures(const std::filesystem::path &path,int stream,const std::vector<FrameStamp> &frames,
                             bool webm,const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
+void stream_delivery_pictures(const std::filesystem::path &path,int stream,bool webm,std::int64_t limit,
+                            const std::function<void(const FrameStamp &,const VideoPicture &)> &consume);
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end);
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational end,std::int64_t sample_limit);
 std::string digest_file(const std::filesystem::path &path);

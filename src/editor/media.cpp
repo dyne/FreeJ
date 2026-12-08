@@ -433,6 +433,46 @@ void read_delivery_pictures(const std::filesystem::path &path,int stream,const s
   read_pictures(path,stream,frames,webm ? PictureColor::delivery : PictureColor::legacy,"/video",consume);
 }
 
+void stream_delivery_pictures(const std::filesystem::path &path,int index,bool webm,std::int64_t limit,
+                            const std::function<void(const FrameStamp &,const VideoPicture &)> &consume) {
+  Decoder decoder(path,index,{});
+  std::optional<FrameStamp> previous;
+  VideoPicture picture;
+  std::int64_t count=0;
+  while (decoder.next()) {
+    const auto &frame=*decoder.frame;
+    const auto &stream=*decoder.stream;
+    if (count>=limit) throw Error("media_error","/video/duration","decoded frame count exceeds the verification limit");
+    if (stream.codecpar->codec_type!=AVMEDIA_TYPE_VIDEO || frame.pts==AV_NOPTS_VALUE)
+      throw Error("unavailable_capability","/video_stream","exact verification requires video presentation timestamps");
+    FrameStamp stamp;
+    stamp.index=count++; stamp.pts=frame.pts; stamp.duration=frame.duration;
+    stamp.time_base=Rational(stream.time_base.num,stream.time_base.den);
+    stamp.begin=Rational(stamp.pts)*stamp.time_base;
+    stamp.key_frame=frame.flags&AV_FRAME_FLAG_KEY;
+    if (previous) {
+      if (!(previous->begin<stamp.begin))
+        throw Error("unavailable_capability","/video_stream","presentation timestamps must strictly increase");
+      previous->end=stamp.begin;
+      consume(*previous,picture);
+    }
+    // Retain one converted picture until the next timestamp supplies its end.
+    if (frame.width<=0 || frame.height<=0 || frame.width>4096 || frame.height>4096)
+      throw Error("unavailable_capability","/video/dimensions","verification raster exceeds 4096 pixels per side");
+    fill_picture(picture,frame,webm ? PictureColor::delivery : PictureColor::legacy,webm ? stream.codecpar : nullptr);
+    previous=stamp;
+  }
+  if (previous) {
+    const auto &stream=*decoder.stream;
+    previous->end=previous->duration>0 ? previous->begin+Rational(previous->duration)*previous->time_base :
+        stream.duration!=AV_NOPTS_VALUE && stream.start_time!=AV_NOPTS_VALUE ?
+        (Rational(stream.start_time)+Rational(stream.duration))*previous->time_base : Rational();
+    if (!(previous->begin<previous->end))
+      throw Error("unavailable_capability","/video_stream","last displayed frame has no known positive duration");
+    consume(*previous,picture);
+  }
+}
+
 AudioData read_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish) {
   return read_audio(path,stream,begin,finish,0);
 }
@@ -459,16 +499,25 @@ static std::vector<float> convert_audio_frame(const AVFrame &frame) {
   return converted;
 }
 
-static AudioData decode_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,
-                              std::int64_t sample_limit,AudioIndex *build) {
-  auto *profile=PlayProfile::active;
-  PlayTimer timer(profile ? &profile->audio_ms : nullptr);
+struct AudioStreamReader::State {
+  Decoder decoder;
   AudioData audio;
   bool timed=false;
   Rational next;
   std::int64_t decoded_samples=0;
-  std::uint64_t retained_bytes=0;
-  decode(path,stream,std::nullopt,[&](const AVFrame &frame,const AVStream &info) {
+  std::int64_t sample_limit;
+  AudioIndex *build;
+  std::optional<std::pair<Rational,Rational>> range;
+  State(const std::filesystem::path &path,int stream,std::int64_t limit,AudioIndex *index,
+        std::optional<std::pair<Rational,Rational>> selected=std::nullopt)
+      :decoder(path,stream,{}),sample_limit(limit),build(index),range(selected) {}
+  bool read(AudioBlock &block) {
+    auto *profile=PlayProfile::active;
+    while (decoder.next()) {
+    const auto &frame=*decoder.frame;
+    const auto &info=*decoder.stream;
+    if (frame.nb_samples<0 || frame.nb_samples>std::numeric_limits<std::int64_t>::max()-decoded_samples)
+      throw Error("unavailable_capability","/audio/duration","decoded sample count exceeds signed 64-bit bounds");
     decoded_samples+=frame.nb_samples;
     if (profile) profile->audio_samples+=frame.nb_samples;
     if (sample_limit && decoded_samples>sample_limit)
@@ -476,6 +525,8 @@ static AudioData decode_audio(const std::filesystem::path &path,int stream,Ratio
     if (info.codecpar->codec_type!=AVMEDIA_TYPE_AUDIO || frame.sample_rate<=0 ||
         !av_channel_layout_check(&frame.ch_layout))
       throw Error("unavailable_capability","/audio_stream","unsupported audio sample clock/layout");
+    if (std::uint64_t(frame.nb_samples)>64*1024*1024/sizeof(float)/frame.ch_layout.nb_channels)
+      throw Error("unavailable_capability","/audio_stream","decoded audio block exceeds 64 MiB");
     if (frame.pts==AV_NOPTS_VALUE)
       throw Error("unavailable_capability","/audio_stream","exact audio requires presentation timestamps");
     const Rational base(info.time_base.num,info.time_base.den), step(1,frame.sample_rate);
@@ -512,28 +563,55 @@ static AudioData decode_audio(const std::filesystem::path &path,int stream,Ratio
     if (build) build->frames.push_back({frame.pts,raw,frame.nb_samples,frame.sample_rate,skip,discard});
     auto block_begin=raw+Rational(skip)*step;
     auto block_end=raw+Rational(frame.nb_samples-discard)*step;
-    if (!(block_begin<block_end)) return false;
+    if (!(block_begin<block_end)) continue;
     if (!audio.has_samples) { audio.origin=block_begin; audio.has_samples=true; }
     audio.end=block_end;
-    int first=int(std::clamp<std::int64_t>(ceiling((begin-raw)*Rational(frame.sample_rate)),skip,frame.nb_samples-discard));
-    int end=int(std::clamp<std::int64_t>(ceiling((finish-raw)*Rational(frame.sample_rate)),first,frame.nb_samples-discard));
-    if (first==end) return false;
+    int first=skip,end=frame.nb_samples-discard;
+    if (range) {
+      first=int(std::clamp<std::int64_t>(ceiling((range->first-raw)*Rational(frame.sample_rate)),skip,end));
+      end=int(std::clamp<std::int64_t>(ceiling((range->second-raw)*Rational(frame.sample_rate)),first,end));
+    }
+    if (first==end) continue;
     auto converted=convert_audio_frame(frame);
-    if (build) return false;
-    AudioBlock block;
+    if (build) continue;
+    block={};
     block.pts=frame.pts; block.time_base=base; block.sample_rate=frame.sample_rate;
     block.channels=frame.ch_layout.nb_channels; block.offset=first; block.begin=raw+Rational(first)*step;
     block.samples.assign(converted.begin()+std::size_t(first)*block.channels,
                          converted.begin()+std::size_t(end)*block.channels);
-    audio.blocks.push_back(std::move(block));
+    return true;
+    }
+    return false;
+  }
+};
+AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t limit)
+    :state_(std::make_unique<State>(path,stream,limit,nullptr)) {}
+AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,Rational begin,Rational end,
+                                   std::int64_t limit,AudioIndex *index)
+    :state_(std::make_unique<State>(path,stream,limit,index,std::make_pair(begin,end))) {}
+AudioStreamReader::~AudioStreamReader()=default;
+bool AudioStreamReader::next(AudioBlock &block) { return state_->read(block); }
+const AudioData &AudioStreamReader::summary() const { return state_->audio; }
+
+static AudioData decode_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,
+                              std::int64_t sample_limit,AudioIndex *build) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->audio_ms : nullptr);
+  AudioStreamReader reader(path,stream,begin,finish,sample_limit,build);
+  std::vector<AudioBlock> blocks;
+  AudioBlock block;
+  std::uint64_t retained_bytes=0;
+  while (reader.next(block)) {
+    blocks.push_back(std::move(block));
     if (profile) {
-      auto bytes=audio.blocks.back().samples.size()*sizeof(float);
+      auto bytes=blocks.back().samples.size()*sizeof(float);
       profile->pcm_bytes+=bytes;
       retained_bytes+=bytes;
       profile->source_window_peak_bytes=std::max(profile->source_window_peak_bytes,retained_bytes);
     }
-    return false;
-  });
+  }
+  auto audio=reader.summary();
+  audio.blocks=std::move(blocks);
   return audio;
 }
 

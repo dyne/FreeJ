@@ -1,11 +1,13 @@
 #include "delivery.h"
 #include "render.h"
+#include "verification_store.h"
 #include "../engine/composition_tick.h"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <optional>
 extern "C" {
@@ -15,7 +17,6 @@ extern "C" {
 namespace freej_edit {
 namespace {
 const Rational tick{1,1000};
-const Rational io_start{-1};
 std::string text(const Json &v) { return std::get<std::string>(v.value); }
 std::int64_t number(const Json &v) { return std::get<std::int64_t>(v.value); }
 Rational time(const Json &v) { return Rational(number(v.at("num")),number(v.at("den"))); }
@@ -100,7 +101,7 @@ constexpr std::array peak_fir{
 class Loudness {
   std::vector<ChannelMeter> channels_;
   std::array<double,4> energy_{};
-  std::vector<double> blocks_;
+  VerificationStore<double> blocks_;
   std::int64_t samples_=0,peak_at_=0;
   double sample_peak_=0,true_peak_=0;
   void peak(ChannelMeter &channel,double input,std::int64_t sample) {
@@ -135,7 +136,10 @@ public:
       for (auto &channel:channels_) peak(channel,0,samples_+i);
     auto average=[&](double gate) {
       double sum=0; std::size_t count=0;
-      for (const auto power:blocks_) if (power>gate) { sum+=power; ++count; }
+      for (std::uint64_t i=0;i<blocks_.size();++i) {
+        const auto power=blocks_[i];
+        if (power>gate) { sum+=power; ++count; }
+      }
       return count ? sum/count : 0;
     };
     const auto absolute_gate=std::pow(10.0,(-70+0.691)/10.0);
@@ -150,7 +154,7 @@ public:
 // Relative power on a fixed sample grid provides a clock-independent content
 // check for material with distinct transients. Steady material has no cue.
 class Envelope {
-  std::vector<double> bins_;
+  VerificationStore<double> bins_;
   int width_,filled_=0;
   double power_=0;
 public:
@@ -162,14 +166,16 @@ public:
       filled_=0; power_=0;
     }
   }
-  const std::vector<double> &bins() const { return bins_; }
+  const VerificationStore<double> &bins() const { return bins_; }
 };
 Json content_alignment(const Envelope &expected,const Envelope &delivered,Findings &findings) {
   const auto &a=expected.bins(),&b=delivered.bins();
   const auto n=std::min(a.size(),b.size());
   if (n<25) return Json();
-  const auto baseline=[&](const std::vector<double> &v) {
-    return std::accumulate(v.begin(),v.begin()+n,0.0)/n;
+  const auto baseline=[&](const VerificationStore<double> &v) {
+    double sum=0;
+    for (std::uint64_t i=0;i<n;++i) sum+=v[i];
+    return sum/n;
   };
   const auto ma=baseline(a),mb=baseline(b);
   const auto correlate=[&](int lag) {
@@ -210,21 +216,25 @@ AudioObservation observe_audio(const MediaInfo &media,const Project &p,bool webm
     issues.add("/audio/format","audio sample rate or channel count differs from the project");
   const auto duration=p.finish-p.begin;
   const auto samples=p.request(p.output_count()-1).end_sample;
-  auto audio=read_audio(media.path,1,io_start,duration+Rational(1),samples+p.sample_rate);
-  const auto offset=audio.origin;
+  AudioStreamReader reader(media.path,1,samples+p.sample_rate);
   const bool meter_available=p.sample_rate==48000 && channels<=2;
   Loudness meter(meter_available ? channels : 0);
-  auto next=offset;
-  for (const auto &block:audio.blocks) {
+  Rational next;
+  bool first=true;
+  AudioBlock block;
+  while (reader.next(block)) {
     if (block.channels!=channels || block.sample_rate!=p.sample_rate)
       throw Error("verification_failed","/audio/format","audio geometry changed during decoding");
-    if (!(next==block.begin))
+    if (!first && !(next==block.begin))
       issues.add("/audio/clock","gap in decoded audio sample clock",block.begin.json());
+    first=false;
     next=block.begin+Rational(block.count(),p.sample_rate);
     result.samples+=block.count();
     if (meter_available)
       for (std::int64_t pos=0;pos<block.count();++pos) meter.feed(block.samples.data()+pos*channels);
   }
+  const auto audio=reader.summary();
+  const auto offset=audio.origin;
   if (result.samples!=samples)
     issues.add("/audio/duration","decoded sample count differs from the exact project interval",next.json());
   if (tick<absolute(offset)) issues.add("/audio/sync","decoded audio start is offset from the picture clock",offset.json());
@@ -235,7 +245,7 @@ AudioObservation observe_audio(const MediaInfo &media,const Project &p,bool webm
   result.report=Json::Object{{"stream",stream},{"first_sample_time",offset.json()},{"end_time",audio.end.json()},
       {"decoded_samples",result.samples},{"expected_samples",samples},{"leading_discard_samples",audio.leading_discard},
       {"trailing_discard_samples",audio.trailing_discard},{"meter",meter_available ? meter.finish() : Json()}};
-  result.data=std::move(audio);
+  result.data=audio;
   return result;
 }
 
@@ -256,6 +266,8 @@ struct Content {
   Json first,last;
   Json sync,picture_content;
   std::optional<Rational> picture_lag;
+  std::int64_t frames=0;
+  Rational first_begin,video_end;
   explicit Content(const Project &p):expected(p.sample_rate),delivered(p.sample_rate) {}
   Envelope expected,delivered;
 };
@@ -267,11 +279,11 @@ struct PictureSample {
 };
 
 struct Pulse {
-  const PictureSample *sample=nullptr;
+  std::optional<PictureSample> sample;
   double change=0;
 };
 
-Pulse distinct_pulse(const std::vector<PictureSample> &samples,double PictureSample::*luma) {
+Pulse distinct_pulse(const VerificationStore<PictureSample> &samples,double PictureSample::*luma) {
   Pulse best;
   double next=0;
   for (std::size_t i=1;i+1<samples.size();++i) {
@@ -279,7 +291,7 @@ Pulse distinct_pulse(const std::vector<PictureSample> &samples,double PictureSam
     const auto strength=std::abs(change);
     if (strength>std::abs(best.change)) {
       next=std::abs(best.change);
-      best={&samples[i],change};
+      best={samples[i],change};
     } else next=std::max(next,strength);
   }
   // Require a large local pulse and one clear winner. A steady image or
@@ -289,7 +301,7 @@ Pulse distinct_pulse(const std::vector<PictureSample> &samples,double PictureSam
   return best;
 }
 
-Json picture_alignment(const std::vector<PictureSample> &samples,std::optional<Rational> &lag,Findings &issues) {
+Json picture_alignment(const VerificationStore<PictureSample> &samples,std::optional<Rational> &lag,Findings &issues) {
   const auto expected=distinct_pulse(samples,&PictureSample::expected_luma);
   const auto delivered=distinct_pulse(samples,&PictureSample::delivered_luma);
   if (!expected.sample || !delivered.sample || (expected.change>0)!=(delivered.change>0)) return {};
@@ -301,13 +313,18 @@ Json picture_alignment(const std::vector<PictureSample> &samples,std::optional<R
       {"lag",lag->json()},{"timestamp_quantum",tick.json()}};
 }
 
-void compare_audio(const std::vector<float> &expected,const AudioData &audio,std::size_t &block_index,
+void compare_audio(const std::vector<float> &expected,AudioStreamReader &reader,AudioBlock &decoded,
                    std::size_t &block_offset,int channels,bool webm,Rational at,Content &content,Findings &issues) {
   double actual_peak=0,expected_peak=0;
   bool mismatch=false;
   for (std::size_t i=0;i<expected.size();) {
-    if (block_index>=audio.blocks.size()) return;
-    const auto &block=audio.blocks[block_index].samples;
+    if (block_offset==decoded.samples.size()) {
+      if (!reader.next(decoded)) return;
+      block_offset=0;
+    }
+    if (decoded.channels!=channels)
+      throw Error("verification_failed","/audio/format","audio geometry changed during decoding");
+    const auto &block=decoded.samples;
     double actual_power=0,expected_power=0;
     for (int ch=0;ch<channels;++ch,++i,++block_offset) {
       const auto actual=block[block_offset],wanted=expected[i];
@@ -318,7 +335,6 @@ void compare_audio(const std::vector<float> &expected,const AudioData &audio,std
     }
     content.expected.push(expected_power/channels);
     content.delivered.push(actual_power/channels);
-    if (block_offset==block.size()) { ++block_index; block_offset=0; }
   }
   if (mismatch) issues.add("/audio/pcm","decoded PCM differs from the lossless reference",at.json());
   // A lossy decoder can ring briefly either side of a cut. Allow its floor
@@ -328,20 +344,29 @@ void compare_audio(const std::vector<float> &expected,const AudioData &audio,std
 }
 
 Content compare_content(const MediaInfo &media,const Project &p,const DeliveryVideo &settings,
-                        const std::vector<FrameStamp> &frames,const AudioData &audio,bool webm,Findings &issues) {
+                        bool has_audio,bool webm,Findings &issues) {
   freej_engine::CompositionOptions options;
   options.workers=4;
   options.request_at=[&](std::int64_t n,const auto &r) { return p.request(n,r.epoch); };
   freej_engine::CompositionClock reference({delivery_source(p,webm)},
       {{unsigned(p.width),unsigned(p.height),{0}}},options);
   Content result(p);
-  std::size_t block_index=0,block_offset=0;
-  std::vector<PictureSample> picture_samples;
+  std::size_t block_offset=0;
+  std::unique_ptr<AudioStreamReader> audio;
+  if (has_audio) audio=std::make_unique<AudioStreamReader>(media.path,1,p.request(p.output_count()-1).end_sample+p.sample_rate);
+  AudioBlock decoded;
+  VerificationStore<PictureSample> picture_samples;
   double max_luma_error=0;
   constexpr double luma_error_limit=16;
   constexpr std::array luma_weights{54,183,19}; // BT.709 luma coefficients scaled to sum to 256.
-  read_delivery_pictures(media.path,0,frames,webm,[&](const FrameStamp &stamp,const VideoPicture &picture) {
+  stream_delivery_pictures(media.path,0,webm,p.output_count()+1,[&](const FrameStamp &stamp,const VideoPicture &picture) {
+    if (!result.frames) result.first_begin=stamp.begin;
+    ++result.frames;
+    result.video_end=stamp.end;
+    if (stamp.index>=p.output_count()) return;
     const auto frame=p.request(stamp.index);
+    if (tick<absolute(stamp.begin-frame.begin))
+      issues.add("/video/clock","decoded picture is off the expected presentation clock",stamp.begin.json());
     const auto composed=reference.evaluate(frame);
     const auto &pixels=composed->views.front()->pixels;
     if (picture.width!=settings.width || picture.height!=settings.height)
@@ -382,14 +407,14 @@ Content compare_content(const MediaInfo &media,const Project &p,const DeliveryVi
     if (mismatch) issues.add("/video/pixels","decoded RGB differs from the lossless reference",stamp.begin.json());
     const auto mean=double(actual_sum)/picture.rgb.size(),expected_mean=double(expected_sum)/picture.rgb.size();
     result.black.count(expected_mean<=4,mean<=4 && (expected_mean<=4 || expected_mean>8),stamp.begin);
-    if (stamp.index==0 || std::size_t(stamp.index)+1==frames.size()) {
+    {
       Json edge=Json::Object{{"frame",stamp.index},{"pts",stamp.pts},{"begin",stamp.begin.json()},
           {"end",stamp.end.json()},{"mean_rgb",mean},{"rgb24_sha256",digest_bytes(picture.rgb.data(),picture.rgb.size())}};
       if (stamp.index==0) result.first=edge;
-      if (std::size_t(stamp.index)+1==frames.size()) result.last=std::move(edge);
+      result.last=std::move(edge);
     }
-    if (!audio.blocks.empty())
-      compare_audio(composed->audio.samples,audio,block_index,block_offset,composed->audio.channels,webm,stamp.begin,result,issues);
+    if (audio)
+      compare_audio(composed->audio.samples,*audio,decoded,block_offset,composed->audio.channels,webm,stamp.begin,result,issues);
   });
   if (result.black.unexpected) issues.add("/video/black","unexpected black frames",result.black.first_unexpected);
   if (result.silence.unexpected) issues.add("/audio/silence","unexpected silent frame spans",result.silence.first_unexpected);
@@ -403,10 +428,12 @@ Content compare_content(const MediaInfo &media,const Project &p,const DeliveryVi
 Json verify_delivery(const Project &p,const std::filesystem::path &artifact,const std::string &requested_target) {
   std::error_code ec;
   const auto size=std::filesystem::file_size(artifact,ec);
-  if (ec || size==0 || size>std::uintmax_t(2)*1024*1024*1024)
-    throw Error("verification_failed","/output","expected a nonempty local delivery under 2 GiB");
-  if (p.output_count()>18000 || Rational(300)<p.finish-p.begin || p.width>1920 || p.height>1920)
-    throw Error("unavailable_capability","/project","verification supports up to 300 seconds, 18000 frames and 1920 pixels per side");
+  if (ec || size==0 || size>std::uintmax_t(std::numeric_limits<std::int64_t>::max()))
+    throw Error("verification_failed","/output","expected a nonempty local delivery with a signed 64-bit file size");
+  if (p.width>4096 || p.height>4096)
+    throw Error("unavailable_capability","/project","verification supports rasters up to 4096 pixels per side");
+  if (p.output_count()<=0 || p.output_count()==std::numeric_limits<std::int64_t>::max())
+    throw Error("unavailable_capability","/project","verification frame count exceeds signed 64-bit bounds");
   const auto container=ebml_document_type(artifact);
   if (container!="webm" && container!="matroska")
     throw Error("verification_failed","/output/container","expected a WebM or Matroska delivery");
@@ -439,6 +466,11 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
   Findings issues;
   const auto duration=p.finish-p.begin;
   const bool has_audio=delivery_channels(p)>0;
+  if (has_audio && p.request(p.output_count()-1).end_sample>std::numeric_limits<std::int64_t>::max()-p.sample_rate)
+    throw Error("unavailable_capability","/audio/duration","verification sample count exceeds signed 64-bit bounds");
+  if (has_audio && std::uint64_t(ceiling(std::min(duration,Rational(p.cadence.den,p.cadence.num))*Rational(p.sample_rate)))>
+      64*1024*1024/sizeof(float)/delivery_channels(p))
+    throw Error("unavailable_capability","/audio","verification PCM window exceeds 64 MiB; use a higher picture cadence");
   if (media.streams.empty() || text(media.streams[0].at("type"))!="video")
     throw Error("verification_failed","/video/stream","missing primary video stream");
   if (has_audio && (media.streams.size()<2 || text(media.streams[1].at("type"))!="audio"))
@@ -463,22 +495,10 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
     if (video.at("rotation_degrees").null() || std::get<double>(video.at("rotation_degrees").value)!=0)
       issues.add("/video/rotation","display rotation must be baked into the raster");
   }
-  const auto frames=scan_video(media.path,0,p.output_count()+1);
-  const auto video_end=frames.empty() ? Rational() : frames.back().end;
-  if (std::int64_t(frames.size())!=p.output_count())
-    issues.add("/video/duration","decoded frame count differs from the project",video_end.json());
-  if (tick<absolute(video_end-duration))
-    issues.add("/video/duration","decoded final picture ends outside the project interval",video_end.json());
   const auto &container_duration=metadata.at("duration");
   // WebM records packet duration before final Opus discard, up to 20 ms.
   if (container_duration.null() || (webm && has_audio ? Rational(21,1000) : tick)<absolute(time(container_duration)-duration))
     issues.add("/output/duration","container duration differs from the delivery interval");
-  for (const auto &frame:frames) {
-    if (frame.index>=p.output_count()) break;
-    const auto requested=p.request(frame.index);
-    if (tick<absolute(frame.begin-requested.begin))
-      issues.add("/video/clock","decoded picture is off the expected presentation clock",frame.begin.json());
-  }
   AudioObservation audio;
   if (has_audio) {
     audio=observe_audio(media,p,webm,issues);
@@ -494,9 +514,12 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
       }
     }
   }
-  Content content(p);
-  if (!frames.empty() && std::int64_t(frames.size())<=p.output_count())
-    content=compare_content(media,p,settings,frames,audio.data,webm,issues);
+  auto content=compare_content(media,p,settings,has_audio,webm,issues);
+  const auto video_end=content.video_end;
+  if (content.frames!=p.output_count())
+    issues.add("/video/duration","decoded frame count differs from the project",video_end.json());
+  if (tick<absolute(video_end-duration))
+    issues.add("/video/duration","decoded final picture ends outside the project interval",video_end.json());
   const auto check_identity=digest_file(media.path);
   if (check_identity!=media.digest)
     throw Error("verification_failed","/output","artifact changed while it was being verified");
@@ -512,12 +535,12 @@ Json verify_delivery(const Project &p,const std::filesystem::path &artifact,cons
       {"artifact",Json::Object{{"path",media.path.string()},{"bytes",std::int64_t(size)},{"sha256",media.digest},
           {"container",container},{"duration",container_duration}}},
       {"identity",identity},{"identity_version",legacy ? 1:2},{"view",p.picture_view()},{"expected_duration",duration.json()},
-      {"video",Json::Object{{"stream",video},{"decoded_frames",std::int64_t(frames.size())},{"expected_frames",p.output_count()},
+      {"video",Json::Object{{"stream",video},{"decoded_frames",content.frames},{"expected_frames",p.output_count()},
           {"end_time",video_end.json()},{"first",content.first},{"last",content.last},{"black",content.black.report()},
           {"content",content.picture_content}}},
       {"audio",audio.report},{"silence",has_audio ? content.silence.report() : Json()},
-      {"av_sync",has_audio && !frames.empty() ? Json(Json::Object{
-          {"start_delta",(audio.data.origin-frames.front().begin).json()},
+      {"av_sync",has_audio && content.frames ? Json(Json::Object{
+          {"start_delta",(audio.data.origin-content.first_begin).json()},
           {"end_delta",(audio.data.end-video_end).json()},{"content",content.sync},
           {"audio_minus_picture_content_lag",relative_lag}}) : Json()},
       {"issue_count",issues.count()},{"issues",issues.take()}};

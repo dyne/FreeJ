@@ -192,17 +192,41 @@ public:
   }
   void reset(const freej_engine::Preparation &control) override {
     control.checkpoint(); last_source_=-1; picture_={};
+    audio_reader_.reset(); audio_block_={}; last_audio_end_=-1;
   }
   freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &request,
       const freej_engine::SourceSnapshot &,const freej_engine::Preparation &control) override {
-    if (!audio_ || !channels_) return {};
+    if (!channels_) return {};
     freej_engine::PreparedAudio result;
     result.channels=channels_;
     auto count=request.end_sample-request.first_sample;
-    if (std::uint64_t(count)>std::numeric_limits<std::size_t>::max()/channels_)
-      throw Error("unavailable_capability","/audio","requested PCM exceeds addressable storage");
+    if (count<0 || std::uint64_t(count)>64*1024*1024/sizeof(float)/channels_)
+      throw Error("unavailable_capability","/audio","requested PCM window exceeds 64 MiB");
     result.samples.resize(std::size_t(count)*channels_,0.0f);
     const auto origin=ceiling((project_.begin-project_.audio_origin)*Rational(project_.sample_rate));
+    if (!audio_) {
+      if (!audio_reader_ || request.first_sample<last_audio_end_) {
+        audio_reader_=std::make_unique<AudioStreamReader>(project_.source.input_path(),project_.audio_stream,
+            project_.begin,project_.finish,0,nullptr);
+        audio_block_={};
+      }
+      last_audio_end_=request.end_sample;
+      for (;;) {
+        control.checkpoint();
+        if (audio_block_.samples.empty() && !audio_reader_->next(audio_block_)) break;
+        const auto &block=audio_block_;
+        if (block.channels!=channels_ || block.sample_rate!=project_.sample_rate)
+          throw Error("unavailable_capability","/audio","source PCM geometry changed during extraction");
+        const auto first=ceiling((block.begin-project_.audio_origin)*Rational(project_.sample_rate))-origin;
+        if (request.end_sample<=first) break;
+        const auto begin=std::max(request.first_sample,first),end=std::min(request.end_sample,first+block.count());
+        if (begin<end) std::copy(block.samples.begin()+(begin-first)*channels_,block.samples.begin()+(end-first)*channels_,
+            result.samples.begin()+(begin-request.first_sample)*channels_);
+        if (request.end_sample<first+block.count()) break;
+        audio_block_={};
+      }
+      return result;
+    }
     for (const auto &block:audio_->blocks) {
       control.checkpoint();
       if (block.channels!=channels_ || block.sample_rate!=project_.sample_rate)
@@ -237,6 +261,9 @@ private:
   std::int64_t last_source_=-1;
   VideoPicture picture_;
   std::shared_ptr<const AudioData> audio_;
+  std::unique_ptr<AudioStreamReader> audio_reader_;
+  AudioBlock audio_block_;
+  std::int64_t last_audio_end_=-1;
   bool delivery_color_;
   int channels_=0;
 };
@@ -273,9 +300,7 @@ std::shared_ptr<freej_engine::CompositionSource> source_with_audio(const Project
 }
 }
 std::shared_ptr<freej_engine::CompositionSource> delivery_source(const Project &project,bool delivery_color) {
-  auto audio=std::make_shared<AudioData>();
-  if (project.audio_stream>=0) *audio=read_audio(project.source.path,project.audio_stream,project.begin,project.finish);
-  return source_with_audio(project,std::move(audio),delivery_color);
+  return source_with_audio(project,nullptr,delivery_color);
 }
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project,std::shared_ptr<const AudioData> audio) {
   return source_with_audio(project,std::move(audio),false);
