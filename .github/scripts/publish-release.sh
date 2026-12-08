@@ -26,9 +26,7 @@ fi
 prefix=freej-$version
 shared="$prefix-linux-amd64-shared.tar.gz"
 static=freej-linux-amd64-static.tar.gz
-assets=("$prefix.tar.gz" "$shared" "$static")
-source_version=$(tar -xOzf "$packages/$prefix.tar.gz" "$prefix/VERSION")
-[[ $source_version == "$version" ]]
+assets=("$shared" "$static")
 pc=$(tar -xOzf "$packages/$shared" ./lib/pkgconfig/freej.pc)
 grep -Fxq 'profile=compatibility' <<< "$pc"
 grep -Fxq "Version: $version" <<< "$pc"
@@ -53,8 +51,8 @@ notes=$(mktemp)
     printf '\n<details><summary>Commits since %s</summary>\n\n' "$previous"
     git log --no-merges --reverse --format='- %s (%h)' "$previous..$GITHUB_SHA"
     printf '\n</details>\n\n## Downloads\n\n'
-    echo "Choose the Linux amd64 shared package for external frei0r plugins. The static package uses built-in effects and extracts into freej/, with the release version in freej/VERSION."
-    echo "Verify the source and both packages with \`sha256sum -c SHA256SUMS\`."
+    echo "Choose the Linux amd64 shared package for external frei0r plugins. The static musl package uses built-in effects and extracts into freej/, with the release version in freej/VERSION."
+    echo "GitHub provides the source archives. Verify the two binary packages with \`sha256sum -c SHA256SUMS\`."
     printf "\n[Build and test results](%s/%s/actions/runs/%s) for commit \`%s\`.\n" \
         "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA"
 } > "$notes"

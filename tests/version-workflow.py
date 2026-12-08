@@ -282,12 +282,12 @@ class VersionWorkflow(unittest.TestCase):
         build = workflow["jobs"]["build"]
         self.assertEqual(build["needs"], "version")
         self.assertEqual(build["uses"], "./.github/workflows/build.yml")
-        self.assertEqual(build["with"]["version"], "${{ needs.version.outputs.nextStrict }}")
-        eligible = build["with"]["package_release"].removeprefix("${{ ").removesuffix(" }}")
+        self.assertEqual(build["with"], {"version": "${{ needs.version.outputs.nextStrict }}"})
         publish = workflow["jobs"]["publish"]
         self.assertEqual(set(publish["needs"]), {"version", "build"})
-        self.assertEqual(publish["if"], build["if"] + " && " + eligible)
-        self.assertEqual(build["if"], "github.event_name == 'push' && github.ref == 'refs/heads/master'")
+        self.assertNotIn("if", publish)
+        self.assertEqual(build["if"], "github.event_name == 'push' && github.ref == 'refs/heads/master'"
+                         " && contains(fromJSON('[\"patch\",\"minor\",\"major\"]'), needs.version.outputs.bump)")
         self.assertEqual(publish["permissions"], {"contents": "write"})
         self.assertEqual(native["on"]["push"]["branches-ignore"], ["master"])
         # A docs-only PR must also skip the release build when it lands on master.
@@ -296,6 +296,11 @@ class VersionWorkflow(unittest.TestCase):
         self.assertEqual(native["on"]["push"]["paths-ignore"], ignored)
         self.assertEqual(workflow["on"]["push"]["paths-ignore"], ignored)
         self.assertNotIn("needs", native["jobs"]["native"])
+        self.assertNotIn("strategy", native["jobs"]["native"])
+        for job, artifact in (("native", "release-shared"), ("musl", "release-musl")):
+            upload, = [step for step in native["jobs"][job]["steps"]
+                       if step.get("with", {}).get("name") == artifact]
+            self.assertEqual(upload["if"], "inputs.version != ''")
 
 
 if __name__ == "__main__":

@@ -11,10 +11,8 @@ git tag v2.0.0
 git -c user.name=test -c user.email=test@example.org commit -qm 'fix: preserve frames' --allow-empty
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA GITHUB_REPOSITORY=test/freej GITHUB_RUN_ID=123 GITHUB_SERVER_URL=https://github.com
-mkdir -p packages bin freej-2.0.1 stage/lib/pkgconfig stage/include stage/bin
+mkdir -p packages bin stage/lib/pkgconfig stage/include stage/bin
 export PATH="$work/bin:$PATH" FIXTURE="$work"
-printf '2.0.1\n' > freej-2.0.1/VERSION
-tar czf packages/freej-2.0.1.tar.gz freej-2.0.1
 printf 'profile=compatibility\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
 tar -C stage -czf packages/freej-2.0.1-linux-amd64-shared.tar.gz .
 
@@ -132,7 +130,11 @@ case "$1 $2" in
     'api --paginate') if [[ -f $FIXTURE/draft ]]; then printf 'true\t%s\n' "$GITHUB_SHA"; fi ;;
     'api --method') echo 'Changes by @contributor in #42' ;;
     'release create') test ! -f "$FIXTURE/draft"; touch "$FIXTURE/draft" ;;
-    'release upload') sha256sum -c SHA256SUMS; test ! -f "$FIXTURE/fail-upload" ;;
+    'release upload')
+        [[ $4 == freej-2.0.1-linux-amd64-shared.tar.gz && $5 == freej-linux-amd64-static.tar.gz && $6 == SHA256SUMS && $7 == --clobber ]]
+        sha256sum -c SHA256SUMS
+        test ! -f "$FIXTURE/fail-upload"
+        ;;
     'release edit') cp "$6" "$FIXTURE/notes"; touch "$FIXTURE/published" ;;
     *) exit 2 ;;
 esac
@@ -153,7 +155,9 @@ bash "$scripts/publish-release.sh" v2.0.0 2.0.1 packages
 test -f published
 grep -Fq 'fix: preserve frames' notes
 grep -Fq 'Changes by @contributor in #42' notes
-test "$(wc -l < packages/SHA256SUMS)" -eq 3
+grep -Fq 'static musl package' notes
+grep -Fq 'GitHub provides the source archives' notes
+test "$(wc -l < packages/SHA256SUMS)" -eq 2
 grep -Fq '  freej-2.0.1-linux-amd64-shared.tar.gz' packages/SHA256SUMS
 grep -Fq '  freej-linux-amd64-static.tar.gz' packages/SHA256SUMS
 git tag v2.0.1 HEAD^

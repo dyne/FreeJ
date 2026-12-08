@@ -21,6 +21,10 @@ patch --directory source -p1 < "$recipe/pipewire-static-sdk.patch"
 # static client embeds only the native transport, client-node, and SPA support.
 # Upstream enables D-Bus and Flatpak integration by default, including on
 # minimal builders. The test daemon and direct Unix socket client need neither.
+if cache=$(command -v ccache); then
+    [[ ${CC:-} == *ccache* ]] || export CC="$cache ${CC:-cc}"
+    [[ ${CXX:-} == *ccache* ]] || export CXX="$cache ${CXX:-c++}"
+fi
 meson setup build source --prefix="$work/sdk" --libdir=lib --buildtype=release --wrap-mode=nodownload \
     -Dauto_features=disabled -Dspa-plugins=enabled -Dsupport=enabled \
     -Ddbus=disabled -Dflatpak=disabled -Dsystemd-user-service=disabled \

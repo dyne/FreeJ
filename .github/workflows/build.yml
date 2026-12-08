@@ -39,9 +39,6 @@ on:
       version:
         type: string
         required: true
-      package_release:
-        type: boolean
-        required: true
   workflow_dispatch:
 
 permissions:
@@ -73,12 +70,9 @@ jobs:
           bash tests/release-publication.sh
 
   native:
-    name: Linux amd64 (${{ matrix.profile }})
+    name: Linux amd64 (compatibility)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    outputs:
-      compatibility_frames: ${{ steps.effects.outputs.compatibility_frames }}
-      static_frames: ${{ steps.effects.outputs.static_frames }}
     container:
       # Docker Official Image: debian:trixie-20261123-slim, linux/amd64 manifest.
       image: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
@@ -86,20 +80,17 @@ jobs:
     defaults:
       run:
         shell: bash
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [compatibility, static]
     env:
       FREEJ_BUILD_VERSION: ${{ inputs.version }}
-      PROFILE: ${{ matrix.profile }}
       CCACHE_DIR: /tmp/freej-sdk-ccache
-      CCACHE_MAXSIZE: 500M
+      CCACHE_MAXSIZE: 1G
       CCACHE_COMPILERCHECK: content
       FREEJ_CI_PROJECT_CACHE: /tmp/freej-project-ccache
       FREEJ_CI_WORK: /tmp/freej-ci/sdk
       FREEJ_CI_EVIDENCE: /tmp/freej-ci/evidence
       FREEJ_CI_JOBS: '4'
+      FREEJ_BUILD_DIST: '0'
+      FREEJ_CI_CACHE_TRIALS: ${{ github.event_name == 'schedule' && 'cold-warm' || 'warm' }}
       # Releases invoke this workflow with a version on the master push event.
       FREEJ_CI_TEST_SUITE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || inputs.version != '') && 'full' || 'standard' }}
     steps:
@@ -151,55 +142,44 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: freej-debian13-linux-amd64-gcc12.4.0-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh', '.github/workflows/build.yml') }}
+          key: freej-sdk-v2-debian13-amd64-gcc12-compatibility-${{ github.sha }}
+          restore-keys: |
+            freej-sdk-v2-debian13-amd64-gcc12-compatibility-
+            freej-debian13-linux-amd64-gcc12.4.0-compatibility-
       - name: Prepare pinned SDKs
         run: |
           ccache --zero-stats
-          tests/native-ci-prepare.sh "$PROFILE" "$FREEJ_CI_WORK"
+          tests/native-ci-prepare.sh compatibility "$FREEJ_CI_WORK"
           ccache --show-stats | tee /tmp/freej-ci/sdk-cache.txt
       - name: Restore FreeJ compiler cache
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ${{ env.FREEJ_CI_PROJECT_CACHE }}
-          key: freej-cmake-v2-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'cmake/SpiderMonkey.cmake', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-${{ github.sha }}
-          restore-keys: freej-cmake-v2-debian13-amd64-gcc12-${{ matrix.profile }}-${{ hashFiles('tests/*.lock', 'tests/*sdk.py', 'tests/*sdk.sh', 'tests/*sdk.patch', 'tests/mozjs-probe/engine.lock', 'tests/mozjs-probe/native-stack-static.patch', 'cmake/SpiderMonkey.cmake', 'tests/native-linux-archives.py', 'tests/native-ci-prepare.sh') }}-
-      - name: Stage and verify cold and warm builds
+          key: freej-cmake-v3-debian13-amd64-gcc12-compatibility-${{ github.sha }}
+          restore-keys: |
+            freej-cmake-v3-debian13-amd64-gcc12-compatibility-
+            freej-cmake-v2-debian13-amd64-gcc12-compatibility-
+      - name: Stage and verify the shared build
         id: gates
-        run: tests/native-ci-run.sh "$PROFILE" "$FREEJ_CI_WORK" "$FREEJ_CI_EVIDENCE"
-      - name: Collect tested release packages
-        if: inputs.package_release
-        run: |
-          packages="$RUNNER_TEMP/packages"
-          mkdir "$packages"
-          name="freej-$FREEJ_BUILD_VERSION"
-          if [[ $PROFILE == compatibility ]]; then
-            cp "$FREEJ_CI_WORK/trial/$name.tar.gz" "$packages/"
-            cp "$FREEJ_CI_EVIDENCE/stage.tar.gz" "$packages/$name-linux-amd64-shared.tar.gz"
-          else
-            trial="$FREEJ_CI_WORK/trial"
-            bash .github/scripts/package-static-runtime.sh "$FREEJ_BUILD_VERSION" "$trial/stage$trial/install" "$packages"
-          fi
-      - name: Save release packages for this run
-        if: inputs.package_release
+        run: tests/native-ci-run.sh compatibility "$FREEJ_CI_WORK" "$FREEJ_CI_EVIDENCE"
+      - name: Save the tested shared package
+        if: inputs.version != ''
+        run: cp "$FREEJ_CI_EVIDENCE/stage.tar.gz" "$RUNNER_TEMP/freej-$FREEJ_BUILD_VERSION-linux-amd64-shared.tar.gz"
+      - name: Upload the shared release package
+        if: inputs.version != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: release-${{ matrix.profile }}
-          path: ${{ runner.temp }}/packages/*.tar.gz
+          name: release-shared
+          path: ${{ runner.temp }}/freej-${{ inputs.version }}-linux-amd64-shared.tar.gz
           if-no-files-found: error
           overwrite: true
           compression-level: 0
-      - name: Record frei0r frame digest
-        id: effects
-        run: |
-          digest=$(cat "$FREEJ_CI_EVIDENCE/warm/frei0r-frames.sha256")
-          [[ $digest =~ ^[0-9a-f]{64}$ ]]
-          printf '%s_frames=%s\n' "$PROFILE" "$digest" >> "$GITHUB_OUTPUT"
       - name: Upload profile artifacts and logs
         id: upload
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: freej-linux-amd64-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: freej-linux-amd64-compatibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/freej-ci/*.txt
             /tmp/freej-ci/sdk/logs/
@@ -218,7 +198,7 @@ jobs:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
           {
-            printf '## Linux amd64 %s\n\n' "$PROFILE"
+            printf '## Linux amd64 compatibility\n\n'
             printf "Checkout \`%s\` · run \`%s\` · attempt \`%s\`\n\n" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf "CTest suite \`%s\`\n\n" "$FREEJ_CI_TEST_SUITE"
             printf "SDK cache exact hit \`%s\` · local build and runtime gates \`%s\`\n\n" "${CACHE_HIT:-false}" "$GATE_OUTCOME"
@@ -251,6 +231,7 @@ jobs:
 
   musl:
     name: Linux amd64 musl source-built SpiderMonkey
+    if: inputs.version != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
@@ -259,9 +240,13 @@ jobs:
       run:
         shell: bash
     env:
+      FREEJ_BUILD_VERSION: ${{ inputs.version }}
       FREEJ_CI_JOBS: '4'
       FREEJ_MOZJS_PROFILE: musl
       FREEJ_MOZJS_DOWNLOAD_CACHE: /tmp/mozjs-downloads
+      CCACHE_DIR: /tmp/freej-musl-ccache
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
     steps:
       - name: Provision native build tools
         run: |
@@ -280,7 +265,14 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: /tmp/mozjs-downloads
-          key: freej-mozjs-musl-inputs-${{ hashFiles('tests/mozjs-probe/*.lock', 'tests/mozjs-inputs.sh', 'tests/mozjs-linux-sdk.sh', 'tests/mozjs-musl-build.sh', 'tests/mozjs-stage-provenance.py', '.github/workflows/build.yml') }}
+          key: freej-mozjs-musl-inputs-v2-${{ hashFiles('tests/mozjs-probe/*.lock', 'tests/mozjs-inputs.sh') }}
+          restore-keys: freej-mozjs-musl-inputs-
+      - name: Restore musl compiler cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-${{ github.sha }}
+          restore-keys: freej-ccache-debian13-amd64-musl-${{ steps.musl.outputs.sha256 }}-
       - name: Build and verify standalone musl SpiderMonkey
         env:
           CC: ${{ steps.musl.outputs.CC }}
@@ -288,6 +280,7 @@ jobs:
           MUSL_VERSION: ${{ steps.musl.outputs.version }}
           MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
         run: |
+          ccache --zero-stats
           printf 'musl-action=abc4ba007dfe8305b78ca772445db4418090e64f sdk=%s sha256=%s\n' "$MUSL_VERSION" "$MUSL_SHA256"
           bash tests/test-mozjs-inputs.sh
           # GCC 12 is a native compiler; musl-action outputs compile target objects.
@@ -305,6 +298,23 @@ jobs:
           python3 tests/test-mozjs-stage-select.py /tmp/freej-musl-engine/stage "$sdk"
           bash tests/freej-musl-build.sh /tmp/freej-musl /tmp/freej-musl-engine "$CC" "$CXX"
           python3 tests/freej-musl-smoke.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk"
+          ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
+      - name: Package the tested musl runtime
+        if: inputs.version != ''
+        run: |
+          stage="$RUNNER_TEMP/musl-stage"
+          cmake --install /tmp/freej-musl --prefix "$stage"
+          cmp /tmp/freej-musl/src/freej "$stage/bin/freej"
+          bash .github/scripts/package-static-runtime.sh "$FREEJ_BUILD_VERSION" "$stage" "$RUNNER_TEMP"
+      - name: Upload the musl release package
+        if: inputs.version != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-musl
+          path: ${{ runner.temp }}/freej-linux-amd64-static.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
       - name: Retain musl provenance and final link evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -322,27 +332,30 @@ jobs:
           retention-days: 14
           compression-level: 1
 
-  frei0r-parity:
-    name: frei0r directory and built-in parity
-    needs: native
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Compare the 24 rendered frames
-        shell: bash
-        env:
-          DIRECTORY_FRAMES: ${{ needs.native.outputs.compatibility_frames }}
-          BUILTIN_FRAMES: ${{ needs.native.outputs.static_frames }}
-        run: |
-          [[ $DIRECTORY_FRAMES =~ ^[0-9a-f]{64}$ && $DIRECTORY_FRAMES == "$BUILTIN_FRAMES" ]]
-
   wasm-frame-probe:
     name: Scalar FreeJ frame on WebAssembly
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      CCACHE_DIR: /tmp/freej-wasm-ccache
+      CCACHE_MAXSIZE: 100M
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - name: Install ccache
+        run: |
+          if ! command -v ccache > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
+      - name: Restore WebAssembly probe compiler cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: freej-ccache-ubuntu24-amd64-wasm-${{ hashFiles('tests/wasm-emsdk.lock') }}-${{ github.sha }}
+          restore-keys: freej-ccache-ubuntu24-amd64-wasm-${{ hashFiles('tests/wasm-emsdk.lock') }}-
       - name: Build and compare the native and WASM frames
         shell: bash
         run: |
@@ -351,3 +364,4 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --retry-max-time 150 --max-time 90 "$url" -o "$archive"
           printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -
           bash tests/wasm-frame-probe.sh "$archive" "$RUNNER_TEMP/freej-wasm-frame"
+          ccache --show-stats >> "$GITHUB_STEP_SUMMARY"

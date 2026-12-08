@@ -81,16 +81,14 @@ jobs:
             >> "$GITHUB_STEP_SUMMARY"
 
   build:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && contains(fromJSON('["patch","minor","major"]'), needs.version.outputs.bump)
     needs: version
     uses: ./.github/workflows/build.yml
     with:
       version: ${{ needs.version.outputs.nextStrict }}
-      package_release: ${{ contains(fromJSON('["patch","minor","major"]'), needs.version.outputs.bump) }}
 
   publish:
     needs: [version, build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && contains(fromJSON('["patch","minor","major"]'), needs.version.outputs.bump)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
