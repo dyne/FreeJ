@@ -294,13 +294,14 @@ class VersionWorkflow(unittest.TestCase):
         ignored = native["on"]["pull_request"]["paths-ignore"]
         self.assertIn("docs/**", ignored)
         self.assertEqual(workflow["on"]["push"]["paths-ignore"], ignored)
-        self.assertNotIn("needs", native["jobs"]["native"])
-        self.assertNotIn("strategy", native["jobs"]["native"])
-        self.assertNotIn("if", native["jobs"]["musl"])
-        for job, artifact in (("native", "release-shared"), ("musl", "release-musl")):
-            upload, = [step for step in native["jobs"][job]["steps"]
-                       if step.get("with", {}).get("name") == artifact]
-            self.assertEqual(upload["if"], "inputs.version != ''")
+        self.assertEqual(set(native["jobs"]), {"release-tests", "musl", "wasm-frame-probe"})
+        musl = native["jobs"]["musl"]
+        self.assertNotIn("needs", musl)
+        self.assertNotIn("if", musl)
+        upload, = [step for step in musl["steps"] if step.get("with", {}).get("name") == "release-musl"]
+        self.assertEqual(upload["if"], "inputs.version != ''")
+        download, = [step for step in publish["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertEqual(download["with"], {"name": "release-musl", "path": "${{ runner.temp }}/packages"})
 
 
 if __name__ == "__main__":

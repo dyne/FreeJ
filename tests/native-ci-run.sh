@@ -80,7 +80,7 @@ compatibility_show() (
         --pulse "$build_work/pulse" --pipewire "$pipewire" --output "$out"
     python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["canonical"])' \
         "$out/replay/video-a/observations.json" > "$out/canonical-frames.txt"
-    if [[ $pass == "${passes[0]}" ]]; then
+    if [[ $pass == cold ]]; then
         replay=(env "LD_LIBRARY_PATH=$stage/lib:$LD_LIBRARY_PATH"
                 python3 tests/show-replay/replay.py --freej "$stage/bin/freej"
                 --observer "$build_work/observe.so" --plugin "$effects/modules/brightness.so" --case video)
@@ -164,26 +164,10 @@ effect_parity() (
 pipewire=$work/pipewire/sdk/bin/pipewire
 test -x "$pipewire"
 cold_cache=$work/cold-ccache
-warm_cache=${FREEJ_CI_PROJECT_CACHE:-$work/warm-ccache}
-case ${FREEJ_CI_CACHE_TRIALS:-cold-warm} in
-    cold-warm)
-        passes=(cold warm)
-        mkdir -- "$cold_cache"
-        ;;
-    warm) passes=(warm) ;;
-    *)
-        echo 'FREEJ_CI_CACHE_TRIALS must be cold-warm or warm.' >&2
-        exit 2
-        ;;
-esac
-mkdir -p -- "$warm_cache"
-export CCACHE_COMPILERCHECK=content CCACHE_BASEDIR="$build_work"
-for pass in "${passes[@]}"; do
-    if [[ $pass == cold ]]; then
-        export CCACHE_DIR="$cold_cache"
-    else
-        export CCACHE_DIR="$warm_cache"
-    fi
+mkdir -- "$cold_cache"
+warm_cache=${FREEJ_CI_PROJECT_CACHE:-$cold_cache}
+export CCACHE_DIR="$cold_cache" CCACHE_COMPILERCHECK=content CCACHE_BASEDIR="$build_work"
+for pass in cold warm; do
     out=$evidence/$pass
     mkdir -- "$out"
     ccache --zero-stats
@@ -296,34 +280,39 @@ PY
     if [[ $pass == cold ]]; then
         # Preserve the first trial, then rebuild from an empty install prefix at the same path.
         mv -- "$build_work" "$work/cold-build"
-        cp -a --update=none -- "$cold_cache/." "$warm_cache/"
+        if [[ $warm_cache != "$cold_cache" ]]; then
+            mkdir -p -- "$warm_cache"
+            cp -a --update=none -- "$cold_cache/." "$warm_cache/"
+            export CCACHE_DIR="$warm_cache"
+        fi
     fi
 done
 
-if [[ ${passes[0]} == cold ]]; then
-    for metric in capabilities.txt checks.txt coverage.md frei0r-frames.bin spidermonkey-version.txt spidermonkey.sha256; do
-        cmp "$evidence/cold/$metric" "$evidence/warm/$metric"
-    done
-    if [[ $profile == compatibility ]]; then
-        cmp "$evidence/cold/canonical-frames.txt" "$evidence/warm/canonical-frames.txt"
-    fi
-    awk -F '\t' '
-        $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" {
-            if (FILENAME == ARGV[1]) cold += $2
-            else warm += $2
-        }
-        END {
-            printf "Compiler cache hits: %d cold, %d warm\n", cold, warm
-            exit !(warm > cold)
-        }
-    ' "$evidence/cold/ccache.tsv" "$evidence/warm/ccache.tsv" | tee "$evidence/cache-comparison.txt"
-    if cmp -s "$evidence/cold/binaries.sha256" "$evidence/warm/binaries.sha256"; then
-        echo 'Staged CLI SHA-256 digests match'
-    else
-        echo 'Staged CLI recorded different SHA-256 digests'
-    fi | tee -a "$evidence/cache-comparison.txt"
-    echo 'PASS cold/warm capabilities and test outcomes match' | tee -a "$evidence/cache-comparison.txt"
+cmp "$evidence/cold/capabilities.txt" "$evidence/warm/capabilities.txt"
+cmp "$evidence/cold/checks.txt" "$evidence/warm/checks.txt"
+cmp "$evidence/cold/coverage.md" "$evidence/warm/coverage.md"
+cmp "$evidence/cold/frei0r-frames.bin" "$evidence/warm/frei0r-frames.bin"
+cmp "$evidence/cold/spidermonkey-version.txt" "$evidence/warm/spidermonkey-version.txt"
+cmp "$evidence/cold/spidermonkey.sha256" "$evidence/warm/spidermonkey.sha256"
+if [[ $profile == compatibility ]]; then
+    cmp "$evidence/cold/canonical-frames.txt" "$evidence/warm/canonical-frames.txt"
 fi
+awk -F '\t' '
+    $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" {
+        if (FILENAME == ARGV[1]) cold += $2
+        else warm += $2
+    }
+    END {
+        printf "Compiler cache hits: %d cold, %d warm\n", cold, warm
+        exit !(warm > cold)
+    }
+' "$evidence/cold/ccache.tsv" "$evidence/warm/ccache.tsv" | tee "$evidence/cache-comparison.txt"
+if cmp -s "$evidence/cold/binaries.sha256" "$evidence/warm/binaries.sha256"; then
+    echo 'Staged CLI SHA-256 digests match'
+else
+    echo 'Staged CLI recorded different SHA-256 digests'
+fi | tee -a "$evidence/cache-comparison.txt"
+echo 'PASS cold/warm capabilities and test outcomes match' | tee -a "$evidence/cache-comparison.txt"
 
 tar -C "$stage" -czf "$evidence/stage.tar.gz" .
 cp -- tests/*sdk.lock tests/native-linux-archives.lock tests/native-ci.lock \

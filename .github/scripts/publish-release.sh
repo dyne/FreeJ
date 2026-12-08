@@ -23,16 +23,10 @@ if git show-ref --verify --quiet "refs/tags/$tag"; then
     }
 fi
 
-prefix=freej-$version
-shared="$prefix-linux-amd64-shared.tar.gz"
-static=freej-linux-amd64-static.tar.gz
-assets=("$shared" "$static")
-pc=$(tar -xOzf "$packages/$shared" ./lib/pkgconfig/freej.pc)
-grep -Fxq 'profile=compatibility' <<< "$pc"
-grep -Fxq "Version: $version" <<< "$pc"
-static_version=$(tar -xOzf "$packages/$static" freej/VERSION)
+asset=freej-linux-amd64-static.tar.gz
+static_version=$(tar -xOzf "$packages/$asset" freej/VERSION)
 [[ $static_version == "$version" ]]
-(cd "$packages" && sha256sum -- "${assets[@]}" > SHA256SUMS)
+(cd "$packages" && sha256sum -- "$asset" > SHA256SUMS)
 
 # Only resume a draft created for this candidate. Published assets are final.
 releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -51,8 +45,8 @@ notes=$(mktemp)
     printf '\n<details><summary>Commits since %s</summary>\n\n' "$previous"
     git log --no-merges --reverse --format='- %s (%h)' "$previous..$GITHUB_SHA"
     printf '\n</details>\n\n## Downloads\n\n'
-    echo "Choose the Linux amd64 shared package for external frei0r plugins. The static musl package uses built-in effects and extracts into freej/, with the release version in freej/VERSION."
-    echo "GitHub provides the source archives. Verify the two binary packages with \`sha256sum -c SHA256SUMS\`."
+    echo "The Linux amd64 static musl package uses built-in frei0r effects and extracts into freej/, with the release version in freej/VERSION."
+    echo "GitHub provides the source archives. Verify the binary package with \`sha256sum -c SHA256SUMS\`."
     printf "\n[Build and test results](%s/%s/actions/runs/%s) for commit \`%s\`.\n" \
         "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA"
 } > "$notes"
@@ -61,6 +55,6 @@ if [[ -z $releases ]]; then
 fi
 (
     cd "$packages"
-    gh release upload "$tag" "${assets[@]}" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+    gh release upload "$tag" "$asset" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 )
 gh release edit "$tag" --draft=false --notes-file "$notes" --latest
