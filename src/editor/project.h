@@ -185,6 +185,8 @@ Json subtitle_explain(const Project &project,const SequenceLayout &layout,Ration
 SrtFile read_srt(const std::filesystem::path &path,const std::string &field);
 Json import_srt(const std::filesystem::path &path);
 Json edit_capabilities();
+Effect script_effect(const std::string &plugin, const Json &parameters, unsigned arity);
+void script_parameters(Effect &effect, const Json &parameters);
 void load_effects(Project &project);
 std::vector<const Effect *> picture_effects(const Project &project);
 Effect load_mixer_effect(const Project &project,const Json &value,const std::string &field);
