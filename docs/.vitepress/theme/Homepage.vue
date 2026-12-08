@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { withBase } from 'vitepress'
+import InstallCommand from './InstallCommand.md'
 import fingerprint from '../../assets/fingerprint.png'
 import archive from '../../assets/mask-sospesa-psico.jpg'
 import river from '../../assets/river.webp'
@@ -21,8 +22,12 @@ const selected = ref(0)
         <p class="foundry">Dyne.org software foundry <span>/</span> Since 2001</p>
         <h1>FreeJ<br><span>video mixer</span></h1>
         <p class="lead">A live video editor and compositor for the stage, and a post-production tool for mixing pictures, sound and titles.</p>
+        <section class="quick-install" aria-labelledby="install-heading">
+          <h2 id="install-heading">Install on Linux x86_64</h2>
+          <div class="vp-doc"><InstallCommand /></div>
+        </section>
         <div class="actions">
-          <a class="primary" :href="withBase('/guide/start.html')">Get FreeJ video mixer <span aria-hidden="true">↗</span></a>
+          <a class="primary" :href="withBase('/guide/start.html')">Installation guide <span aria-hidden="true">↗</span></a>
           <a :href="withBase('/guide/live.html')">Mix a live show</a>
         </div>
       </div>

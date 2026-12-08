@@ -43,3 +43,9 @@
   .VPNavBarTitle .title { font-size: .86rem; }
   .VPNavBarTitle .logo { width: 26px; height: 26px; margin-right: 6px; }
 }
+
+.intro { min-width: 0; }
+.quick-install { margin-top: 1.5rem; }
+.quick-install h2 { font-size: 1.25rem; letter-spacing: normal; }
+.quick-install .vp-doc div[class*='language-'] { margin: .6rem 0 0; }
+.quick-install .vp-doc pre { white-space: pre-wrap; overflow-wrap: anywhere; }
