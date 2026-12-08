@@ -17,6 +17,13 @@ export PATH="$work/bin:$PATH" FIXTURE="$work"
 docs=stage/share/doc/freej
 mkdir -p "$docs/scripts/javascript/"{examples,lib,tests} "$docs/editor/"{demo,layouts} "$docs/spidermonkey" "$docs/clay"
 mkdir -p "$docs/frei0r/licenses/frei0r"
+for name in plugins manifest provenance omissions; do
+    printf '{}\n' > "$docs/frei0r/$name.json"
+done
+mkdir -p "$docs/editor/transitions"
+cp -a "$scripts/../../doc/editor-demo/transitions/." "$docs/editor/transitions/"
+rm "$docs/editor/transitions/generate-assets.py"
+cp "$scripts/../../doc/scripting-picture.md" "$scripts/../../doc/scripting-recipes.md" "$docs/"
 printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
@@ -39,6 +46,10 @@ chmod +x stage/bin/freej
 printf 'profile=static\nVersion: 2.0.2\n' > stage/lib/pkgconfig/freej.pc
 if bash "$scripts/package-static-runtime.sh" 2.0.2 stage packages; then exit 1; fi
 printf 'profile=static\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
+mv "$docs/frei0r/provenance.json" "$docs/frei0r/provenance.saved"
+if bash "$scripts/package-static-runtime.sh" 2.0.1 stage packages; then exit 1; fi
+test ! -e packages/freej-linux-amd64-static.tar.gz
+mv "$docs/frei0r/provenance.saved" "$docs/frei0r/provenance.json"
 bash "$scripts/package-static-runtime.sh" 2.0.1 stage packages
 archive=packages/freej-linux-amd64-static.tar.gz
 tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
@@ -69,10 +80,31 @@ freej/examples/layouts/DejaVuSans.ttf
 freej/examples/layouts/layout-show.js
 freej/examples/layouts/layouts.js
 freej/examples/lib/param.js
+freej/examples/scripting-picture.md
+freej/examples/scripting-recipes.md
+freej/examples/transitions/A.mov
+freej/examples/transitions/A.png
+freej/examples/transitions/B.mov
+freej/examples/transitions/B.png
+freej/examples/transitions/LICENSE-CC0.txt
+freej/examples/transitions/README.md
+freej/examples/transitions/backdrop.js
+freej/examples/transitions/dip.js
+freej/examples/transitions/fader.js
+freej/examples/transitions/filter-a.json
+freej/examples/transitions/filter-output.json
+freej/examples/transitions/foreground.png
+freej/examples/transitions/join.json
+freej/examples/transitions/print.js
+freej/examples/transitions/unknown-plugin.json
 freej/licenses/COPYING
 freej/licenses/clay/LICENSE.md
 freej/licenses/frei0r/COPYING
 freej/licenses/spidermonkey/LICENSE
+freej/provenance/frei0r/manifest.json
+freej/provenance/frei0r/omissions.json
+freej/provenance/frei0r/plugins.json
+freej/provenance/frei0r/provenance.json
 CONTENTS
 mkdir extracted
 tar -xzf "$archive" -C extracted

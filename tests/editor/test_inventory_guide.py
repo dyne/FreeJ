@@ -69,7 +69,7 @@ def main():
         index = generated['frei0r-index.md'].decode()
         detail = generated['frei0r-reference.md'].decode()
         assert 'String controls remain unsupported' not in detail
-        assert 'Saved mixer placements and JavaScript mixer calls are unavailable' in detail
+        assert 'Use per-plugin operation flags to select saved transitions/composites and JavaScript Picture operations' in detail
         blocks = dict(re.findall(r'^## (builtin:[^\n]+)\n(.*?)(?=^## |\Z)', detail, re.M | re.S))
         assert blocks.keys() == {row['id'] for row in rows}
         for row in rows:

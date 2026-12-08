@@ -298,6 +298,10 @@ class VersionWorkflow(unittest.TestCase):
         musl = native["jobs"]["musl"]
         self.assertNotIn("needs", musl)
         self.assertNotIn("if", musl)
+        self.assertEqual(musl["env"]["FREEJ_BUILD_VERSION"], "${{ inputs.version || '0.0.0' }}")
+        package, = [step for step in musl["steps"] if step.get("name") == "Package the tested musl runtime"]
+        self.assertEqual(package["if"], "env.FREEJ_BUILD_VERSION != ''")
+        self.assertIn('tests/test-static-runtime.py', package["run"])
         upload, = [step for step in musl["steps"] if step.get("with", {}).get("name") == "release-musl"]
         self.assertEqual(upload["if"], "inputs.version != ''")
         download, = [step for step in publish["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]

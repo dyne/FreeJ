@@ -140,7 +140,7 @@ def generate(capabilities, producer, tags):
     bundle = inventory['bundle']
     revision = ((bundle or {}).get('provenance') or {}).get('source', {}).get('revision', 'unknown')
     preface = [f"Executable SHA-256: `{identity['executable_sha256']}`. Profile: `{identity['profile']}`. Bundle revision: `{revision}`.",
-        '', 'Membership and execution support are separate. The native frame adapter executes filters and ordered two/three-input mixers. Sources retain the generator path. Saved mixer placements and JavaScript mixer calls are unavailable.',
+        '', 'Membership and execution support are separate. The native frame adapter executes filters and ordered two/three-input mixers. Sources retain the generator path. Use per-plugin operation flags to select saved transitions/composites and JavaScript Picture operations; registered membership alone does not establish a supported context.',
         'Registered typed controls include owned strings. Boolean, string, color and position keys use hold; doubles can interpolate. Per-plugin operation flags and control limits below are authoritative.',
         'Filter support is structural: validate a saved project at its requested canvas before rendering. Discovery probes defaults only at explicitly verified geometry; unknown defaults are not zero.',
         'Seeking reconstructs the instance and replays inputs and automated controls from frame zero at the same output cadence. Reset preserves cached controls; unknown state/determinism remains unverified. Known process-global or wall-clock randomness cannot be reproduced by instance reset.',

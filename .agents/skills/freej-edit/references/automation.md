@@ -1,6 +1,47 @@
 # Title an edit and drive a filter from the soundtrack
 
-Start with the three-second, 640×360 sequence from the skill's Python starter. Place a font file named DejaVuSans.ttf beside rough.json. The interview example includes this font and its notice. For other footage adjust the title interval and styling to the canvas. Set PYTHONPATH to the skill's scripts directory when importing freej_edit.
+## Filter A before the wipe or filter the finished output
+
+Follow the [two-shot walkthrough](timeline.md#make-a-two-shot-wipe) first.
+From `examples/transitions`, compare the shipped variants:
+
+```sh
+../../bin/freej edit validate filter-a.json --json
+../../bin/freej edit swatch filter-a.json --frame 15 -o treated-a --json
+../../bin/freej edit validate filter-output.json --json
+../../bin/freej edit swatch filter-output.json --frame 15 -o treated-output --json
+../../bin/freej edit render filter-a.json -o filter-a.mkv --json
+../../bin/freej edit verify filter-a.json filter-a.mkv --target technical --json
+../../bin/freej edit render filter-output.json -o filter-output.mkv --json
+../../bin/freej edit verify filter-output.json filter-output.mkv --target technical --json
+```
+
+`filter-a.json` places `builtin:invert0r` in `shot-a.effects`; only A's input
+is inverted before mixing. `filter-output.json` places it in the video track's
+`effects`; the finished wipe is inverted, including B. The midpoint's left/right
+RGB pixels are respectively `(63,223,239)/(16,64,224)` and
+`(63,223,239)/(239,191,31)`. Their media, timing and wipe are identical.
+In both cases the placement is `{id,plugin,bypass:false,parameters:{}}`;
+Invert has no controls. For a parameterized filter use supported stable `pN`
+IDs from capabilities, with `{value,interpolation,keys}` controls.
+
+Clip chains run in listed order before transforms and mixers. Track chains
+follow their composed track; `master_effects.before_titles` and
+`master_effects.after_titles` surround titles. Legacy sequence `effects` run
+last. Clip controls default to local time and can select `clock:"project"`;
+track/master controls use project time. Check `scoped_effects` in `explain`
+to confirm placement, clock and evaluated parameters. Reactions can target
+globally unique scoped effect IDs as well as legacy IDs.
+
+## Title and soundtrack recipe
+
+Start with the three-second, 640×360 sequence from `Start from the media` in
+the skill entry, or use `python3 "$SKILL/scripts/start_sequence.py" rough.json
+--video interview.mov --video-stream 0 --audio interview.mov --audio-stream 1
+--duration 3 --fps 25 --size 640 360` with a fresh project filename. Place a font
+file named DejaVuSans.ttf beside rough.json. The interview example includes this
+font and its notice. For other footage adjust the title interval and styling
+to the canvas. Set PYTHONPATH to the skill's scripts directory when importing freej_edit.
 
 The following Python recipe adds a timed title and a bass-driven grade. It resolves the installed Brightness filter and its numeric control by descriptor, pins the font bytes, and saves a distinct project in the same directory.
 

@@ -1,5 +1,11 @@
 # River at dawn
 
+For a first transition, use the smaller two-shot color-card exercise in the
+installed `freej-edit` skill's `references/timeline.md` (**Make a two-shot wipe**).
+The static archive ships its media, saved edits and four bounded live scripts
+under `examples/transitions`. The walkthrough compares input and finished-output
+filtering and uses only the packaged `bin/freej` for preview/render/verify.
+
 The installed recipe edits an illustrated interview with a synthetic voice
 and an original music bed. It needs Python 3.11 or newer and the packaged
 FreeJ CLI, font and Brightness effect. The two input media files sit beside

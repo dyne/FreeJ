@@ -25,7 +25,9 @@ def check_skill_tree(skill, allowed_root):
     fields = dict(line.split(": ", 1) for line in meta.splitlines())
     assert fields["name"] == skill.name == "freej-edit"
     assert "FreeJ sequences" in fields["description"] and len(fields["description"]) < 200
-    assert body.index("freej edit play") < body.index("freej edit preview") < body.index("JavaScript host")
+    assert body.index("two-shot wipe walkthrough") < body.index("## Start from the media")
+    assert len(body.splitlines()) < 120
+    assert "references/scripting.md#run-the-installed-fader-and-composites" in body
     guide = skill / "guide/editor.md"
     for doc in [entry, guide, *sorted((skill / "references").glob("*.md"))]:
         for link in re.findall(r"\]\(([^ )]+)\)", doc.read_text()):
@@ -223,7 +225,7 @@ def check_native_assembly(directory):
     assert [c["id"] for c in reports[-1]["project"]["clips"]] == ["video-1","audio-1","video-2","audio-2"]
     assert recipe[-1] == "freej edit preview rough.json --screen"
     from native_append_fixture import screen
-    screen(cli,work/"rough.json",cli.parent.parent/"tests/native-append-skill-evidence",
+    screen(cli,work/"rough.json",work/"screen-evidence",
            pause="00:00:03",title="video-2 source 00:00:03.000")
     undo = work/"undo.json"
     undo.write_text(json.dumps(reports[-1]["inverse"]))
@@ -543,3 +545,6 @@ if __name__ == "__main__":
         check_native_assembly(root)
         check_drawing_recipes(cli, script_test, root / "Drawing recipes")
         check_geometry_cues(cli, script_test, root / "Geometry cues")
+    if runtime := os.environ.get("FREEJ_TEST_RUNTIME_ROOT"):
+        from test_transition_walkthrough import check
+        check(Path(runtime), Path(os.environ["FREEJ_TEST_RUNTIME_EVIDENCE"]))

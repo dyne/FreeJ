@@ -11,6 +11,11 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
+if(FREEJ_MOZJS_STAGE AND EXISTS "${FREEJ_MOZJS_STAGE}/share/mozjs-161/provenance.json")
+    install(FILES "${FREEJ_MOZJS_STAGE}/share/mozjs-161/provenance.json"
+        "${FREEJ_MOZJS_STAGE}/share/mozjs-161/config.status.json"
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}/spidermonkey/provenance")
+endif()
 install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js editor-demo/layouts/live-layout.js
     editor-demo/layouts/motion.js editor-demo/layouts/transition-show.js editor-demo/layouts/README.md
     images/freej-at-piksel2005.jpg images/dyne-at-wintercamp.jpg
@@ -21,6 +26,8 @@ install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/i
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
     DESTINATION "${freej_editor_demo}")
+install(DIRECTORY editor-demo/transitions DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor"
+    PATTERN "generate-assets.py" EXCLUDE)
 if(NOT FREEJ_FREI0R_BUNDLED AND FREEJ_FREI0R_BUNDLE)
     install(FILES "${FREEJ_FREI0R_BUNDLE}/modules/brightness.so"
         "${PROJECT_SOURCE_DIR}/tests/native-ci.lock" DESTINATION "${freej_editor_demo}")
@@ -44,7 +51,7 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
     FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js"
     PATTERN "*.json"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
-install(FILES editor.md DESTINATION "${freej_editor_skill}/guide")
+install(FILES editor.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_editor_skill}/guide")
 install(DIRECTORY editor-demo/keynote DESTINATION "${freej_editor_skill}/guide/editor-demo"
     FILES_MATCHING PATTERN "*.json")
 
