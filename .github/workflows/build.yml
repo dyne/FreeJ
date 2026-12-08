@@ -2,9 +2,36 @@ name: Linux native builds
 
 on:
   pull_request:
+    # Keep in sync with the master push filter in version.yml.
+    paths-ignore: &non_code
+      - 'docs/**'
+      - '.github/workflows/website.yml'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.gitignore'
+      - '*.md'
+      - '**/README'
+      - '**/README.md'
+      - 'API'
+      - 'AUTHORS'
+      - 'COPYING'
+      - 'ChangeLog'
+      - 'INSTALL'
+      - 'KNOWN-BUGS'
+      - 'NEWS'
+      - 'TODO'
+      - 'USAGE'
+      - 'doc/*.md'
+      - 'doc/*.org'
+      - 'doc/*.1'
+      - 'doc/freej*.txt'
+      - 'doc/*.png'
+      - 'doc/images/*.png'
+      - 'tests/show-replay/*.md'
   push:
     branches-ignore: [master]
     tags: ['**']
+    paths-ignore: *non_code
   schedule:
     - cron: '17 3 * * *'
   workflow_call:
