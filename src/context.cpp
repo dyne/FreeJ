@@ -28,6 +28,7 @@
 #include <sys/time.h>
 #include <context.h>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <blitter.h>
 #include <controller.h>
@@ -117,14 +118,14 @@ Context::Context() : initialized(false) {
   main_javascript[0] = 0x0;
 
   layers_description = (char*)
-" .  - ImageLayer for image files (png, jpeg etc.)\n"
+" .  - ImageLayer for still images supported by SDL_image (including SVG)\n"
 " .  - GeometryLayer for scripted vectorial primitives\n"
 #ifdef WITH_V4L
 " .  - Video4Linux devices as of BTTV cards and webcams\n"
 " .    you can specify the size  /dev/video0%160x120\n"
 #endif
 #ifdef WITH_FFMPEG
-" .  - MovieLayer for movie files, urls and firewire devices\n"
+" .  - MovieLayer for video inputs supported by FFmpeg\n"
 #endif
 #if defined WITH_TEXTLAYER
 " .  - TextLayer for text rendered with freetype2 library\n"
@@ -694,165 +695,113 @@ void fsigpipe (int Sig) {
 //////// implemented layers
 
 
-// TODO - use factory to create instances for each class of layers
-//        (cam-input, videofile-input, whatever)
 Layer *Context::open(char *file, int w, int h) {
-  func("%s",__PRETTY_FUNCTION__);
-  char *end_file_ptr,*file_ptr;
-  FILE *tmp;
-  Layer *nlayer = NULL;
+  if (!file || !*file)
+    return nullptr;
 
-  /* check that file exists */
-  if(strncasecmp(file,"/dev/",5)!=0
-     && strncasecmp(file,"http://",7)!=0
-     && strncasecmp(file,"layer_",6)!=0) {
-    tmp = fopen(file,"r");
-    if(!tmp) {
-      error("can't open %s to create a Layer: %s",
-	    file,strerror(errno));
-      return NULL;
-    } else fclose(tmp);
-  }
-  /* check file type, add here new layer types */
-  end_file_ptr = file_ptr = file;
-  end_file_ptr += strlen(file);
-//  while(*end_file_ptr!='\0' && *end_file_ptr!='\n') end_file_ptr++; *end_file_ptr='\0';
-
-  if( !w || !h ) {
-    // uses the size of currently selected screen
-    ViewPort *screen = screens.selected();
-    w = screen->geo.w; h = screen->geo.h;
+  const bool device = strncasecmp(file, "/dev/", 5) == 0;
+  const bool remote_movie = strncasecmp(file, "http://", 7) == 0 ||
+      strncasecmp(file, "https://", 8) == 0 || strncasecmp(file, "ftp://", 6) == 0;
+  if (!device && !remote_movie && strncasecmp(file, "layer_", 6) != 0) {
+    FILE *input = fopen(file, "rb");
+    if (!input) {
+      error("can't open %s to create a layer: %s", file, strerror(errno));
+      return nullptr;
+    }
+    fclose(input);
   }
 
-  /* ==== Unified caputure API (V4L & V4L2) */
-  if( strncasecmp ( file_ptr,"/dev/video",10)==0) {
-    unsigned int uw, uh;
-    while(end_file_ptr!=file_ptr) {
-      if(*end_file_ptr!='%') {
-
-	// uses the size of currently selected screen
-	uw = w; uh = h;
-	end_file_ptr--;
-
-      } else { /* size is specified */
-
-        *end_file_ptr='\0'; end_file_ptr++;
-        sscanf(end_file_ptr,"%ux%u",&uw,&uh);
-        end_file_ptr = file_ptr; 
-
+  const auto use_viewport_size = [&] {
+    if (!w || !h) {
+      if (auto *viewport = screens.selected()) {
+        w = viewport->geo.w;
+        h = viewport->geo.h;
       }
     }
-    nlayer = Factory<Layer>::new_instance("CamLayer");
-    if(!nlayer) {
-      error("cannot open camera on %s",file_ptr);
-      error("no implementation found for CamLayer in this FreeJ binary");
-      return NULL; }
-    if(! nlayer->init( uw, uh, 32 ) ){
-      error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-      delete nlayer; return NULL;
-    }
-    if(nlayer->open(file_ptr)) {
-      notice("video camera source opened");
-    //  ((V4lGrabber*)nlayer)->init_width = w;
-    //  ((V4lGrabber*)nlayer)->init_heigth = h;
-    } else {
-      error("create_layer : V4L open failed");
-      delete nlayer; nlayer = NULL;
-    }
-
-  } else /* VIDEO LAYER */
-
-    if( ( ( IS_VIDEO_EXTENSION(end_file_ptr) ) | ( IS_FIREWIRE_DEVICE(file_ptr) ) ) ) {
-      func("is a movie layer");
-
+  };
+  const auto open_layer = [&](std::unique_ptr<Layer> layer, int width = 0,
+                              int height = 0, int bpp = 0) -> Layer * {
+    if (layer && layer->init(width, height, bpp) && layer->open(file))
+      return layer.release();
+    error("can't create a layer with %s", file);
+    return nullptr;
+  };
+  const auto open_movie = [&]() -> Layer * {
 #ifdef WITH_FFMPEG
-       nlayer = Factory<Layer>::new_instance("MovieLayer");
-       if (!nlayer)
-         return nullptr;
-       if(!nlayer->init()) {
- 	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
- 	delete nlayer; return NULL;
-       }
-       if(!nlayer->open(file_ptr)) {
- 	error("create_layer : VIDEO open failed");
- 	delete nlayer; nlayer = NULL;
-       }
- #else
-      error("VIDEO and AVI layer support not compiled");
-      act("can't load %s",file_ptr);
-#endif
-  } else /* IMAGE LAYER */
-      if( (IS_IMAGE_EXTENSION(end_file_ptr))) {
-//		strncasecmp((end_file_ptr-4),".png",4)==0) 
-	      nlayer = new ImageLayer();
-              if(!nlayer->init()) {
-                error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-                delete nlayer; return NULL;
-              }
-	      if(!nlayer->open(file_ptr)) {
-		  error("create_layer : IMG open failed");
-		  delete nlayer; nlayer = NULL;
-	      }
-  } else /* TXT LAYER */
-    if(strncasecmp((end_file_ptr-4),".txt",4)==0) {
-#if defined WITH_TEXTLAYER
-	  nlayer = new TextLayer();
-
-      if(!nlayer->init()) {
-	error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	delete nlayer; return NULL;
-      }
-
-	  if(!nlayer->open(file_ptr)) {
-	    error("create_layer : TXT open failed");
-	    delete nlayer; nlayer = NULL;
-	  }
+    return open_layer(std::unique_ptr<Layer>(Factory<Layer>::new_instance("MovieLayer")));
 #else
-	  error("TXT layer support not compiled");
-	  act("can't load %s",file_ptr);
-	  return(NULL);
+    return nullptr;
 #endif
+  };
 
-  } else /* XSCREENSAVER LAYER */
-    if(strstr(file_ptr,"xscreensaver")) {
-#ifdef WITH_XSCREENSAVER
-	    nlayer = new XScreenSaverLayer();
-
-	    if(!nlayer->init(w, h, 32)) {
-	      error("failed initialization of layer %s for %s", nlayer->name, file_ptr);
-	      delete nlayer; return NULL;
-	    }
-
-	    if (!nlayer->open(file_ptr)) {
-	      error("create_layer : XScreenSaver open failed");
-	      delete nlayer; nlayer = NULL;
-	    }
-#else
-	    error("no xscreensaver layer support");
-	    act("can't load %s",file_ptr);
-	    return(NULL);
-#endif
-	  }  else if(strncasecmp(file_ptr,"layer_goom",10)==0) {
-      error("goom layer not supported");
-      return(NULL);
-
-  } 
-
-#ifdef WITH_OPENCV
-  else if(strcasecmp(file_ptr,"layer_opencv_cam")==0) {
-    func("creating a cam layer using OpenCV");
-    nlayer = new OpenCVCamLayer();
-    if(!nlayer->init()) {
-      error("failed initialization of webcam with OpenCV");
-      delete nlayer; return NULL;
+  if (strncasecmp(file, "/dev/video", 10) == 0) {
+    use_viewport_size();
+    unsigned int width = w, height = h;
+    if (char *size = strrchr(file, '%')) {
+      *size++ = '\0';
+      sscanf(size, "%ux%u", &width, &height);
     }
+    return open_layer(std::unique_ptr<Layer>(Factory<Layer>::new_instance("CamLayer")),
+                      width, height, 32);
+  }
+  if (remote_movie || strncasecmp(file, "/dev/ieee1394/", 14) == 0)
+    return open_movie();
+  if (device) {
+    error("unsupported layer device: %s", file);
+    return nullptr;
+  }
+
+  const char *extension = strrchr(file, '.');
+  if (extension && strcasecmp(extension, ".txt") == 0) {
+#ifdef WITH_TEXTLAYER
+    return open_layer(std::make_unique<TextLayer>());
+#else
+    error("TXT layer support not compiled");
+    return nullptr;
+#endif
+  }
+  if (strncasecmp(file, "layer_goom", 10) == 0) {
+    error("goom layer not supported");
+    return nullptr;
+  }
+#ifdef WITH_OPENCV
+  if (strcasecmp(file, "layer_opencv_cam") == 0) {
+    auto layer = std::make_unique<OpenCVCamLayer>();
+    return layer->init() ? layer.release() : nullptr;
   }
 #endif
 
-  if(!nlayer)
-    error("can't create a layer with %s",file);
-  else
-    func("create_layer successful, returns %p",nlayer);
-  return nlayer;
-}
+  // SDL_image can read the first picture of some animations or raw movies.
+  // Prefer playback for their explicit suffixes, with still-image fallback.
+  const bool prefer_movie = extension && (strcasecmp(extension, ".gif") == 0 ||
+      strcasecmp(extension, ".apng") == 0 || strcasecmp(extension, ".avifs") == 0 ||
+      strcasecmp(extension, ".mjpeg") == 0 || strcasecmp(extension, ".mjpg") == 0);
+  if (prefer_movie) {
+    if (auto *layer = open_movie())
+      return layer;
+  }
 
+  std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(IMG_Load(file), SDL_DestroySurface);
+  if (image) {
+    auto layer = std::make_unique<ImageLayer>();
+    if (layer->init() && layer->set_surface(image.get(), file))
+      return layer.release();
+    error("can't create an image layer with %s", file);
+    return nullptr;
+  }
+  if (!prefer_movie) {
+    if (auto *layer = open_movie())
+      return layer;
+  }
+
+  if (strstr(file, "xscreensaver")) {
+#ifdef WITH_XSCREENSAVER
+    use_viewport_size();
+    return open_layer(std::make_unique<XScreenSaverLayer>(), w, h, 32);
+#else
+    error("no xscreensaver layer support");
+    return nullptr;
+#endif
+  }
+  return nullptr;
+}

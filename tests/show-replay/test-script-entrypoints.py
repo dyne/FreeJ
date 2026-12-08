@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 from replay import osc_lifecycle
 
 
-def run_case(root, freej, name, files, script, expected_status, markers, diagnostics=()):
+def run_case(root, freej, name, files, script, expected_status, markers, diagnostics=(), *, positional=()):
     work = root / name
     work.mkdir()
     home = work / "home"
@@ -21,8 +21,11 @@ def run_case(root, freej, name, files, script, expected_status, markers, diagnos
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content + "\n")
     env = dict(os.environ, HOME=str(home), SDL_VIDEODRIVER="dummy")
-    result = subprocess.run([freej, "-c", "-D", "1", "-s", "80x60", "-j", script],
-                            cwd=work, env=env, capture_output=True, text=True, timeout=5)
+    command = [freej, "-c", "-D", "1", "-s", "80x60"]
+    if script is not None:
+        command.extend(["-j", script])
+    result = subprocess.run([*command, *positional], cwd=work, env=env,
+                            capture_output=True, text=True, timeout=5)
     output = result.stdout + result.stderr
     actual = [line for line in result.stdout.splitlines() if line.startswith("entry:")]
     if result.returncode != expected_status or actual != markers or any(text not in output for text in diagnostics):
@@ -113,10 +116,19 @@ layer.name="startup-owned";
 if (!add_layer(layer)) throw Error("register startup layer");
 layer.start();''',
         }, "main.js", 1, ["entry:quit"], ["FreeJ engine reset", "removed layer startup-owned"])
+        run_case(root, freej, "positional-formats", {
+            "startup.JS": '''var trigger=new TriggerController();
+trigger.frame=function() {
+    echo("entry:positional-image"); quit(); return true;
+};
+register_controller(trigger);''',
+            "cut.js#mark.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>',
+        }, None, 1, ["entry:positional-image"], ["ImageLayer opened cut.js#mark.svg"],
+                 positional=("startup.JS", "cut.js#mark.svg"))
         osc_lifecycle(SimpleNamespace(freej=freej, output=root, video_driver="dummy",
                                      observer=None, plugin=None), ("unload",))
         print("PASS cli-osc-unload: 128 admitted, 1 retired callback, 1 replacement callback", flush=True)
-    print("PASS cli-entrypoints: 8 executed, 0 failed, 0 skipped", flush=True)
+    print("PASS cli-entrypoints: 9 executed, 0 failed, 0 skipped", flush=True)
 
 
 if __name__ == "__main__":
