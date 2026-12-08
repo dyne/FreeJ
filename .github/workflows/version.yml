@@ -3,6 +3,32 @@ name: FreeJ release
 on:
   push:
     branches: [master]
+    # Keep in sync with build.yml so docs-only merges skip the native matrix.
+    paths-ignore:
+      - 'docs/**'
+      - '.github/workflows/website.yml'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.gitignore'
+      - '*.md'
+      - '**/README'
+      - '**/README.md'
+      - 'API'
+      - 'AUTHORS'
+      - 'COPYING'
+      - 'ChangeLog'
+      - 'INSTALL'
+      - 'KNOWN-BUGS'
+      - 'NEWS'
+      - 'TODO'
+      - 'USAGE'
+      - 'doc/*.md'
+      - 'doc/*.org'
+      - 'doc/*.1'
+      - 'doc/freej*.txt'
+      - 'doc/*.png'
+      - 'doc/images/*.png'
+      - 'tests/show-replay/*.md'
   workflow_dispatch:
 
 permissions:

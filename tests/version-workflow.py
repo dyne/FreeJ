@@ -290,7 +290,11 @@ class VersionWorkflow(unittest.TestCase):
         self.assertEqual(build["if"], "github.event_name == 'push' && github.ref == 'refs/heads/master'")
         self.assertEqual(publish["permissions"], {"contents": "write"})
         self.assertEqual(native["on"]["push"]["branches-ignore"], ["master"])
-        self.assertIn("pull_request", native["on"])
+        # A docs-only PR must also skip the release build when it lands on master.
+        ignored = native["on"]["pull_request"]["paths-ignore"]
+        self.assertIn("docs/**", ignored)
+        self.assertEqual(native["on"]["push"]["paths-ignore"], ignored)
+        self.assertEqual(workflow["on"]["push"]["paths-ignore"], ignored)
         self.assertNotIn("needs", native["jobs"]["native"])
 
 

@@ -2,20 +2,25 @@
 
 The build workflow runs the compatibility and static profiles on the Debian 13
 amd64 image shown in [build.yml](../.github/workflows/build.yml). It runs on pull
-requests, pushes, manual dispatch and nightly at 03:17 UTC on the default
-branch. Both jobs verify the checked-out event SHA before building. Pull request
+requests and branch pushes that change build inputs. Website changes run the
+Pages workflow. Changes limited to project prose, manuals or issue templates
+skip native CI. Changes to the installer, editor schemas, runnable demos and
+test media trigger native CI, including when a change also updates the website.
+Tags, manual dispatch and the nightly run at 03:17 UTC retain full coverage.
+Both profiles verify the checked-out event SHA before building. Pull request
 runs normally check the synthetic merge revision.
 Use a topic-branch push run when the check must identify the topic commit itself.
 Manual dispatch becomes available after the workflow reaches the default branch.
 
 ## Automatic releases from master
 
-A push to `master` starts the [release workflow](../.github/workflows/version.yml).
+A push to `master` that passes the same path filter starts the
+[release workflow](../.github/workflows/version.yml).
 It compares the event SHA with the highest stable FreeJ tag on its history.
 The pinned SemVer action applies conventional commits across the entire range.
 Breaking changes bump major, features bump minor, and fixes, performance changes,
-refactors and tests bump patch. A range containing only chores or documentation
-builds normally and skips publication. Manual dispatch previews the version.
+refactors and tests bump patch. When the workflow runs, a range containing only
+chores or documentation skips publication. Manual dispatch previews the version.
 
 Both Linux profiles build and test the calculated package version. When the
 native jobs, frei0r frame comparison and WebAssembly probe pass, the publish
