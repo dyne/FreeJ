@@ -471,7 +471,6 @@ def native_caption_frame(cli, fixture, root, saved, layout, offset):
     # Split the slide at the inspection tick so preview emits native BMPs at
     # that exact cut. Source time, placement, style and SRT bytes stay fixed.
     doc = json.loads(saved)
-    doc["default_layout"] = layout
     before = doc["clips"][0]
     after = dict(copy.deepcopy(before), id="Probe", at={"num":325+offset,"den":25})
     cut = {"num":5770*25+offset,"den":25}
@@ -482,7 +481,7 @@ def native_caption_frame(cli, fixture, root, saved, layout, offset):
     variant = fixture / f"native-{layout.lower()}-caption-{offset}.json"
     variant.write_text(json.dumps(doc))
     target = root / variant.stem
-    report = edit_json(cli,"preview",variant,"--around","Probe","--context-frames",1,"-o",target)
+    report = edit_json(cli,"preview",variant,"--layout",layout,"--around","Probe","--context-frames",1,"-o",target)
     assert [frame["frame"] for frame in report["frames"]] == [324+offset,325+offset]
     def decoded(frame):
         return run(["ffmpeg","-v","error","-i",target/f"frame-{frame}.bmp","-pix_fmt","rgb24",
@@ -589,26 +588,24 @@ def exercise_layouts(cli, root):
 
     source_cues = {}
     for layout in ("Landscape", "Portrait"):
-        variant = fixture / f"native-{layout.lower()}.json"
-        document = json.loads(saved)
-        document["default_layout"] = layout
-        variant.write_text(json.dumps(document))
+        variant = project
         target = root / f"native-{layout.lower()}"
-        report = edit_json(cli, "preview", variant, "--around", "Slide", "--context-frames", 1, "-o", target)
+        report = edit_json(cli, "preview", variant, "--layout", layout, "--around", "Slide", "--context-frames", 1, "-o", target)
         assert [f["frame"] for f in report["frames"]] == [124, 125]
-        trace = edit_json(cli, "explain", variant, "--frame", 325)
+        trace = edit_json(cli, "explain", variant, "--layout", layout, "--frame", 325)
         assert trace["layout"] == layout and trace["video"][0]["source_time"] == {"num": 5770, "den": 1}
         (root / f"native-{layout.lower()}-paused.json").write_text(json.dumps(trace, indent=2)+"\n")
         pic = target / "frame-125.bmp"
         dimensions = json.loads(run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
                                     "-of", "json", pic]).stdout)["streams"][0]
         width, height = (1080,1920) if layout == "Portrait" else (1920,1080)
+        assert report["view"] == trace["view"] == {"id":layout,"width":width,"height":height}
         assert dimensions == {"width": width, "height": height}
         pixels = run(["ffmpeg", "-v", "error", "-i", pic, "-pix_fmt", "rgb24", "-threads", "1",
                       "-f", "rawvideo", "-"]).stdout
         oracle = check_stage if layout == "Portrait" else check_landscape
         oracle(pixels, width, lambda x, y: (x, y))
-        assert not edit_json(cli,"explain",variant,"--frame",324)["subtitles"]
+        assert not edit_json(cli,"explain",variant,"--layout",layout,"--frame",324)["subtitles"]
         cue, = trace["subtitles"]
         assert cue["visible"] == (layout == "Portrait") and cue["cue"]["id"] == "srt-1"
         source_cues[layout] = {key: cue[key] for key in ("attachment","clip","source","cue","begin","end")}
@@ -624,7 +621,7 @@ def exercise_layouts(cli, root):
         assert 1450 <= changed["y"] and changed["y"]+changed["height"] <= 1824
         assert changed["height"] > 100, changed  # Multiple lines of 54 px type.
         _, overlap = native_caption_frame(cli,fixture,root,saved,layout,10)
-        shared = edit_json(cli,"explain",variant,"--frame",335)["subtitles"]
+        shared = edit_json(cli,"explain",variant,"--layout",layout,"--frame",335)["subtitles"]
         assert [entry["cue"]["id"] for entry in shared] == ["srt-1","srt-2"]
         a,b = [entry["painted_bounds"] for entry in shared]
         assert a == changed and a["y"]+a["height"] < b["y"]
@@ -632,6 +629,7 @@ def exercise_layouts(cli, root):
         assert ink_bounds(caption,overlap,width,0,0,width,height) == b
         (root/"native-portrait-caption-ink.json").write_text(json.dumps({"single":changed,"overlap":[a,b]},indent=2)+"\n")
     assert source_cues["Landscape"] == source_cues["Portrait"] and srt.read_bytes() == original_srt
+    assert project.read_bytes() == saved
     print("PASS source subtitles in paired Xvfb windows, native safe-area ink, overlap and hidden Landscape")
     print("PASS shared-layout launch, live and paused switch in one Xvfb window, focus, native pixels and exact 480000-sample PCM")
     exercise_reload(cli, root / "reload", fixture)

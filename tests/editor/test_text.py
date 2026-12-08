@@ -34,6 +34,8 @@ def main():
         package = root / 'package'
         run(['cmake', '--install', build, '--prefix', package])
         cli = package / 'bin/freej'
+        from layout_selection import check_layout_selection
+        check_layout_selection(cli,root/'layout-selection',build/'tests/editor-cue-driver',oracle)
         env = os.environ.copy()
         env.update(PATH='/no-runtime-tools', HOME=str(root), SDL_VIDEODRIVER='freej-invalid-driver')
         for key in ['DISPLAY', 'WAYLAND_DISPLAY', 'PIPEWIRE_REMOTE', 'PULSE_SERVER']:

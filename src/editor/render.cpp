@@ -267,7 +267,7 @@ std::shared_ptr<freej_engine::CompositionSource> source_with_audio(const Project
     std::shared_ptr<const AudioData> audio,bool delivery_color) {
   if (project.sequence) {
     const auto &layout=project.layout();
-    return effect_source(project,title_source(project,layout,sequence_source(project,layout,delivery_color)));
+    return effect_source(project,title_source(project,layout,sequence_source(project,layout,delivery_color)),layout.width,layout.height);
   }
   return effect_source(project,std::make_shared<ProjectSource>(project,std::move(audio),delivery_color));
 }
@@ -346,6 +346,8 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
     identity=delivery_identity(p);
     checked(av_dict_set(&mux.context->metadata,"FREEJ_DELIVERY_PRESET",delivery_name(preset),0),"tag delivery preset");
     checked(av_dict_set(&mux.context->metadata,"FREEJ_DELIVERY_IDENTITY",identity_digest(identity).c_str(),0),"tag delivery identity");
+    checked(av_dict_set(&mux.context->metadata,"FREEJ_DELIVERY_IDENTITY_VERSION","2",0),"tag delivery identity version");
+    checked(av_dict_set(&mux.context->metadata,"FREEJ_DELIVERY_VIEW",p.picture_view().dump().c_str(),0),"tag delivery view");
   }
   Encoder video;
   video.context.reset(avcodec_alloc_context3(video_codec));
@@ -495,7 +497,11 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
   cancellation(cancelled);
   checked(av_write_trailer(mux.context),"drain reference muxer");
   checked(avio_closep(&mux.context->pb),"close reference output");
-  if (bind_identity) check_delivery_inputs(p);
+  if (bind_identity) {
+    check_delivery_inputs(p);
+    if (identity_digest(delivery_identity(p))!=identity_digest(identity))
+      throw Error("media_error","/layout","layout inputs changed during delivery; destination preserved");
+  }
   else {
     // Clip previews can use a temporary in-memory proposal document.
     if (digest_file(p.source.path)!=p.source.digest)
@@ -511,7 +517,7 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
       {"frames",end-first},{"samples",has_audio ? Json(last.end_sample-initial.first_sample) : Json(0)},
       {"first_frame",first},{"end_frame",end},{"first_sample",initial.first_sample},{"end_sample",last.end_sample},
       {"duration",(last.end-initial.begin).json()},{"timestamp_quantum",Rational(1,1000).json()},
-      {"source_sha256",p.source.digest}};
+      {"source_sha256",p.source.digest},{"view",p.picture_view()}};
   if (p.sequence) std::get<Json::Object>(result.value)["sources"]=sequence_report(p).at("resolved").at("sources");
   if (bind_identity) {
     auto &fields=std::get<Json::Object>(result.value);

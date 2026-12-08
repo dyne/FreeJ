@@ -41,6 +41,10 @@ def main():
         env["LD_LIBRARY_PATH"] = str(package / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
         Path(env["HOME"]).mkdir()
         cli = package / "bin/freej"
+        from layout_identity import check_layout_identity
+        check_layout_identity(cli,root/'layout-identity')
+        from delivery_snapshot import check_delivery_snapshot
+        check_delivery_snapshot(cli,build/'tests/editor-delivery-snapshot-driver',root/'delivery-snapshot')
         count = 0
 
         def passes(name, details=""):

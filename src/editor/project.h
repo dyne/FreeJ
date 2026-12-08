@@ -142,6 +142,9 @@ struct Project {
   std::string asset_id, clip_id;
   std::filesystem::path project_path;
   const SequenceLayout &layout() const { return layouts[default_layout]; }
+  std::size_t resolve_layout(const std::optional<std::string> &id) const;
+  void select_layout(const std::optional<std::string> &id);
+  Json picture_view() const;
   Json report() const;
   std::int64_t output_count() const;
   std::int64_t sample_at(Rational elapsed) const;

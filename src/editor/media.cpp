@@ -247,7 +247,8 @@ MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,bool w
   };
   if (format_metadata) *format_metadata=Json::Object{{"format",input->iformat->name},
       {"duration",input->duration==AV_NOPTS_VALUE ? Json() : Rational(input->duration,AV_TIME_BASE).json()},
-      {"preset",tag("FREEJ_DELIVERY_PRESET")},{"identity_sha256",tag("FREEJ_DELIVERY_IDENTITY")}};
+      {"preset",tag("FREEJ_DELIVERY_PRESET")},{"identity_sha256",tag("FREEJ_DELIVERY_IDENTITY")},
+      {"identity_version",tag("FREEJ_DELIVERY_IDENTITY_VERSION")},{"view",tag("FREEJ_DELIVERY_VIEW")}};
   for (unsigned i=0;i<input->nb_streams;++i) {
     auto *s=input->streams[i]; auto *p=s->codecpar;
     const char *type=av_get_media_type_string(p->codec_type);

@@ -164,17 +164,16 @@ std::shared_ptr<const SequenceScene> prepare_layout_scene(const Project &p,const
   const auto path=p.project_path.parent_path()/relative;
   try {
     auto scene=std::make_shared<SequenceScene>();
-    auto opened=path;
-    if (p.watching_inputs) {
-      auto file=std::make_shared<ReviewInput>(path);
-      opened=file->opened_path();
-      scene->review_inputs.emplace("scene",std::move(file));
-    }
+    // Delivery identities must describe the bytes consumed by the rasterizer,
+    // even for ordinary file commands that do not watch their media sources.
+    auto file=std::make_shared<ReviewInput>(path);
+    const auto opened=file->opened_path();
+    scene->review_inputs.emplace("scene",std::move(file));
     const auto doc=read_project_document(opened);
     if (num(doc.at("width"),"/width",1,4096)!=view.width ||
         num(doc.at("height"),"/height",1,4096)!=view.height)
       bad("/canvas","scene size must match the sequence canvas");
-    auto layout=shape_layout(doc,path.parent_path(),true,p.watching_inputs ? &scene->review_inputs : nullptr);
+    auto layout=shape_layout(doc,path.parent_path(),true,&scene->review_inputs);
     const auto &surface=*layout.surface;
     scene->boxes=layout.report.at("boxes");
     scene->inputs=std::move(layout.assets);

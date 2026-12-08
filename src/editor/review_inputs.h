@@ -16,6 +16,7 @@ public:
   ReviewInput(const ReviewInput &)=delete;
   ReviewInput &operator=(const ReviewInput &)=delete;
   const std::filesystem::path &opened_path() const;
+  const std::filesystem::path &original_path() const;
   void verify() const;
   std::string digest() const;
 

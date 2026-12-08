@@ -100,17 +100,21 @@ struct Scene {
   std::map<std::string,LayoutSurface> images;
   bool clay_error=false, measure_error=false;
 
-  std::filesystem::path input(const std::string &name,const std::filesystem::path &path) {
+  std::filesystem::path input(const std::string &name,const std::filesystem::path &path,const std::string &field) {
     if (!review_inputs) return path;
-    auto &file=(*review_inputs)[name];
-    if (!file) file=std::make_shared<ReviewInput>(path);
-    return file->opened_path();
+    try {
+      auto &file=(*review_inputs)[name];
+      if (!file) file=std::make_shared<ReviewInput>(path);
+      return file->opened_path();
+    } catch (const Error &) {
+      fail(field,"could not open "+path.filename().string());
+    }
   }
 
   TTF_Font *font(int size) {
     if (!fonts.contains(size)) {
       if (font_path.empty()) fail("font","text requires a scene font path");
-      auto *f=TTF_OpenFont(input("font",dir/font_path).c_str(),float(size));
+      auto *f=TTF_OpenFont(input("font",dir/font_path,"font").c_str(),float(size));
       if (!f) fail("font",SDL_GetError());
       fonts.emplace(size,decltype(fonts)::mapped_type(f,TTF_CloseFont));
     }
@@ -160,7 +164,7 @@ struct Scene {
         const auto original=dir/file;
         SDL_Surface *image=nullptr;
         if (review_inputs) {
-          const auto opened=input("image:"+file,original);
+          const auto opened=input("image:"+file,original,id+"/image");
           const auto ext=original.extension().string();
           auto *stream=SDL_IOFromFile(opened.c_str(),"rb");
           if (stream) image=IMG_LoadTyped_IO(stream,true,ext.empty() ? nullptr : ext.c_str()+1);
