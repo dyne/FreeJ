@@ -1,0 +1,98 @@
+name: Publish SpiderMonkey musl SDK
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mozjs-sdk-publish
+  cancel-in-progress: false
+
+jobs:
+  sdk:
+    if: github.repository == 'dyne/freej' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [pinned, stable]
+    container:
+      image: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      FREEJ_BUILD_VERSION: '0.0.0'
+      FREEJ_CI_JOBS: '4'
+      FREEJ_MOZJS_DOWNLOAD_CACHE: /tmp/mozjs-inputs
+    steps:
+      - name: Provision SDK producer tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl ffmpeg gh git gpg llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Select an unpublished pinned or stable SDK
+        id: choice
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python3 tests/mozjs_sdk.py prepare "$CHANNEL" "$FREEJ_MOZJS_DOWNLOAD_CACHE" "$GITHUB_OUTPUT"
+      - name: Install pinned target SDK
+        if: steps.choice.outputs.tag != ''
+        id: musl
+        uses: dyne/musl-action@abc4ba007dfe8305b78ca772445db4418090e64f
+        with:
+          target_arch: x86_64
+          version: v4.0.0
+          sha256: 53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac
+      - name: Build, relocate and exercise the engine SDK
+        if: steps.choice.outputs.tag != ''
+        env:
+          CC: ${{ steps.musl.outputs.CC }}
+          CXX: ${{ steps.musl.outputs.CXX }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+          MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
+          FREEJ_FREI0R_BUNDLE: /tmp/freej-frei0r/stage
+        run: |
+          sdk=$(realpath "$(dirname "$CC")/../..")
+          bash .github/scripts/build-mozjs-sdk.sh /tmp/source-engine
+          asset="$RUNNER_TEMP/mozjs-sdk-linux-amd64-musl.tar.xz"
+          python3 tests/mozjs_sdk.py pack /tmp/source-engine/stage "$asset"
+          mv /tmp/source-engine /tmp/producer-evidence
+          python3 tests/mozjs_sdk.py unpack "$asset" /tmp/downloaded-engine
+          python3 tests/frei0r-musl-build.py /tmp/freej-frei0r --jobs "$FREEJ_CI_JOBS"
+          python3 tests/test-mozjs-stage-select.py /tmp/downloaded-engine/stage "$sdk"
+          bash tests/freej-musl-build.sh /tmp/freej /tmp/downloaded-engine "$CC" "$CXX"
+          python3 tests/freej-musl-smoke.py /tmp/freej /tmp/downloaded-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
+          python3 tests/test-frei0r-musl-link.py /tmp/freej /tmp/downloaded-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
+          cmake --install /tmp/freej --prefix "$RUNNER_TEMP/freej-stage"
+          bash .github/scripts/package-static-runtime.sh "$FREEJ_BUILD_VERSION" "$RUNNER_TEMP/freej-stage" "$RUNNER_TEMP"
+          python3 tests/test-static-runtime.py "$RUNNER_TEMP/freej-linux-amd64-static.tar.gz" "$RUNNER_TEMP/freej-stage" /tmp/freej "$RUNNER_TEMP/runtime-proof"
+      - name: Attest the tested SDK
+        if: steps.choice.outputs.tag != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/mozjs-sdk-linux-amd64-musl.tar.xz
+      - name: Publish the tested dependency release
+        if: steps.choice.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.choice.outputs.tag }}
+          FIREFOX_VERSION: ${{ steps.choice.outputs.version }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP/mozjs-sdk-linux-amd64-musl.tar.xz" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "SpiderMonkey $FIREFOX_VERSION musl SDK" \
+            --notes "Standalone Firefox $FIREFOX_VERSION for x86_64-linux-musl ($CHANNEL). The archive includes the exact engine lock, license notices and build provenance."

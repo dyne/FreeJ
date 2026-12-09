@@ -1,7 +1,7 @@
 set(FREEJ_MOZJS_LOCK "${PROJECT_SOURCE_DIR}/tests/mozjs-probe/engine.lock")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FREEJ_MOZJS_LOCK}")
 file(STRINGS "${FREEJ_MOZJS_LOCK}" engine_pin REGEX "^[0-9a-f]+ https://ftp\\.mozilla\\.org/.*/source/firefox-")
-if(NOT engine_pin MATCHES "/firefox-(([0-9]+)\\.[0-9]+\\.[0-9]+)\\.source\\.tar\\.xz$")
+if(NOT engine_pin MATCHES "/firefox-(([0-9]+)\\.[0-9]+(\\.[0-9]+)?)\\.source\\.tar\\.xz$")
     message(FATAL_ERROR "Cannot read the SpiderMonkey release from ${FREEJ_MOZJS_LOCK}")
 endif()
 set(FREEJ_MOZJS_VERSION "${CMAKE_MATCH_1}")
@@ -30,12 +30,9 @@ if(FREEJ_MOZJS_STAGE)
     string(JSON mozjs_version GET "${mozjs_config}" substs MOZILLA_VERSION)
     string(JSON mozjs_standalone GET "${mozjs_config}" substs JS_STANDALONE)
     string(JSON mozjs_rust_target GET "${mozjs_config}" substs RUST_TARGET)
-    string(JSON FREEJ_MOZJS_SOURCE GET "${mozjs_config}" topsrcdir)
-    string(JSON mozjs_work GET "${mozjs_provenance}" work)
-    set(FREEJ_MOZJS_OBJDIR "${mozjs_work}/obj")
     if(NOT mozjs_version STREQUAL FREEJ_MOZJS_VERSION OR NOT mozjs_standalone
             OR NOT mozjs_rust_target STREQUAL "x86_64-unknown-linux-musl"
-            OR NOT mozjs_source_stamp MATCHES "/rev/${engine_stamp}[ \t\r\n]*$")
+            OR NOT mozjs_source_stamp MATCHES "/${engine_stamp}[ \t\r\n]*$")
         message(FATAL_ERROR "Expected the locked standalone musl SpiderMonkey stage")
     endif()
     execute_process(COMMAND "${CMAKE_C_COMPILER}" -dumpmachine
@@ -80,7 +77,7 @@ string(JSON mozjs_standalone GET "${mozjs_config}" substs JS_STANDALONE)
 string(JSON FREEJ_MOZJS_SOURCE GET "${mozjs_config}" topsrcdir)
 file(READ "${FREEJ_MOZJS_SOURCE}/sourcestamp.txt" mozjs_source_stamp)
 if(NOT mozjs_version STREQUAL FREEJ_MOZJS_VERSION OR NOT mozjs_standalone
-        OR NOT mozjs_source_stamp MATCHES "/rev/${engine_stamp}[ \t\r\n]*$")
+        OR NOT mozjs_source_stamp MATCHES "/${engine_stamp}[ \t\r\n]*$")
     message(FATAL_ERROR "Expected the Firefox ${FREEJ_MOZJS_VERSION} standalone SpiderMonkey build from the engine lock")
 endif()
 

@@ -29,7 +29,7 @@ on:
       - 'doc/images/*.png'
       - 'tests/show-replay/*.md'
   push:
-    tags: ['**']
+    tags-ignore: ['mozjs-sdk-*']
   schedule:
     - cron: '17 3 * * *'
   workflow_call:
@@ -41,6 +41,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 jobs:
   release-tests:
@@ -66,6 +67,7 @@ jobs:
         run: |
           /usr/bin/python3 tests/version-workflow.py .semver-action
           bash tests/release-publication.sh
+          python3 tests/test-mozjs-sdk.py
 
   musl:
     name: Linux amd64 musl source-built SpiderMonkey
@@ -80,7 +82,6 @@ jobs:
       # Exercise the ordinary version-gated archive path on PR/nightly runs too.
       FREEJ_BUILD_VERSION: ${{ inputs.version || '0.0.0' }}
       FREEJ_CI_JOBS: '4'
-      FREEJ_MOZJS_PROFILE: musl
       FREEJ_MOZJS_DOWNLOAD_CACHE: /tmp/mozjs-downloads
       CCACHE_DIR: /tmp/freej-musl-ccache
       CCACHE_MAXSIZE: 1G
@@ -89,7 +90,7 @@ jobs:
       - name: Provision native build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl ffmpeg git llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
+          apt-get install -y --no-install-recommends build-essential ca-certificates ccache cmake curl ffmpeg gh git llvm m4 make ninja-build patch pkgconf python3 xz-utils zlib1g-dev
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -100,7 +101,20 @@ jobs:
           target_arch: x86_64
           version: v4.0.0
           sha256: 53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac
+      - name: Fetch and verify the pinned SpiderMonkey SDK
+        id: engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 tests/mozjs_sdk.py fetch /tmp/freej-musl-engine; then
+            echo 'bootstrap=false' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ $status != 3 ]]; then exit "$status"; fi
+            echo 'bootstrap=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore verified engine downloads
+        if: steps.engine.outputs.bootstrap == 'true'
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: /tmp/mozjs-downloads
@@ -121,7 +135,8 @@ jobs:
         run: |
           python3 tests/test-musl-inputs.py
           python3 tests/frei0r-musl-build.py /tmp/freej-musl-frei0r --jobs "$FREEJ_CI_JOBS"
-      - name: Build and verify standalone musl SpiderMonkey
+      - name: Bootstrap the pinned engine before its first publication
+        if: steps.engine.outputs.bootstrap == 'true'
         env:
           CC: ${{ steps.musl.outputs.CC }}
           CXX: ${{ steps.musl.outputs.CXX }}
@@ -129,15 +144,11 @@ jobs:
           MUSL_SHA256: ${{ steps.musl.outputs.sha256 }}
         run: |
           ccache --zero-stats
-          printf 'musl-action=abc4ba007dfe8305b78ca772445db4418090e64f sdk=%s sha256=%s\n' "$MUSL_VERSION" "$MUSL_SHA256"
-          bash tests/test-mozjs-inputs.sh
-          # GCC 12 is a native compiler; musl-action outputs compile target objects.
-          python3 tests/legacy-linux-sdk.py /tmp/freej-musl-host --skip-historical-media
-          tests/mozjs-linux-sdk.sh /tmp/freej-musl-engine /tmp/freej-musl-host/gcc12
-          python3 tests/test-mozjs-musl.py /tmp/freej-musl-engine
-          python3 tests/test-frei0r-musl.py /tmp/freej-musl-frei0r/stage /tmp/freej-musl-engine
-          mkdir -p "$FREEJ_MOZJS_DOWNLOAD_CACHE"
-          cp /tmp/freej-musl-engine/inputs/* "$FREEJ_MOZJS_DOWNLOAD_CACHE/"
+          bash .github/scripts/build-mozjs-sdk.sh /tmp/freej-musl-engine-source
+          asset="$RUNNER_TEMP/mozjs-sdk-linux-amd64-musl.tar.xz"
+          python3 tests/mozjs_sdk.py pack /tmp/freej-musl-engine-source/stage "$asset"
+          mv /tmp/freej-musl-engine-source /tmp/freej-musl-engine-evidence
+          python3 tests/mozjs_sdk.py unpack "$asset" /tmp/freej-musl-engine
       - name: Link and verify the portable musl runtime and SDK
         env:
           CC: ${{ steps.musl.outputs.CC }}
@@ -183,9 +194,10 @@ jobs:
             /tmp/freej-musl/sdk-proof/*.json
             /tmp/freej-musl/sdk-proof/*.map
             /tmp/freej-musl/sdk-proof/*.txt
-            /tmp/freej-musl-engine/stage/share/mozjs-161/
-            /tmp/freej-musl-engine/archive.mri
-            /tmp/freej-musl-engine/archive-members.txt
+            /tmp/freej-musl-engine/stage/share/mozjs-*/
+            /tmp/freej-musl-engine/stage/sdk-manifest.json
+            /tmp/freej-musl-engine-evidence/archive.mri
+            /tmp/freej-musl-engine-evidence/archive-members.txt
             /tmp/freej-musl-frei0r/stage/
             ${{ runner.temp }}/runtime-proof/
             ${{ runner.temp }}/freej-linux-amd64-static.tar.gz

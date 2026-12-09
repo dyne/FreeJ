@@ -80,13 +80,33 @@ the C++ engine, standalone support objects, Rust archive and pure-virtual
 support. It excludes dynamic environment interposers and localizes the
 remaining environment symbols as in the tagged recipe.
 
-The job-owned `stage/` contains `lib/libmozjs-161.a`, dereferenced headers in
-`include/mozjs-161`, the release stamp and `share/mozjs-161/provenance.json`.
-That manifest binds the archive and headers to their source stamp, compiler,
-target zlib, configuration and aggregation recipe. SDK archives and engine
-build outputs use distinct paths. To check a completed engine workspace, run
+The engine `stage/` contains `lib/libmozjs-<major>.a`, dereferenced headers,
+the release stamp, build provenance, and the complete notice tree. The installed
+SDK archive also contains the producer's engine lock and a file manifest.
+FreeJ can link and package from that stage after the producer checkout and
+object directory are gone. To check a completed source-built workspace, run
 `python3 tests/test-mozjs-musl.py WORK`; this also checks that missing target
 zlib is rejected while a host copy is present.
+
+### Prebuilt SpiderMonkey for GitHub CI
+
+`mozjs-sdk.yml` runs nightly on `master` and can be dispatched there manually.
+It builds the current pin when its SDK release is missing. In parallel it
+checks Mozilla's stable release feed, verifies the source checksum signature
+against the pinned Mozilla release key, and builds newer releases as
+candidates using the checked-in patches and toolchain. A candidate whose
+patches, toolchain, or integration tests fail leaves the current pin usable.
+Both channels build and package FreeJ with a clean extraction of the SDK
+before attesting and publishing a `mozjs-sdk-*` dependency prerelease.
+
+The reused native workflow for PRs and releases selects the asset by Firefox
+source digest, toolchain and recipe inputs. It checks the asset digest and
+the attestation from the `master` producer before verifying the extracted
+file manifest. A missing release permits a source bootstrap. A malformed
+release or failed verification stops the build. Dependency tags are excluded
+from FreeJ release builds, and they never become the latest FreeJ release.
+A candidate includes the exact proposed `engine.lock` in its archive. Adopting
+it still requires a reviewed lock update and the same FreeJ integration gates.
 
 FreeJ consumes this stage through `FREEJ_MOZJS_STAGE`, which requires the
 static profile and checks the locked version, standalone mode, musl target,

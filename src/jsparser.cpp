@@ -64,7 +64,7 @@ thread_local std::weak_ptr<JSContext> thread_context;
 std::shared_ptr<JSContext> acquire_context() {
   if (auto existing = thread_context.lock())
     return existing;
-  if (!JS_IsInitialized() || strcmp(JS_GetImplementationVersion(), "JavaScript-C161.0.1") != 0)
+  if (!JS_IsInitialized() || strcmp(JS_GetImplementationVersion(), "JavaScript-C" FREEJ_MOZJS_VERSION) != 0)
     return {};
   JSContext *cx = JS_NewContext(32 * 1024 * 1024);
   if (!cx)

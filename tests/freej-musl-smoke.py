@@ -9,12 +9,15 @@ import re
 import subprocess
 import sys
 from musl_link_map import inspect_bundle_map
+from musl_inputs import portable_sdk_identity
+from mozjs_sdk import library
 
 build, engine, sdk, bundle = (Path(p).resolve() for p in sys.argv[1:])
 binary, link_map = build / 'src/freej', build / 'src/freej.map'
-proof = json.loads((engine / 'stage/share/mozjs-161/provenance.json').read_text())
-archive = (engine / 'stage/lib/libmozjs-161.a').resolve()
-sdk_archive = sdk / 'x86_64-linux-musl/lib/libmozjs-161.a'
+name = library()
+proof = json.loads((engine / 'stage/share' / name / 'provenance.json').read_text())
+archive = (engine / 'stage/lib' / f'lib{name}.a').resolve()
+sdk_archive = sdk / 'x86_64-linux-musl/lib' / archive.name
 bundle_archive = bundle / 'lib/libfrei0r-bundle-static.a'
 sdk_bundle = sdk / 'x86_64-linux-musl/lib/libfrei0r-bundle-static.a'
 bundle_proof = json.loads((bundle / 'provenance.json').read_text())
@@ -25,7 +28,7 @@ def sha(path):
 
 assert sha(archive) == proof['archive_sha256'], 'engine digest changed'
 assert sha(bundle_archive) == bundle_proof['files']['lib/libfrei0r-bundle-static.a'], 'bundle digest changed'
-assert bundle_proof['sdk'] == proof['sdk'], 'engine/bundle SDK mismatch'
+assert portable_sdk_identity(bundle_proof['sdk']) == portable_sdk_identity(proof['sdk']), 'engine/bundle SDK mismatch'
 
 def inspect_map(text):
     assert not re.search(re.escape(str(sdk_archive)) + r'\(', text), 'SDK engine member linked'

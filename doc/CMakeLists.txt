@@ -11,9 +11,9 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
-if(FREEJ_MOZJS_STAGE AND EXISTS "${FREEJ_MOZJS_STAGE}/share/mozjs-161/provenance.json")
-    install(FILES "${FREEJ_MOZJS_STAGE}/share/mozjs-161/provenance.json"
-        "${FREEJ_MOZJS_STAGE}/share/mozjs-161/config.status.json"
+if(FREEJ_MOZJS_STAGE)
+    install(FILES "${FREEJ_MOZJS_STAGE}/share/${FREEJ_MOZJS_LIBRARY}/provenance.json"
+        "${FREEJ_MOZJS_STAGE}/share/${FREEJ_MOZJS_LIBRARY}/config.status.json"
         DESTINATION "${CMAKE_INSTALL_DOCDIR}/spidermonkey/provenance")
 endif()
 install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js editor-demo/layouts/live-layout.js

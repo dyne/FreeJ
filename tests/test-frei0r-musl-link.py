@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 
+from mozjs_sdk import library
 from musl_inputs import sha256
 from musl_link_map import inspect_bundle_map
 
@@ -37,6 +38,8 @@ for header in ['frei0r.h', 'frei0r/bundle.h']:
     assert (prefix / 'include/freej' / header).read_bytes() == (bundle / 'include' / header).read_bytes()
 installed_archive = prefix / 'lib/freej-sdk/libfrei0r-bundle-static.a'
 assert sha256(installed_archive) == sha256(bundle / 'lib/libfrei0r-bundle-static.a')
+name = library()
+assert sha256(prefix / 'lib/freej-sdk' / f'lib{name}-static.a') == sha256(engine / 'stage/lib' / f'lib{name}.a')
 env = os.environ | {'PKG_CONFIG_PATH': '', 'PKG_CONFIG_SYSROOT_DIR': '',
                     'PKG_CONFIG_LIBDIR': str(prefix / 'lib/pkgconfig')}
 normal = run(['pkg-config', '--cflags', '--libs', 'freej'], 'pkg-config', env)
@@ -44,8 +47,7 @@ static = run(['pkg-config', '--static', '--cflags', '--libs', 'freej'], 'pkg-con
 assert normal == static, 'normal and static SDK flags disagree'
 cflags = shlex.split(run(['pkg-config', '--cflags', 'freej'], 'cflags', env))
 libs = shlex.split(run(['pkg-config', '--libs', 'freej'], 'libs', env))
-proof = json.loads((engine / 'stage/share/mozjs-161/provenance.json').read_text())
-cxx = next(path for path in proof['sdk']['compilers'] if path.endswith('-g++'))
+cxx = sdk / 'gcc-musl/bin/x86_64-linux-musl-g++'
 source = repo / 'tests/frei0r-sdk-consumer.cpp'
 compiler = [cxx]
 if cache := shutil.which('ccache'):
