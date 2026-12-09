@@ -46,21 +46,26 @@ def exercise(cli, work):
     with x11(work, os.environ.copy()) as name:
         display = xlib["Display"](name)
         try:
-            for verb in ("play", "preview"):
+            for verb, cache_usable in (("play", True), ("preview", True), ("play", False), ("preview", False)):
+                label = verb if cache_usable else verb + "-unusable-cache"
                 base = [str(cli), "edit", verb, str(project)]
                 if verb == "preview":
                     base.append("--screen")
                 command = base + ["--pause-at", "00:00:00", "--timings", "--json"]
-                env = playback_environment(name, work / f"{verb}.raw")
-                log = work / f"{verb}.stderr"
-                output = work / f"{verb}.stdout"
+                env = playback_environment(name, work / f"{label}.raw")
+                cache = work / f"{label}-cache"
+                if not cache_usable:
+                    cache.write_text("regular file, not a cache directory")
+                env["XDG_CACHE_HOME"] = str(cache)
+                log = work / f"{label}.stderr"
+                output = work / f"{label}.stdout"
                 launch = time.monotonic()
                 with log.open("wb") as err, output.open("wb") as out, subprocess.Popen(
                         command, env=env, stdout=out, stderr=err) as process:
                     try:
                         window = await_title(display, process, "Sequence 00:00:00.000", "Paused")
                         observed = time.monotonic()
-                        rgb, width, height = capture_window(display, window, work / f"{verb}.png")
+                        rgb, width, height = capture_window(display, window, work / f"{label}.png")
                         # The captured source has substantial nonblack ink above
                         # the footer; a window title alone is not picture evidence.
                         picture = rgb[:width * (height-40) * 3]
@@ -84,7 +89,8 @@ def exercise(cli, work):
                         reload = wait_marker(log, "reload_picture_ms=", process)
                         assert reload["present_monotonic_ms"] >= requested * 1000
                         assert reload["reload_picture_ms"] > 0
-                        assert reload["reload_index_frames"] > 0
+                        assert reload["reload_index_frames"] == 0
+                        assert reload["reload_index_memory_hits"] == 1 and reload["reload_index_disk_hits"] == 0
                         project.write_text("{")
                         key(display, window, ord("r"))
                         await_title(display, process, "Reload failed:")
@@ -96,10 +102,13 @@ def exercise(cli, work):
                             process.kill()
                         process.wait(timeout=5)
                 project.write_text(json.dumps(original))
-                rows.append(dict(command=command, launch_monotonic=launch,
+                rows.append(dict(command=command, cache_usable=cache_usable, launch_monotonic=launch,
                                  observed_picture_monotonic=observed, presentation_lag_ms=lag,
                                  picture_sha256=hashlib.sha256(picture).hexdigest(),
                                  first=first, reload=reload, exit=process.returncode))
+                if not cache_usable:
+                    assert cache.is_file()
+                    continue
                 for failure, changes in (
                     ("unavailable-backend", {"SDL_AUDIO_DRIVER": "freej-unavailable-audio"}),
                     ("unopenable-device", {"SDL_AUDIO_DISK_OUTPUT_FILE": str(work / "absent/output.raw")}),
@@ -119,7 +128,7 @@ def exercise(cli, work):
         finally:
             display.x.XCloseDisplay(display.ptr)
     (work / "observations.json").write_text(json.dumps(rows, indent=2) + "\n")
-    print("PASS startup: both routes, successful-present snapshots, pixel observations, reload, failed reload; six device failures")
+    print("PASS startup: both routes with usable/unusable stores, successful-present snapshots, pixel observations, reload, failed reload; six device failures")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ public:
   const std::filesystem::path &original_path() const;
   void verify() const;
   std::string digest() const;
+  void verify_digest(const std::string &expected) const;
 
 private:
   struct State;

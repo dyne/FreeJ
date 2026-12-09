@@ -60,6 +60,11 @@ std::string ReviewInput::digest() const {
   verify();
   return result;
 }
+void ReviewInput::verify_digest(const std::string &expected) const {
+  if (digest()!=expected)
+    throw Error("changed_review_input",state_->original.string(),
+        state_->original.filename().string()+" changed while open; reopen the project before approving");
+}
 
 std::string watched_identity(const Project &p,const SequenceLayout &layout) {
   if (!p.sequence || layout.id.empty() || !p.watching_inputs)

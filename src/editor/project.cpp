@@ -81,11 +81,12 @@ Json read_project_document(const std::filesystem::path &path) {
   if (!input.eof()) invalid("/project","could not read complete project");
   return is_yaml_project(path) ? parse_project_yaml(text) : Json::parse(text);
 }
-static Project resolve_project(Json document,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
+static Project resolve_project(Json document,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,
+    const VideoIndexes *retained_indexes) {
   Project p; p.document=std::move(document);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
-    return load_sequence(std::move(p.document),path,mode,watch_inputs);
+    return load_sequence(std::move(p.document),path,mode,watch_inputs,retained_indexes);
   p.project_path=std::filesystem::canonical(path);
   const auto &doc=p.document;
   object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
@@ -158,8 +159,8 @@ static Project resolve_project(Json document,const std::filesystem::path &path,P
   return p;
 }
 
-Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
-  return resolve_project(read_project_document(path),path,mode,watch_inputs);
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,const VideoIndexes *retained_indexes) {
+  return resolve_project(read_project_document(path),path,mode,watch_inputs,retained_indexes);
 }
 
 Project movie_project(const std::filesystem::path &path,Rational cadence) {
@@ -609,7 +610,7 @@ Audio, captions, layouts and review
     } else if (command=="validate") {
       if (validation_summary) validation_document=read_project_document(argv[2]);
       auto project=validation_summary
-          ? resolve_project(validation_document,argv[2],ProjectLoadMode::regular,false)
+          ? resolve_project(validation_document,argv[2],ProjectLoadMode::regular,false,nullptr)
           : load_project(argv[2]);
       validate_subtitle_rasters(project);
       if (!preset_option.empty()) validate_delivery(project,preset);

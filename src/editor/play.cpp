@@ -448,7 +448,9 @@ struct Devices {
 class Player {
 public:
   Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
-    :p_(std::make_unique<Project>(std::move(p))),devices_(devices),mix_(std::make_unique<AudioWindow>(*p_)),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {}
+    :p_(std::make_unique<Project>(std::move(p))),devices_(devices),mix_(std::make_unique<AudioWindow>(*p_)),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {
+      if (auto *profile=PlayProfile::active) profile->retained_indexes=p_->video_indexes.size();
+    }
 
   void run(std::int64_t start,Clock::time_point loaded) {
     if (auto *profile=PlayProfile::active) {
@@ -544,7 +546,7 @@ private:
       if (devices_.audio) check(SDL_PauseAudioStreamDevice(devices_.audio.get()),"suspend reload audio");
       const auto position=current_->request.begin;
       auto project=std::make_unique<Project>(load_project(p_->project_path,
-          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true));
+          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true,&p_->video_indexes));
       if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
       auto selected=project->default_layout;
       const auto &id=p_->layouts[layout_].id;
@@ -595,6 +597,7 @@ private:
       // These nonthrowing swaps publish the same candidate to picture, PCM,
       // and note/approval identity. Locals destroy old readers before Project.
       p_.swap(project); mix_.swap(mix); clock_.swap(clock); current_.swap(picture);
+      if (auto *profile=PlayProfile::active) profile->retained_indexes=p_->video_indexes.size();
       devices_.texture.swap(texture);
       if (change_audio) devices_.audio.swap(audio);
       committed=true;
@@ -632,6 +635,17 @@ private:
       reload_status_="Reload failed: "+std::string(error.what())+" | Loaded revision "+p_->document.at("revision").dump();
       std::cerr<<reload_status_<<'\n';
       display();
+    }
+    if (timings_) {
+      const auto *profile=PlayProfile::active;
+      std::fprintf(stderr,"reload_index_result committed=%d active_indexes=%llu memory_hits=%llu disk_hits=%llu "
+          "builds=%llu scan_frames=%llu hash_bytes=%llu\n",committed,
+          (unsigned long long)p_->video_indexes.size(),
+          (unsigned long long)(profile->index_memory_hits-profile->reload_before.memory_hits),
+          (unsigned long long)(profile->index_disk_hits-profile->reload_before.disk_hits),
+          (unsigned long long)(profile->index_builds-profile->reload_before.builds),
+          (unsigned long long)(profile->index_frames-profile->reload_before.frames),
+          (unsigned long long)(profile->hash_bytes-profile->reload_before.bytes));
     }
   }
   void focus_next() {
