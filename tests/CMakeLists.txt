@@ -214,6 +214,13 @@ add_test(NAME edit-reference-export COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_reference_export.py" "${PROJECT_BINARY_DIR}"
     ${publication_test} "$<TARGET_FILE:editor-cue-driver>" "$<TARGET_FILE:freej-script-test>")
 set_tests_properties(edit-reference-export PROPERTIES TIMEOUT 120)
+if(FREEJ_WITH_CAIRO)
+    add_test(NAME edit-vector-cues COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_vector_cues.py" "$<TARGET_FILE:freej>"
+        "$<TARGET_FILE:freej-script-test>" "$<TARGET_FILE:editor-cue-driver>"
+        "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/vector-overlay.js")
+    set_tests_properties(edit-vector-cues PROPERTIES TIMEOUT 90)
+endif()
 add_executable(editor-resolve-driver editor/resolve-driver.cpp)
 add_executable(editor-review-driver editor/review-driver.cpp)
 add_executable(editor-delivery-snapshot-driver editor/delivery-snapshot-driver.cpp)
@@ -316,7 +323,9 @@ set_tests_properties(freej-script-recipes PROPERTIES TIMEOUT 300 SKIP_RETURN_COD
 add_test(NAME freej-script-scene COMMAND freej-script-test scene)
 if(FREEJ_WITH_CAIRO)
     add_test(NAME freej-script-vector-path COMMAND freej-script-test vector-path)
-    set_tests_properties(freej-script-vector-path PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    add_test(NAME freej-script-vector-atomic COMMAND freej-script-test vector-atomic)
+    set_tests_properties(freej-script-vector-path freej-script-vector-atomic
+        PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 endif()
 add_test(NAME freej-layer-formats COMMAND freej-script-test layer-formats
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/fixtures/legacy-layout/source.mkv")

@@ -8,6 +8,7 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     editor-analysis.schema.json editor-react.schema.json
     editor-boundaries.schema.json editor-words.schema.json
     editor-layout.schema.json editor-suggestions.schema.json editor-geometry-cue.schema.json
+    editor-vector-cue.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")

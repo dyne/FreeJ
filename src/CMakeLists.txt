@@ -5,7 +5,7 @@ target_link_libraries(freej_movie_decoder PRIVATE freej_dependencies)
 
 # Embed the same contracts installed for SDK consumers in the standalone CLI.
 set(editor_schema_entries "")
-foreach(name IN ITEMS project sequence patch title control analysis react boundaries words suggestions layout geometry-cue)
+foreach(name IN ITEMS project sequence patch title control analysis react boundaries words suggestions layout geometry-cue vector-cue)
     set(schema_file "${PROJECT_SOURCE_DIR}/doc/editor-${name}.schema.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${schema_file}")
     file(READ "${schema_file}" schema_json)
@@ -17,7 +17,7 @@ add_library(freej_editor OBJECT ../lib/clay/clay.c editor/layout.cpp editor/json
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp
     editor/video_index.cpp editor/preview_index.cpp
-    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp editor/cue_bindings.cpp editor/create.cpp
+    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp vector_painter.cpp editor/cue_bindings.cpp editor/create.cpp
     editor/project_yaml.cpp ../lib/mini-yaml/Yaml.cpp)
 file(RELATIVE_PATH freej_editor_font "${CMAKE_INSTALL_FULL_BINDIR}"
     "${CMAKE_INSTALL_FULL_DOCDIR}/editor/layouts/DejaVuSans.ttf")
@@ -51,7 +51,7 @@ add_library(libfreej ${engine_library_type}
     context_js.cpp parameter_js.cpp layer_js.cpp filter_js.cpp screen_js.cpp
     jsparser.cpp script_thread.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
     text_layer_js.cpp geo_layer_js.cpp geo_path_js.cpp generator_layer_js.cpp video_layer_js.cpp
-    cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
+    cairo_layer_js.cpp vector_draw_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
 set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej
     VERSION "${FREEJ_LIBRARY_ABI}.0.0" SOVERSION "${FREEJ_LIBRARY_ABI}")
 target_include_directories(libfreej PUBLIC "${PROJECT_BINARY_DIR}" include)

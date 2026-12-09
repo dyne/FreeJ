@@ -232,6 +232,23 @@ Attach cue layers to a screen in their declared order and use `SRCALPHA`.
 Reading a cue never evaluates project JavaScript. This standalone host API
 also supplies the same drawing inputs used by sequence composition.
 
+### Save and replay a Cairo vector cue
+
+Cairo-enabled builds also accept `freej-vector-cue` version 1. Its frame
+and layer timing match geometry cues. Each layer stores a self-contained
+Cairo command list with a full-canvas clear first and fresh drawing state.
+Use path commands to preserve Bézier curves, compound fills, and transforms.
+A cue never executes the authoring script during playback. Run
+`freej edit schema vector-cue --json` for the format.
+
+`VectorLayer.exportCue(path, JSONtext)` validates every frame before writing
+to a new project-relative path. It returns the SHA-256 of the saved bytes.
+Use `VectorLayer.cueFrame(path, sha256, frame, layer)` to draw one frame
+on a matching canvas. The editor accepts both formats in the
+`geometry_cues` binding below and uses the same range, layout fit, and
+digest checks. The `freej-edit` drawing guide includes a runnable
+`vector-overlay.js` example that binds a transparent cue over footage.
+
 ### Put a geometry cue over footage
 
 Add an optional `geometry_cues` array to a version-2 sequence. To place the

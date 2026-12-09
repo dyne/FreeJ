@@ -28,9 +28,12 @@
 
 #include <cairo.h>
 #include <jsapi.h>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <vector>
+
+class VectorPainter;
 
 class CairoColor: public Color {
 
@@ -76,6 +79,8 @@ class CairoLayer: public Layer {
   bool stroke_path(const GeoPath &path, double progress, GeoPath::Point offset,
                    std::optional<uint32_t> ink);
   bool clear(std::optional<uint32_t> ink);
+  std::unique_ptr<VectorPainter> begin_drawing(bool clear_first, bool inherit_style = true);
+  bool publish_drawing(const VectorPainter &drawing);
   bool circle_fill(double x, double y, double radius, std::optional<uint32_t> ink);
   void scale(double xx, double yy);
   void rotate(double angle);
@@ -101,6 +106,7 @@ class CairoLayer: public Layer {
 
  private:
   cairo_surface_t *surf;
+  cairo_surface_t *scratch_ = nullptr;
   std::mutex drawing_mutex_;
   std::vector<uint32_t> snapshot_;
   

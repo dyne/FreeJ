@@ -363,3 +363,70 @@ plates and the tip publish together. `stroke(..., {end, offset, color})`
 uses the measured ridge prefix, and `pointAt(end)` places the tip at its
 endpoint. For replay, keep reveal and displacement with the frame. The
 overlay can then be drawn from any saved controls, in any order.
+
+## Draw and save a moving VectorLayer overlay
+
+With a Cairo-enabled FreeJ, use `VectorLayer.draw(g => { ... })` to replace
+or extend the overlay in one frame. `g.clear()` or `g.clear(0)` clears to
+transparent black. Put it first to skip copying the current canvas. Omit
+it to accumulate ink. The callback starts with a fresh path and inherits
+the layer's current style and transform. An exception, rejected operation,
+or unbalanced save and restore discards the frame. Use the target inside
+the synchronous callback and use `SRCALPHA` when adding the layer to a show.
+
+The version 1 `freej-vector-cue` uses each frame's numeric `controls` as
+metadata and stores an ordered command array for each layer. Every array
+starts with `["clear"]` or `["clear", packedColor]`. Save commands with the same
+arguments used in the scoped target.
+
+| Commands | Arguments |
+| --- | --- |
+| `clear`, `color` | `clear([packedColor])` and `color(packedColor)` or `color(r, g, b[, a])` |
+| `beginPath`, `moveTo`, `lineTo`, `closePath` | Start, move, extend, or close the current contour |
+| `quadraticCurveTo`, `bezierCurveTo` | Control points followed by the endpoint |
+| `rect`, `arc` | Rectangle `x, y, width, height` or arc `x, y, radius, start, end` in radians with at most one turn |
+| `setFillRule`, `setLineWidth`, `setLineCap` | `"nonzero"` or `"evenodd"`, width in pixels, and `"butt"`, `"round"` or `"square"` |
+| `fill`, `stroke`, `fillRect`, `circle_fill` | Paint the current path, a rectangle, or a circle. A circle accepts an optional packed color |
+| `save`, `restore`, `translate`, `scale`, `rotate` | Balance state changes per frame. Coordinates and angles use pixels and radians |
+| `push_color`, `pop_color` | Save and restore the current ink |
+
+`set_color()` and `stroke(path, options)` also work on the live target.
+In saved cues, use path commands and `stroke` to preserve the original
+Bézier controls and native Cairo fill. Saved layers start with Cairo's
+default drawing state and replay independently. Run
+`freej edit schema vector-cue --json` for the format and see the
+[manual](../guide/editor.md#save-and-replay-a-cairo-vector-cue) for replay.
+
+For a one-second overlay, use the installed `scripts/vector-overlay.js`.
+Run these commands from a new project directory containing a local clip
+named `footage.mov` with at least one second of picture. Set `SKILL` to the
+absolute path of the installed `freej-edit` directory and put `freej` on
+PATH. Use `--video-stream` with the sequence helper if the clip has multiple
+video streams.
+
+```sh
+SDL_VIDEODRIVER=dummy freej -s 320x180 -j "$SKILL/scripts/vector-overlay.js" > vector-show.log
+python3 "$SKILL/scripts/start_sequence.py" sequence.json --video footage.mov --duration 1 --fps 24 --size 320 180
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+log = Path("vector-show.log").read_text().splitlines()
+binding = next(json.loads(line.removeprefix("VECTOR_CUE "))
+               for line in log if line.startswith("VECTOR_CUE "))
+project = Path("sequence.json")
+document = json.loads(project.read_text())
+document["geometry_cues"] = [binding]
+project.write_text(json.dumps(document, indent=2) + "\n")
+PY
+freej edit validate sequence.json
+freej edit preview sequence.json --screen
+freej edit render sequence.json -o vector-over-footage.mkv
+```
+
+The show exits with FreeJ's normal scripted quit status of 1 after writing
+`vector-overlay-v1.json` in the project directory. The binding contains its
+SHA-256 and selected frame range. The moving ink has a transparent hole
+through which the footage shows. Standalone replay uses
+`vector.cueFrame("vector-overlay-v1.json", sha256, frame, 0)` on a 320×180
+VectorLayer. Change `exportPath` to a new filename to publish a revision.
