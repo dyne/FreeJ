@@ -824,6 +824,7 @@ private:
     const auto &layout=p.layouts[selected];
     CompositionOptions options;
     options.stall_watchdog=true;
+    options.interrupted=InterruptSignal::requested;
     options.request_at=[&p](auto n,const auto &r){return p.request(n,r.epoch);};
     std::vector<std::shared_ptr<CompositionSource>> sources{review_picture_source(p,layout)};
     std::vector<CompositionView> views{{unsigned(layout.width),unsigned(layout.height),{0}}};
@@ -1013,8 +1014,7 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
     throw Error("invalid_request","/arguments","proposal playback cannot return to saved review notes");
   if ((note_id && (start || stop)) || (frame_override && !note_id))
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
-  std::optional<PreviewInterrupt> interrupt;
-  if (screen_preview) interrupt.emplace();
+  PreviewInterrupt interrupt;
   const auto verification=screen_preview && !proposal ? MediaVerification::progressive : MediaVerification::preview;
   try {
     PlayProfile profile(timings,entered);
@@ -1080,7 +1080,7 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
         SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
         SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
     Devices devices(p,p.layouts[selected],proposal.has_value(),output);
-    if (interrupt) interrupt->watch_window();
+    interrupt.watch_window();
     device_timer.finish();
     opening.finish();
     if (returned) {
@@ -1089,9 +1089,11 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
     }
     PlayProgress::Phase picture("preparing first picture");
     Player(std::move(p),devices,selected,pause,timings,verification).run(begin,loaded);
+  } catch (const CompositionFailure &error) {
+    if (error.code!=CompositionError::cancelled || !InterruptSignal::requested()) throw;
   } catch (const Error &error) {
-    if (!interrupt || error.code!="interrupted") throw;
+    if (error.code!="interrupted") throw;
   }
-  return interrupt ? interrupt->exit_status() : 0;
+  return interrupt.exit_status();
 }
 }

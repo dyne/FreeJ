@@ -22,6 +22,7 @@
 #include <config.h>
 #include "editor/project.h"
 #include "engine/playback.h"
+#include "engine/interrupt_signal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -30,9 +31,12 @@
 #include <dirent.h>
 #include <assert.h>
 #include <errno.h>
+#include <chrono>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <jsparser.h>
@@ -301,9 +305,28 @@ int scripts(char *path) {
 }
 //[js]
 
+// SDL cannot dispatch a quit event while the main thread is inside a show.
+static std::jthread watch_live_interrupt(Context &context) {
+  return std::jthread([&context](std::stop_token stop) {
+    while (!stop.stop_requested()) {
+      if (freej_engine::InterruptSignal::requested()) {
+        context.quit = true;
+        if (context.js)
+          context.js->stop();
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  });
+}
+
 static int live_main(int argc,char **argv,const std::string *rehearsal_script=nullptr) {
+  std::optional<freej_engine::InterruptSignal> interrupt;
+  std::vector<std::unique_ptr<Layer>> command_line_layers;
+  std::unique_ptr<Context> context;
   try {
-    freej = new Context();
+    interrupt.emplace();
+    context = std::make_unique<Context>();
+    freej = context.get();
   } catch (const std::exception& failure) {
     error("%s", failure.what());
     return 1;
@@ -318,6 +341,7 @@ static int live_main(int argc,char **argv,const std::string *rehearsal_script=nu
   std::shared_ptr<const freej_edit::Project> timeline_project;
   try {
     cmdline(argc,argv);
+    if (freej_engine::InterruptSignal::requested()) return 130;
     if (scheduler==freej_engine::SchedulerMode::timeline) {
       if (input_files.size()!=1 || processing[0])
         throw freej_edit::Error("unavailable_capability","/input","timeline playback requires exactly one local movie; live shows/devices require live scheduler");
@@ -327,143 +351,97 @@ static int live_main(int argc,char **argv,const std::string *rehearsal_script=nu
       width=project->width; height=project->height; timeline_project=std::move(project);
     }
   } catch (const std::exception &failure) {
-    error("Scheduler startup: %s",failure.what()); delete freej; freej=nullptr; return 2;
+    if (freej_engine::InterruptSignal::requested()) return 130;
+    error("Scheduler startup: %s",failure.what());
+    return 2;
   }
+  if (freej_engine::InterruptSignal::requested()) return 130;
   set_debug(debug_level);
   notice("Scheduler: %s",freej_engine::scheduler_name(scheduler));
 
   ViewPort *viewport = freej->script_screen(screen_name);
   if (!viewport) {
     error("Could not create viewport backend '%s'", screen_name);
-    delete freej;
     return 1;
   }
-  if (!viewport->init(width, height, 32) || !freej->add_screen(viewport)) {
-    delete freej;
+  if (!viewport->init(width, height, 32) || !freej->add_screen(viewport))
     return 1;
-  }
   screen = viewport;
-
-  if(fullscreen) screen->fullscreen();
+  if (fullscreen) screen->fullscreen();
 
   if (scheduler==freej_engine::SchedulerMode::timeline) {
     int status=0;
     try {
-      freej_engine::PlaybackSession playback(std::unique_ptr<Context>(freej),scheduler,timeline_project);
-      freej->config_check("keyboard.js");
-      if (!javascript.empty()) {
+      freej_engine::PlaybackSession playback(std::move(context),scheduler,timeline_project);
+      auto watcher = watch_live_interrupt(*freej);
+      if (!freej_engine::InterruptSignal::requested())
+        freej->config_check("keyboard.js");
+      if (!freej->quit && !javascript.empty()) {
         freej->interactive=false; freej->open_script(javascript.data()); freej->interactive=true;
       }
       freej->fps.set(fps);
       freej->pause=!startstate;
       while (!freej->quit) playback.cafudda();
-      fflush(stdout); freej=nullptr;
+      fflush(stdout);
     } catch (const std::exception &failure) {
-      freej=nullptr; error("Timeline playback: %s",failure.what()); status=2;
+      error("Timeline playback: %s",failure.what()); status=2;
     }
+    freej=nullptr;
 #ifdef WITH_AUDIO
     PipeWireClient::PackUpAndGoHome();
 #endif
-    return status;
+    return freej_engine::InterruptSignal::requested() ? 130 : status;
   }
 
-  /* sets realtime priority to maximum allowed for SCHED_RR (POSIX.1b)
-     this hangs on some linux kernels - darwin doesn't even bothers with it
-     anybody knows what's wrong when you turn it on? ouch! it hurts :|
-     set_rtpriority is inside jutils.cpp
-     if(set_rtpriority(true))
-     notice("running as root: high priority realtime scheduling allowed.");
-  */
-
-
-  
-  // load default settings
-  freej->config_check("keyboard.js");
-
-  /* execute javascript */
-  if(rehearsal_script || !javascript.empty()) {
-    std::string script=rehearsal_script ? *rehearsal_script : javascript;
-    freej->interactive = false;
-    freej->open_script(script.data()); // TODO: quit here when script failed??
-    freej->interactive = true;
-  }
-
-  /* execute processing */
-  if( !freej->quit && processing[0] ) {
-    freej->interactive = false;
-    char tmp[1024];
-
-    // parse includes our extra processing.js library
-    snprintf(tmp,1023,"include(\"processing.js\");script = read_file(\"%s\");Processing(script);", processing);
-    freej->js->parse(tmp);
-    freej->interactive = true;
-  }
-
-  if (freej->quit) {
-    fflush(stdout);
-    delete freej;
-#ifdef WITH_AUDIO
-    PipeWireClient::PackUpAndGoHome();
-#endif
-    return 1;
-  }
-
-
-  /* initialize the On Screen Display */
-  //  freej.osd.init( &freej );
-
-
-  // Set fps
-  freej->fps.set( fps );
-
-  freej->start_running = startstate;
-
-  /* create layers requested on commandline */
-  std::vector<std::unique_ptr<Layer>> command_line_layers;
-  for (auto &path : input_files) {
-    func("creating layer for file %s", path.c_str());
-    std::unique_ptr<Layer> layer(freej->open(path.data()));
-    if (layer && freej->screen && freej->screen->add_layer(layer.get())) {
-      layer->fps.set(fps);
-      if (!startstate)
-        layer->active = false;
-      if (layer->start() == 0)
-        command_line_layers.push_back(std::move(layer));
-      else
-        freej->screen->rem_layer(layer.get());
-    }
-  }
-
-  /* MAIN loop */
-  while( !freej->quit )
   {
-    /* CAFUDDARE in sicilian means to add a lot of 
-       stuff into something; for example, to do the
-       bread or the pasta for the pizza you have to
-       CAFUDDARE a lot of wheat flour or water. 
-       This also involve an intense work for your 
-       arms, mixing wheat flour, ingredients, and so
-       processing materia */
-    freej->cafudda(1.0);
-    /* also layers have the cafudda() function
-     which is called by the Context class (freej instance here)
-     so it's a tree of cafudda calls originating from here
-     all synched to the environment, yea, feels good */
+    auto watcher = watch_live_interrupt(*freej);
+    if (!freej_engine::InterruptSignal::requested())
+      freej->config_check("keyboard.js");
+
+    if (!freej->quit && (rehearsal_script || !javascript.empty())) {
+      std::string script=rehearsal_script ? *rehearsal_script : javascript;
+      freej->interactive = false;
+      freej->open_script(script.data());
+      freej->interactive = true;
+    }
+
+    if (!freej->quit && processing[0]) {
+      freej->interactive = false;
+      char command[1024];
+      snprintf(command,sizeof(command),"include(\"processing.js\");script = read_file(\"%s\");Processing(script);",processing);
+      freej->js->parse(command);
+      freej->interactive = true;
+    }
+
+    freej->fps.set(fps);
+    freej->start_running = startstate;
+    for (auto &path : input_files) {
+      if (freej->quit) break;
+      func("creating layer for file %s", path.c_str());
+      std::unique_ptr<Layer> layer(freej->open(path.data()));
+      if (layer && freej->screen && freej->screen->add_layer(layer.get())) {
+        layer->fps.set(fps);
+        if (!startstate)
+          layer->active = false;
+        if (layer->start() == 0)
+          command_line_layers.push_back(std::move(layer));
+        else
+          freej->screen->rem_layer(layer.get());
+      }
+    }
+
+    while (!freej->quit)
+      freej->cafudda(1.0);
   }
 
-
-
-
-
-  /* quit */
   fflush(stdout);
-  delete freej;
+  context.reset();
+  freej=nullptr;
   command_line_layers.clear();
 #ifdef WITH_AUDIO
   PipeWireClient::PackUpAndGoHome();
 #endif
-
-  return 1;
+  return freej_engine::InterruptSignal::requested() ? 130 : 1;
 }
 
 int main(int argc,char **argv) {

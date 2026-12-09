@@ -207,6 +207,9 @@ if(FREEJ_FREI0R_BUNDLED)
         "$<TARGET_FILE:freej>" "$<TARGET_FILE:freej-script-test>" frei0r)
     set_tests_properties(edit-media-free-generator PROPERTIES TIMEOUT 60)
 endif()
+add_test(NAME edit-live-interrupt COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_live_interrupt.py" "$<TARGET_FILE:freej>")
+set_tests_properties(edit-live-interrupt PROPERTIES TIMEOUT 40)
 add_test(NAME edit-reference-export COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_reference_export.py" "${PROJECT_BINARY_DIR}"
     ${publication_test} "$<TARGET_FILE:editor-cue-driver>" "$<TARGET_FILE:freej-script-test>")
