@@ -64,6 +64,7 @@ freej/.agents/skills/freej-edit/references/drawing.md
 freej/.agents/skills/freej-edit/references/frei0r-index.md
 freej/.agents/skills/freej-edit/references/frei0r-inventory.json
 freej/.agents/skills/freej-edit/references/frei0r-reference.md
+freej/.agents/skills/freej-edit/references/layers.md
 freej/.agents/skills/freej-edit/references/scripting.md
 freej/.agents/skills/freej-edit/references/timeline.md
 freej/.agents/skills/freej-edit/scripts/design_text.js
