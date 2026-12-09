@@ -140,6 +140,7 @@ struct Decoder {
     if ((status=avcodec_open2(codec.get(),decoder,nullptr))<0) fail("open decoder",status);
   }
   void seek(std::int64_t pts) {
+    PlayProgress::Phase progress("seeking media");
     int status=av_seek_frame(input.get(),stream->index,pts,AVSEEK_FLAG_BACKWARD);
     if (status<0) fail("seek earlier decode point",status);
     avcodec_flush_buffers(codec.get());
@@ -173,6 +174,7 @@ void decode(const std::filesystem::path &path,int index,std::optional<std::int64
 }
 enum class PictureColor { legacy, measurement, delivery };
 void fill_picture(VideoPicture &picture,const AVFrame &frame,PictureColor color,const AVCodecParameters *stream=nullptr) {
+  PlayProgress::Phase progress("converting picture");
   if (frame.width<=0 || frame.height<=0 || frame.width>16384 || frame.height>16384)
     throw Error("unavailable_capability","/frame","unsupported source picture dimensions");
   picture.width=frame.width; picture.height=frame.height;
@@ -216,8 +218,10 @@ void fill_picture(VideoPicture &picture,const AVFrame &frame,PictureColor color,
   }
   std::uint8_t *output[]={picture.rgb.data(),nullptr,nullptr,nullptr};
   int strides[]={frame.width*3,0,0,0};
+  progress.work("rows",frame.height);
   int rows=sws_scale(scaler.get(),frame.data,frame.linesize,0,frame.height,output,strides);
   if (rows!=frame.height) throw Error("media_error","/frame","pixel conversion did not produce a complete picture");
+  progress.update(rows);
 }
 }
 
@@ -298,7 +302,7 @@ std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index) 
   return scan_video(path,index,0);
 }
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,std::size_t limit) {
-  PlayProgress::Phase progress("building video index",path);
+  PlayProgress::Phase progress("building video index",path,index);
   // nb_frames and duration*frame_rate are container estimates, particularly for
   // VFR. Only the decode loop establishes this index's actual frame count.
   progress.work("frames",std::nullopt);
@@ -372,6 +376,8 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear,
                           const std::function<bool()> &cancelled,bool delivery_color) {
+  PlayProgress::Phase progress("decoding picture",path,stream);
+  progress.work("frames",std::nullopt);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->picture_ms : nullptr);
   if (index<0 || std::uint64_t(index)>=frames.size())
@@ -385,6 +391,7 @@ VideoPicture read_picture(const std::filesystem::path &path,int stream,
   decode(path,stream,linear ? std::nullopt : std::optional<std::int64_t>(picture.seek_pts),[&](const AVFrame &frame,const AVStream &info) {
     if (!picture.decoded_count) picture.first_decoded_pts=frame.pts;
     ++picture.decoded_count;
+    progress.update(picture.decoded_count,double(frame.pts)*info.time_base.num/info.time_base.den);
     if (profile) ++profile->picture_frames;
     if (frame.pts!=frames[index].pts) return false;
     fill_picture(picture,frame,delivery_color ? PictureColor::delivery : PictureColor::legacy,info.codecpar);
@@ -404,6 +411,9 @@ PictureReader::~PictureReader()=default;
 VideoPicture PictureReader::read(const std::vector<FrameStamp> &frames,std::int64_t index,
                                  const std::function<bool()> &cancelled,bool delivery_color) {
   auto &s=*state_;
+  PlayProgress::Phase progress("decoding picture",s.path,s.stream);
+  progress.work("frames",std::nullopt);
+  std::uint64_t decoded=0;
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->picture_ms : nullptr);
   const auto &target=frames.at(index);
@@ -411,10 +421,15 @@ VideoPicture PictureReader::read(const std::vector<FrameStamp> &frames,std::int6
   try {
     if (!s.decoder) s.decoder=std::make_unique<Decoder>(s.path,s.stream,cancelled);
     s.decoder->cancelled=cancelled;
-    if (s.next!=index) s.decoder->seek(target.seek_pts);
+    if (s.next!=index) {
+      PlayProgress::Phase seeking("seeking picture",s.path,s.stream);
+      s.decoder->seek(target.seek_pts);
+    }
     while (s.decoder->next()) {
       const auto &frame=*s.decoder->frame;
       if (profile) ++profile->picture_frames;
+      const auto base=s.decoder->stream->time_base;
+      progress.update(++decoded,double(frame.pts)*base.num/base.den);
       if (frame.pts!=target.pts) continue;
       fill_picture(picture,frame,delivery_color ? PictureColor::delivery : PictureColor::legacy,s.decoder->stream->codecpar);
       s.next=index+1;
@@ -518,7 +533,9 @@ static std::vector<float> convert_audio_frame(const AVFrame &frame) {
 }
 
 struct AudioStreamReader::State {
-  PlayProgress::Phase progress;
+  std::filesystem::path path;
+  int stream;
+  PlayProgress::Phase opening;
   Decoder decoder;
   AudioData audio;
   bool timed=false;
@@ -528,13 +545,17 @@ struct AudioStreamReader::State {
   AudioIndex *build;
   std::optional<std::pair<Rational,Rational>> range;
   State(const std::filesystem::path &path,int stream,std::int64_t limit,AudioIndex *index,
-        std::optional<std::pair<Rational,Rational>> selected=std::nullopt)
-      :progress("preparing source audio",path),decoder(path,stream,{}),sample_limit(limit),build(index),range(selected) {
+        std::optional<std::pair<Rational,Rational>> selected,const std::function<void()> &checkpoint)
+      :path(path),stream(stream),opening("preparing source audio",path,stream),
+        decoder(path,stream,[checkpoint] { if (checkpoint) checkpoint(); return false; }),sample_limit(limit),build(index),range(selected) {
     // Priming, discard metadata, gaps and trim ranges make duration-derived
     // decoded-sample totals unreliable. Count consumed decoder samples.
-    progress.work("decoded samples",std::nullopt);
+    opening.finish();
+    decoder.cancelled={}; // The constructor's borrowed preparation ends here.
   }
   bool read(AudioBlock &block) {
+    PlayProgress::Phase progress("preparing source audio",path,stream);
+    progress.work("decoded samples",std::nullopt); progress.baseline(decoded_samples);
     auto *profile=PlayProfile::active;
     while (decoder.next()) {
     const auto &frame=*decoder.frame;
@@ -608,13 +629,22 @@ struct AudioStreamReader::State {
     return false;
   }
 };
-AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t limit)
-    :state_(std::make_unique<State>(path,stream,limit,nullptr)) {}
+AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t limit,
+                                   const std::function<void()> &checkpoint) try
+    :state_(std::make_unique<State>(path,stream,limit,nullptr,std::nullopt,checkpoint)) {}
+catch (...) { if (checkpoint) checkpoint(); throw; }
 AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,Rational begin,Rational end,
-                                   std::int64_t limit,AudioIndex *index)
-    :state_(std::make_unique<State>(path,stream,limit,index,std::make_pair(begin,end))) {}
+                                   std::int64_t limit,AudioIndex *index,const std::function<void()> &checkpoint) try
+    :state_(std::make_unique<State>(path,stream,limit,index,std::make_pair(begin,end),checkpoint)) {}
+catch (...) { if (checkpoint) checkpoint(); throw; }
 AudioStreamReader::~AudioStreamReader()=default;
-bool AudioStreamReader::next(AudioBlock &block) { return state_->read(block); }
+bool AudioStreamReader::next(AudioBlock &block,const std::function<void()> &checkpoint) {
+  auto &cancelled=state_->decoder.cancelled;
+  cancelled=[&] { if (checkpoint) checkpoint(); return false; };
+  struct Clear { std::function<bool()> &callback; ~Clear() { callback={}; } } clear{cancelled};
+  try { return state_->read(block); }
+  catch (...) { if (checkpoint) checkpoint(); throw; }
+}
 const AudioData &AudioStreamReader::summary() const { return state_->audio; }
 
 static AudioData decode_audio(const std::filesystem::path &path,int stream,Rational begin,Rational finish,
@@ -662,9 +692,9 @@ struct AudioRangeReader::State {
     if (auto *profile=PlayProfile::active) profile->audio_samples+=decoder->frame->nb_samples;
     return true;
   }
-  void open_at(std::size_t first) {
+  void open_at(std::size_t first,const std::function<bool()> &cancelled) {
     cache.clear(); next=0; ready=false;
-    decoder=std::make_unique<Decoder>(path,stream,std::function<bool()>{});
+    decoder=std::make_unique<Decoder>(path,stream,cancelled);
     if (!first || !index.independent) return;
     try {
       decoder->seek(index.frames[first].pts);
@@ -681,7 +711,7 @@ struct AudioRangeReader::State {
       if (e.code!="media_error") throw;
     }
     // Not all demuxers seek to the original decoder block boundary.
-    decoder=std::make_unique<Decoder>(path,stream,std::function<bool()>{});
+    decoder=std::make_unique<Decoder>(path,stream,cancelled);
   }
   const AVFrame &take(const std::function<void()> &checkpoint) {
     if (checkpoint) checkpoint();
@@ -703,10 +733,14 @@ std::vector<AudioBlock> AudioRangeReader::read(Rational begin,Rational end,const
   } catch (...) {
     state_->decoder.reset();
     state_->cache.clear();
+    if (checkpoint) checkpoint(); // Restore the caller's failure after an AV interrupt callback.
     throw;
   }
 }
 std::vector<AudioBlock> AudioRangeReader::State::read(Rational begin,Rational end,const std::function<void()> &checkpoint) {
+  PlayProgress::Phase progress("reading source audio window",path,stream);
+  progress.work("audio frames",std::nullopt);
+  std::uint64_t consumed=0;
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->audio_ms : nullptr);
   const auto &frames=index.frames;
@@ -716,16 +750,20 @@ std::vector<AudioBlock> AudioRangeReader::State::read(Rational begin,Rational en
   std::vector<AudioBlock> result;
   if (first==frames.end() || !(first->begin<end)) return result;
   auto position=std::size_t(first-frames.begin());
+  const std::function<bool()> cancelled=[&] { if (checkpoint) checkpoint(); return false; };
+  struct Clear { State &state; ~Clear() { if (state.decoder) state.decoder->cancelled={}; } } clear{*this};
   if (!decoder || position<next-cache.size() || (index.independent && position>next))
-    open_at(position);
+    open_at(position,cancelled);
+  else decoder->cancelled=cancelled;
   while (!cache.empty() && next-cache.size()<position) cache.pop_front();
-  while (next<position) take(checkpoint);
+  while (next<position) { take(checkpoint); progress.update(++consumed); }
   std::uint64_t output_bytes=0,cache_bytes=0;
   if (profile) for (const auto &block:cache) cache_bytes+=block.samples.size()*sizeof(float);
   for (auto i=position;i<frames.size() && frames[i].begin<end;++i) {
     const auto &f=frames[i];
     if (i==next) {
       const auto &frame=take(checkpoint);
+      progress.update(++consumed,double(f.begin.num)/f.begin.den);
       AudioBlock block;
       block.channels=frame.ch_layout.nb_channels;
       block.time_base=Rational(decoder->stream->time_base.num,decoder->stream->time_base.den);

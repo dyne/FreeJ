@@ -3,6 +3,13 @@
 #include <unistd.h>
 #include <dlfcn.h>
 #include <cstring>
+#include <atomic>
+#include <poll.h>
+#include <SDL3/SDL.h>
+#include <cstdio>
+#include <ctime>
+#include <mutex>
+#include <string>
 #include "editor/play_profile.h"
 extern "C" {
 #include <libavformat/avformat.h>
@@ -13,11 +20,117 @@ extern "C" {
 extern "C" int __real_avformat_find_stream_info(AVFormatContext *,AVDictionary **);
 extern "C" int __real_avcodec_receive_frame(AVCodecContext *,AVFrame *);
 extern "C" void __real_av_sha_update(AVSHA *,const std::uint8_t *,std::size_t);
+extern "C" SDL_Window *__real_SDL_CreateWindow(const char *,int,int,SDL_WindowFlags);
+extern "C" bool __real_SDL_InitSubSystem(SDL_InitFlags);
+extern "C" SDL_AudioStream *__real_SDL_OpenAudioDeviceStream(SDL_AudioDeviceID,const SDL_AudioSpec *,SDL_AudioStreamCallback,void *);
+extern "C" bool __real_SDL_UpdateTexture(SDL_Texture *,const SDL_Rect *,const void *,int);
+extern "C" bool __real_SDL_RenderPresent(SDL_Renderer *);
 #define avformat_find_stream_info __wrap_avformat_find_stream_info
 #define avcodec_receive_frame __wrap_avcodec_receive_frame
 #define av_sha_update __wrap_av_sha_update
+#define SDL_CreateWindow __wrap_SDL_CreateWindow
+#define SDL_InitSubSystem __wrap_SDL_InitSubSystem
+#define SDL_OpenAudioDeviceStream __wrap_SDL_OpenAudioDeviceStream
+#define SDL_UpdateTexture __wrap_SDL_UpdateTexture
+#define SDL_RenderPresent __wrap_SDL_RenderPresent
 #endif
+namespace {
+std::atomic<bool> window_created{false};
+std::atomic<bool> picture_uploaded{false};
+thread_local unsigned probe_depth=0;
+void screen_trace(const char *event,const std::string &fields={}) {
+  const auto *path=std::getenv("FREEJ_TEST_SCREEN_TRACE");
+  if (!path) return;
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  timespec now{}; if (::clock_gettime(CLOCK_MONOTONIC,&now)) _exit(133);
+  auto *file=std::fopen(path,"a"); if (!file) _exit(134);
+  std::fprintf(file,"{\"event\":\"%s\",\"monotonic\":%.9f%s}\n",event,
+      double(now.tv_sec)+double(now.tv_nsec)/1000000000,fields.c_str());
+  if (std::fclose(file)) _exit(135);
+}
+void screen_release(const char *name) {
+  const auto *release=std::getenv(name);
+  if (!release) _exit(130);
+  pollfd input{std::atoi(release),POLLIN,0};
+  int result;
+  do { result=::poll(&input,1,15000); } while (result<0 && errno==EINTR);
+  if (result!=1) _exit(131);
+  char byte; ssize_t size;
+  do { size=::read(input.fd,&byte,1); } while (size<0 && errno==EINTR);
+  if (size!=1 || byte!='G') _exit(132);
+}
+void preparation_notice(char value) {
+  if (const auto *notify=std::getenv("FREEJ_TEST_PREPARATION_NOTIFY")) {
+    if (::write(std::atoi(notify),&value,1)!=1) _exit(129);
+  }
+}
+}
+extern "C" bool SDL_InitSubSystem(SDL_InitFlags flags) {
+#ifdef FREEJ_TEST_WRAP
+  const auto ok=__real_SDL_InitSubSystem(flags);
+#else
+  const auto ok=reinterpret_cast<bool (*)(SDL_InitFlags)>(dlsym(RTLD_NEXT,"SDL_InitSubSystem"))(flags);
+#endif
+  if (flags&SDL_INIT_AUDIO) {
+    const auto *driver=SDL_GetCurrentAudioDriver();
+    screen_trace("audio_init",std::string(",\"ok\":")+(ok ? "true":"false")+",\"driver\":\""+(driver ? driver:"none")+"\"");
+  }
+  return ok;
+}
+extern "C" SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID device,const SDL_AudioSpec *spec,
+    SDL_AudioStreamCallback callback,void *data) {
+#ifdef FREEJ_TEST_WRAP
+  auto *stream=__real_SDL_OpenAudioDeviceStream(device,spec,callback,data);
+#else
+  auto *stream=reinterpret_cast<SDL_AudioStream *(*)(SDL_AudioDeviceID,const SDL_AudioSpec *,SDL_AudioStreamCallback,void *)>(
+      dlsym(RTLD_NEXT,"SDL_OpenAudioDeviceStream"))(device,spec,callback,data);
+#endif
+  const auto *driver=SDL_GetCurrentAudioDriver();
+  screen_trace("audio_open",std::string(",\"opened\":")+(stream ? "true":"false")+",\"driver\":\""+(driver ? driver:"none")+"\"");
+  return stream;
+}
+extern "C" bool SDL_UpdateTexture(SDL_Texture *texture,const SDL_Rect *rect,const void *pixels,int pitch) {
+#ifdef FREEJ_TEST_WRAP
+  const auto ok=__real_SDL_UpdateTexture(texture,rect,pixels,pitch);
+#else
+  const auto ok=reinterpret_cast<bool (*)(SDL_Texture *,const SDL_Rect *,const void *,int)>(dlsym(RTLD_NEXT,"SDL_UpdateTexture"))(texture,rect,pixels,pitch);
+#endif
+  const auto *path=std::getenv("FREEJ_TEST_SCREEN_TEXTURE");
+  if (ok && path && !rect && !picture_uploaded && std::getenv("FREEJ_TEST_SCREEN_WIDTH") &&
+      pitch==std::atoi(std::getenv("FREEJ_TEST_SCREEN_WIDTH"))*4) {
+    const auto *height=std::getenv("FREEJ_TEST_SCREEN_HEIGHT"); if (!height) _exit(136);
+    auto *file=std::fopen(path,"wb"); if (!file) _exit(137);
+    const auto size=std::size_t(pitch)*std::atoi(height);
+    if (std::fwrite(pixels,1,size,file)!=size || std::fclose(file)) _exit(138);
+    picture_uploaded=true; screen_trace("picture_upload");
+  }
+  return ok;
+}
+extern "C" bool SDL_RenderPresent(SDL_Renderer *renderer) {
+#ifdef FREEJ_TEST_WRAP
+  const auto ok=__real_SDL_RenderPresent(renderer);
+#else
+  const auto ok=reinterpret_cast<bool (*)(SDL_Renderer *)>(dlsym(RTLD_NEXT,"SDL_RenderPresent"))(renderer);
+#endif
+  static bool presented=false;
+  if (ok && picture_uploaded && !presented) {
+    presented=true; screen_trace("presentation"); preparation_notice('V');
+    if (std::getenv("FREEJ_TEST_SCREEN_PRESENT_RELEASE")) screen_release("FREEJ_TEST_SCREEN_PRESENT_RELEASE");
+  }
+  return ok;
+}
+extern "C" SDL_Window *SDL_CreateWindow(const char *title,int width,int height,SDL_WindowFlags flags) {
+#ifdef FREEJ_TEST_WRAP
+  auto *window=__real_SDL_CreateWindow(title,width,height,flags);
+#else
+  auto *window=reinterpret_cast<SDL_Window *(*)(const char *,int,int,SDL_WindowFlags)>(dlsym(RTLD_NEXT,"SDL_CreateWindow"))(title,width,height,flags);
+#endif
+  if (window) { window_created=true; screen_trace("window"); preparation_notice('W'); }
+  return window;
+}
 extern "C" int avformat_find_stream_info(AVFormatContext *input,AVDictionary **options) {
+  struct ProbeScope { ProbeScope() { ++probe_depth; } ~ProbeScope() { --probe_depth; } } probe_scope;
   static bool held=false;
   const auto *notify=std::getenv("FREEJ_TEST_STARTUP_NOTIFY");
   const auto *release=std::getenv("FREEJ_TEST_STARTUP_RELEASE");
@@ -26,8 +139,7 @@ extern "C" int avformat_find_stream_info(AVFormatContext *input,AVDictionary **o
     char byte='P'; ssize_t count;
     do { count=::write(std::atoi(notify),&byte,1); } while (count<0 && errno==EINTR);
     if (count!=1) _exit(121);
-    do { count=::read(std::atoi(release),&byte,1); } while (count<0 && errno==EINTR);
-    if (count!=1 || byte!='G') _exit(122);
+    screen_trace("pre_window_gate"); screen_release("FREEJ_TEST_STARTUP_RELEASE");
     if (std::getenv("FREEJ_TEST_STARTUP_FAIL")) return AVERROR(EIO);
   }
 #ifdef FREEJ_TEST_WRAP
@@ -42,6 +154,14 @@ extern "C" int avcodec_receive_frame(AVCodecContext *codec,AVFrame *frame) {
 #else
   const auto result=reinterpret_cast<int (*)(AVCodecContext *,AVFrame *)>(dlsym(RTLD_NEXT,"avcodec_receive_frame"))(codec,frame);
 #endif
+  static unsigned preparation_units=0;
+  const auto *limit=std::getenv("FREEJ_TEST_SCREEN_FRAME_LIMIT");
+  if (result==0 && !probe_depth && codec->codec_type==AVMEDIA_TYPE_VIDEO && window_created && preparation_units<(limit ? unsigned(std::atoi(limit)):1u) &&
+      std::getenv("FREEJ_TEST_PREPARATION_NOTIFY")) {
+    ++preparation_units;
+    screen_trace("decoded_unit_gate",",\"returned_frames\":"+std::to_string(preparation_units));
+    preparation_notice('D'); screen_release("FREEJ_TEST_PREPARATION_RELEASE");
+  }
   const auto *selected=std::getenv("FREEJ_TEST_WORK_KIND");
   const auto *profile=freej_edit::PlayProfile::active;
   static unsigned held=0;

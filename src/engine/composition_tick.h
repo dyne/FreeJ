@@ -38,6 +38,7 @@ struct Preparation {
   std::stop_token stop;
   std::chrono::steady_clock::time_point deadline;
   std::function<bool()> interrupted;
+  std::function<bool()> stalled;
   bool cancelled() const;
   void checkpoint() const;
 };
@@ -89,6 +90,8 @@ struct CompositionOptions {
   std::int64_t replay_limit=100000;
   std::function<bool()> interrupted;
   std::function<CompositionRequest(std::int64_t,const CompositionRequest &)> request_at;
+  // Interactive screen preparation only. Other consumers retain a fixed budget.
+  bool stall_watchdog=false;
 };
 
 // Resolve every control before preparing anything,
@@ -116,7 +119,8 @@ private:
   std::atomic<std::uint64_t> cancellation_generation_{0};
 };
 
-FrameLease compose_software(const CompositionView &, const std::vector<Contribution> &);
+FrameLease compose_software(const CompositionView &, const std::vector<Contribution> &,
+                            const std::function<void()> &checkpoint={});
 // Presentation is separate from evaluation. All screens consume the same
 // completed lease; no source is advanced by presenting another screen.
 void present_composition(ViewPort &, const CompletedComposition &, std::size_t view);

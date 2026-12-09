@@ -1,5 +1,6 @@
 #include "mix.h"
 #include "play_profile.h"
+#include "play_progress.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -251,6 +252,9 @@ AudioWindow::AudioWindow(const Project &p):block_(p),stateful_(std::any_of(p.aud
 std::vector<float> AudioWindow::read(const std::string &name,std::int64_t first,std::int64_t end,
                                      const std::function<void()> &checkpoint) {
   const auto &p=block_.p_;
+  PlayProgress::Phase progress("preparing device/source audio window "+name);
+  progress.work("mixed samples",std::nullopt);
+  std::uint64_t mixed=0;
   const auto total=p.sample_at(p.finish);
   if (first<0 || end<first || total<end) bad("/audio","requested PCM outside sequence");
   std::vector<float> output;
@@ -275,6 +279,7 @@ std::vector<float> AudioWindow::read(const std::string &name,std::int64_t first,
       block_.allocated_=0;
       try {
         block_.tap(name,checkpoint);
+        mixed+=block_.end_-block_.first_; progress.update(mixed);
       } catch (...) {
         block_.end_=-1; // Interrupted partial envelopes cannot seed a retry.
         throw;

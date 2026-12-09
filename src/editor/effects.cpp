@@ -1,6 +1,7 @@
 #include "render.h"
 #include "limiter.h"
 #include "frei0r_evaluation.h"
+#include "play_progress.h"
 #include <config.h>
 #include <filter_instance.h>
 #include <frei0r_freej.h>
@@ -409,9 +410,12 @@ void process_effects(const std::vector<Effect> &effects,EffectInstances &instanc
     const auto time=effect.clock=="local" ? local_time:project_time;
     apply_parameters(effect,*instances[n],time);
     const Frei0rFrame input{frame.pixels.data(),frame.layout.width,frame.layout.height};
+    PlayProgress::Phase progress("processing effect "+effect.id);
+    progress.work("effects",1);
     auto pixels=instances[n]->process_frames_at(double(time.num)/time.den,&input,1);
     if(!pixels) throw Error("unavailable_capability","/effects/"+effect.id,"filter frame dispatch failed");
     std::copy(pixels,pixels+frame.pixels.size(),frame.pixels.begin());
+    progress.update(1);
   }
 }
 Effect load_mixer_effect(const Project &p,const Json &v,const std::string &f) {
