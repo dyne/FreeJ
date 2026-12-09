@@ -131,6 +131,55 @@ std::string visible_prefix(const std::string &text,std::size_t limit) {
 enum class ReviewControl { none, layout, note, approve, reload };
 enum class ApprovalControl { none, confirm, cancel };
 
+// Audio has an independent lifetime: failure to acquire the default output
+// must not prevent validation or video presentation. A successful stream stays
+// paused until the player has prepared and anchored its first picture.
+struct AudioOutput {
+  Handle<SDL_AudioStream,SDL_DestroyAudioStream> stream{nullptr,SDL_DestroyAudioStream};
+  bool initialized=false,failed_episode=false;
+
+  ~AudioOutput() {
+    stream.reset();
+    if (initialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+  }
+  void swap(AudioOutput &other) noexcept {
+    stream.swap(other.stream);
+    std::swap(initialized,other.initialized);
+    std::swap(failed_episode,other.failed_episode);
+  }
+  Handle<SDL_AudioStream,SDL_DestroyAudioStream> open(int channels,int rate) {
+    PlayProgress::Phase opening("opening audio output");
+    auto *profile=PlayProfile::active;
+    PlayTimer timer(profile ? &profile->device_open_ms : nullptr);
+    Handle<SDL_AudioStream,SDL_DestroyAudioStream> candidate{nullptr,SDL_DestroyAudioStream};
+    const char *operation="initialize audio output";
+    if (initialized || (initialized=SDL_InitSubSystem(SDL_INIT_AUDIO))) {
+      operation="open default audio output";
+      SDL_AudioSpec spec{SDL_AUDIO_F32,channels,rate};
+      candidate.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr));
+    }
+    if (candidate) {
+      failed_episode=false;
+    } else {
+      const std::string reason=SDL_GetError();
+      const auto *driver=SDL_GetCurrentAudioDriver();
+      if (!failed_episode) {
+        // One stdio call serializes this complete warning with progress lines.
+        std::fprintf(stderr,"FreeJ warning: cannot %s (%s; backend %s). Playing without sound. "
+            "Check the default audio device and SDL_AUDIO_DRIVER, then reload (R) to retry.\n",
+            operation,reason.c_str(),driver ? driver : "unavailable");
+        std::fflush(stderr);
+      }
+      failed_episode=true;
+      if (initialized && !stream) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        initialized=false;
+      }
+    }
+    return candidate;
+  }
+};
+
 struct ApprovalPrompt {
   std::string layout,revision;
   bool confirm_focused=true;
@@ -141,10 +190,10 @@ struct Devices {
   Handle<SDL_Window,SDL_DestroyWindow> window{nullptr,SDL_DestroyWindow};
   Handle<SDL_Renderer,SDL_DestroyRenderer> renderer{nullptr,SDL_DestroyRenderer};
   Handle<SDL_Texture,SDL_DestroyTexture> texture{nullptr,SDL_DestroyTexture};
-  Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
+  AudioOutput &output;
+  Handle<SDL_AudioStream,SDL_DestroyAudioStream> &audio;
   std::string name_line,sequence_line,source_line,title,review_status;
   bool named,switchable,proposal;
-  bool initialized_audio=false;
   bool hovered=false,paused=false;
   ReviewControl focused=ReviewControl::none,pressed=ReviewControl::none;
   bool show_returned_note=false;
@@ -156,8 +205,8 @@ struct Devices {
   int footer,min_width;
   SDL_FRect switch_button{},note_button{},approve_button{},reload_button{},save_button{},confirm_button{},cancel_button{};
 
-  Devices(const Project &p,const SequenceLayout &layout,bool proposed)
-    :named(!layout.id.empty()),switchable(p.layouts.size()>1),proposal(proposed),footer((named ? 72 : 40)+(proposal ? 24 : 0)),
+  Devices(const Project &p,const SequenceLayout &layout,bool proposed,AudioOutput &audio_output)
+    :output(audio_output),audio(output.stream),named(!layout.id.empty()),switchable(p.layouts.size()>1),proposal(proposed),footer((named ? 72 : 40)+(proposal ? 24 : 0)),
       min_width(switchable ? 460 : named ? 360 : 190) {
     SDL_Rect desktop{};
     check(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&desktop),"get desktop dimensions");
@@ -168,15 +217,6 @@ struct Devices {
     if (named) set_note_window_minimum(false);
     renderer.reset(SDL_CreateRenderer(window.get(),nullptr));
     check(bool(renderer),"create renderer");
-    if (p.audio_channels) {
-      SDL_AudioSpec spec{SDL_AUDIO_F32,p.audio_channels,p.sample_rate};
-      audio.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr));
-      check(bool(audio),"open audio playback device");
-    }
-  }
-  ~Devices() {
-    audio.reset();
-    if (initialized_audio) SDL_QuitSubSystem(SDL_INIT_AUDIO);
   }
   void set_note_window_minimum(bool editing) {
     const auto min_w=editing ? std::max(min_width,240) : (named ? min_width : 0);
@@ -450,7 +490,8 @@ struct Devices {
 class Player {
 public:
   Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
-    :p_(std::make_unique<Project>(std::move(p))),devices_(devices),mix_(std::make_unique<AudioWindow>(*p_)),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {
+    :p_(std::make_unique<Project>(std::move(p))),devices_(devices),
+      mix_(devices.audio ? std::make_unique<AudioWindow>(*p_) : nullptr),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {
       if (auto *profile=PlayProfile::active) profile->retained_indexes=p_->video_indexes.size();
     }
 
@@ -548,8 +589,17 @@ private:
       // fail; the loaded composition, readers and PCM then remain usable.
       if (devices_.audio) check(SDL_PauseAudioStreamDevice(devices_.audio.get()),"suspend reload audio");
       const auto position=current_->request.begin;
+      // Staged output owns its own SDL subsystem reference and warning state.
+      // Invalid candidates can destroy it without touching the active episode,
+      // device or queued clock. Publish those states only with the project.
+      AudioOutput output;
+      output.failed_episode=devices_.output.failed_episode;
+      const PrepareAudioOutput prepare_audio=[&](int channels,int rate) {
+        if (channels==p_->audio_channels && rate==p_->sample_rate && devices_.audio) return;
+        output.stream=output.open(channels,rate);
+      };
       auto project=std::make_unique<Project>(load_project(p_->project_path,
-          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true,&p_->video_indexes));
+          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true,&p_->video_indexes,prepare_audio));
       if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
       auto selected=project->default_layout;
       const auto &id=p_->layouts[layout_].id;
@@ -570,14 +620,22 @@ private:
       }
       bool pause=paused_ || clamped;
       if (stop && *stop<=frame) { pause=true; stop.reset(); }
-      auto mix=std::make_unique<AudioWindow>(*project);
+      const bool change_audio=project->audio_channels!=p_->audio_channels || project->sample_rate!=p_->sample_rate ||
+          (!devices_.audio && project->audio_channels);
+      auto *audio=change_audio ? output.stream.get() : devices_.audio.get();
+      auto mix=audio ? std::make_unique<AudioWindow>(*project) : nullptr;
       auto clock=picture_clock(*project,selected);
       PlayProgress::Phase prepare_picture("preparing reload picture");
       auto picture=clock->evaluate(project->request(frame,epoch_+1));
       const auto first=picture->request.first_sample;
       const auto limit=stop ? project->request(*stop).first_sample : project->sample_at(project->finish);
       const auto end=std::min(limit,first+project->sample_rate/4);
-      auto pcm=mix->read("master",first,end);
+      std::vector<float> pcm;
+      if (audio && !pause) {
+        pcm=mix->read("master",first,end);
+        if (auto *profile=PlayProfile::active) profile->device_mix_samples+=end-first;
+        if (change_audio) check(SDL_PutAudioStreamData(audio,pcm.data(),int(pcm.size()*sizeof(float))),"prepare reload PCM");
+      }
       // Validate opened inputs after preparing both outputs, before any swap.
       for (const auto &clip:project->clips) if (clip.source.review_input) clip.source.review_input->verify();
       for (const auto &layout:project->layouts) if (layout.scene)
@@ -586,24 +644,13 @@ private:
       Handle<SDL_Texture,SDL_DestroyTexture> texture{SDL_CreateTexture(devices_.renderer.get(),
           SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,image.layout.width,image.layout.height),SDL_DestroyTexture};
       check(texture && SDL_UpdateTexture(texture.get(),nullptr,image.pixels.data(),image.layout.stride_bytes),"prepare reload picture");
-      const bool change_audio=project->audio_channels!=p_->audio_channels || project->sample_rate!=p_->sample_rate;
-      Handle<SDL_AudioStream,SDL_DestroyAudioStream> audio{nullptr,SDL_DestroyAudioStream};
-      if (change_audio && project->audio_channels) {
-        if (!SDL_WasInit(SDL_INIT_AUDIO)) {
-          check(SDL_InitSubSystem(SDL_INIT_AUDIO),"initialize reload audio");
-          devices_.initialized_audio=true;
-        }
-        SDL_AudioSpec spec{SDL_AUDIO_F32,project->audio_channels,project->sample_rate};
-        audio.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr));
-        check(bool(audio),"prepare reload audio device");
-      }
       reset_audio();
       // These nonthrowing swaps publish the same candidate to picture, PCM,
       // and note/approval identity. Locals destroy old readers before Project.
       p_.swap(project); mix_.swap(mix); clock_.swap(clock); current_.swap(picture);
       if (auto *profile=PlayProfile::active) profile->retained_indexes=p_->video_indexes.size();
       devices_.texture.swap(texture);
-      if (change_audio) devices_.audio.swap(audio);
+      if (change_audio) devices_.output.swap(output);
       committed=true;
       layout_=selected; stop_=stop; paused_=pause; ended_=clamped; ++epoch_;
       origin_=submitted_=first;
@@ -616,7 +663,8 @@ private:
       devices_.set_note_window_minimum(false);
       reload_status_="Reloaded revision "+p_->document.at("revision").dump()+(clamped ? " | Clamped to end" : "");
       if (!paused_ && devices_.audio) {
-        check(SDL_PutAudioStreamData(devices_.audio.get(),pcm.data(),int(pcm.size()*sizeof(float))),"queue reload PCM");
+        if (!change_audio) check(SDL_PutAudioStreamData(devices_.audio.get(),pcm.data(),int(pcm.size()*sizeof(float))),"queue reload PCM");
+        if (auto *profile=PlayProfile::active) profile->device_queue_samples+=end-first;
         submitted_=end;
         if (end==limit) check(SDL_FlushAudioStream(devices_.audio.get()),"flush reload PCM");
       }
@@ -848,20 +896,24 @@ private:
       profile->mix_ready=true;
       return tap;
     }();
+    if (auto *profile=PlayProfile::active) profile->device_mix_samples+=end-submitted_;
     const auto bytes=(end-submitted_)*p_->audio_channels*sizeof(float);
     PlayProgress::Phase queuing("queuing device audio");
     queuing.work("queued samples",end-submitted_);
     check(SDL_PutAudioStreamData(audio,pcm.data(),int(bytes)),"queue timeline PCM");
+    if (auto *profile=PlayProfile::active) profile->device_queue_samples+=end-submitted_;
     queuing.update(end-submitted_);
     submitted_=end;
     if (submitted_==limit) check(SDL_FlushAudioStream(audio),"flush final audio samples");
   }
   std::int64_t played() const {
     if (auto *audio=devices_.audio.get()) {
+      if (auto *profile=PlayProfile::active) ++profile->device_clock_reads;
       int bytes=SDL_GetAudioStreamQueued(audio);
       check(bytes>=0,"read playback clock");
       return submitted_-bytes/(p_->audio_channels*int(sizeof(float)));
     }
+    if (auto *profile=PlayProfile::active) ++profile->monotonic_clock_reads;
     return origin_+std::int64_t(std::chrono::duration<double>(Clock::now()-anchored_).count()*p_->sample_rate);
   }
   void switch_layout() {
@@ -942,14 +994,18 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
   PlayProfile profile(timings,entered);
   PlayProgress progress(proposal ? "preparing proposal" : "loading project");
+  AudioOutput output;
+  const PrepareAudioOutput prepare_audio=[&](int channels,int rate) { output.stream=output.open(channels,rate); };
   auto p=[&] {
     PlayProgress::Phase loading(proposal ? "preparing proposal" : "loading project");
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
     if (proposal) {
       const auto predicted=patch_project(argv[2],*proposal,true);
-      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),ProjectLoadMode::read_only,true);
+      // Proposal construction validates the patch and its base before exposing
+      // a candidate format; negotiate as soon as that validated candidate exists.
+      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),ProjectLoadMode::read_only,true,nullptr,prepare_audio);
     }
-    return load_project(argv[2],ProjectLoadMode::regular,true);
+    return load_project(argv[2],ProjectLoadMode::regular,true,nullptr,prepare_audio);
   }();
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
@@ -991,13 +1047,13 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
   }
   PlayProgress::Phase opening("opening output");
   PlayTimer device_timer(timings ? &profile.device_open_ms : nullptr);
-  auto flags=SDL_INIT_VIDEO|(p.audio_channels ? SDL_INIT_AUDIO : 0u);
+  auto flags=SDL_INIT_VIDEO;
   check(SDL_InitSubSystem(flags),"initialize preview devices");
   struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
   if (timings) std::fprintf(stderr,"play_device video_driver=%s audio_driver=%s\n",
       SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
       SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
-  Devices devices(p,p.layouts[selected],proposal.has_value());
+  Devices devices(p,p.layouts[selected],proposal.has_value(),output);
   device_timer.finish();
   opening.finish();
   if (returned) {

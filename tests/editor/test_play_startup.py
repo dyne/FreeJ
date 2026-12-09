@@ -1,4 +1,4 @@
-"""Observe successful presentation and retain reproducible output-device failures."""
+"""Observe successful presentation and preserve fatal video setup errors."""
 import argparse
 import hashlib
 import json
@@ -109,10 +109,10 @@ def exercise(cli, work):
                 if not cache_usable:
                     assert cache.is_file()
                     continue
+                # Missing audio is now successful silent playback, exercised
+                # with exact pictures and backend observations by audio-output.
                 for failure, changes in (
-                    ("unavailable-backend", {"SDL_AUDIO_DRIVER": "freej-unavailable-audio"}),
-                    ("unopenable-device", {"SDL_AUDIO_DISK_OUTPUT_FILE": str(work / "absent/output.raw")}),
-                    ("unavailable-video", {"SDL_VIDEO_DRIVER": "freej-unavailable-video"})):
+                    ("unavailable-video", {"SDL_VIDEO_DRIVER": "freej-unavailable-video"}),):
                     result = subprocess.run(command, env=dict(env, **changes), capture_output=True, timeout=15)
                     stem = work / f"{verb}-{failure}"
                     stem.with_suffix(".stdout").write_bytes(result.stdout)
@@ -121,14 +121,13 @@ def exercise(cli, work):
                     assert result.returncode == 2 and not value["ok"], (failure, value)
                     assert value["error"]["code"] == "playback_error", value
                     message = value["error"]["message"]
-                    expected = "open audio playback device" if failure == "unopenable-device" else "initialize preview devices"
-                    assert expected in message, (failure, message)
+                    assert "initialize preview devices" in message, (failure, message)
                     assert not counters(result.stderr.decode(), "first_picture_ms=")
                     rows.append(dict(command=command, overrides=changes, exit=result.returncode, error=value))
         finally:
             display.x.XCloseDisplay(display.ptr)
     (work / "observations.json").write_text(json.dumps(rows, indent=2) + "\n")
-    print("PASS startup: both routes with usable/unusable stores, successful-present snapshots, pixel observations, reload, failed reload; six device failures")
+    print("PASS startup: both routes with usable/unusable stores, successful-present snapshots, pixel observations, reload, failed reload; two fatal video failures")
 
 
 if __name__ == "__main__":

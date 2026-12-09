@@ -82,11 +82,11 @@ Json read_project_document(const std::filesystem::path &path) {
   return is_yaml_project(path) ? parse_project_yaml(text) : Json::parse(text);
 }
 static Project resolve_project(Json document,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,
-    const VideoIndexes *retained_indexes) {
+    const VideoIndexes *retained_indexes,const PrepareAudioOutput &prepare_audio={}) {
   Project p; p.document=std::move(document);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
-    return load_sequence(std::move(p.document),path,mode,watch_inputs,retained_indexes);
+    return load_sequence(std::move(p.document),path,mode,watch_inputs,retained_indexes,prepare_audio);
   p.project_path=std::filesystem::canonical(path);
   const auto &doc=p.document;
   object(doc,"",{"format","version","id","revision","assets","tracks","clips","canvas","cadence","audio"});
@@ -159,8 +159,9 @@ static Project resolve_project(Json document,const std::filesystem::path &path,P
   return p;
 }
 
-Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,const VideoIndexes *retained_indexes) {
-  return resolve_project(read_project_document(path),path,mode,watch_inputs,retained_indexes);
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,const VideoIndexes *retained_indexes,
+    const PrepareAudioOutput &prepare_audio) {
+  return resolve_project(read_project_document(path),path,mode,watch_inputs,retained_indexes,prepare_audio);
 }
 
 Project movie_project(const std::filesystem::path &path,Rational cadence) {

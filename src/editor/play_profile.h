@@ -64,6 +64,7 @@ struct PlayProfile {
   std::uint64_t index_disk_hits=0,index_cache_misses=0,index_builds=0,index_publications=0,index_publication_failures=0;
   std::uint64_t index_memory_hits=0,retained_indexes=0;
   std::uint64_t tap_request_bytes=0;
+  std::uint64_t device_mix_samples=0,device_queue_samples=0,device_clock_reads=0,monotonic_clock_reads=0;
   std::uint64_t mix_peak_bytes=0,decode_block_peak_bytes=0,source_window_peak_bytes=0,reader_cache_peak_bytes=0;
   std::uint64_t caption_rasterizations=0,caption_raster_peak_bytes=0;
   bool mix_attempted=false,mix_ready=false;
@@ -77,14 +78,17 @@ struct PlayProfile {
         "first_mix_ms=%.3f tap_request_bytes=%llu mix_peak_bytes=%llu decode_block_peak_bytes=%llu "
         "source_window_peak_bytes=%llu reader_cache_peak_bytes=%llu "
         "caption_rasterizations=%llu caption_raster_peak_bytes=%llu probe_ms=%.3f device_open_ms=%.3f "
-        "command_entry_monotonic_ms=%.3f command_elapsed_ms=%.3f\n",load_ms,hash_ms,(unsigned long long)hash_bytes,
+        "command_entry_monotonic_ms=%.3f command_elapsed_ms=%.3f "
+        "device_mix_samples=%llu device_queue_samples=%llu device_clock_reads=%llu monotonic_clock_reads=%llu\n",load_ms,hash_ms,(unsigned long long)hash_bytes,
         index_ms,(unsigned long long)index_frames,audio_ms,(unsigned long long)audio_samples,
         (unsigned long long)pcm_bytes,picture_ms,(unsigned long long)picture_frames,
         int(mix_attempted),int(mix_ready),first_mix_ms,(unsigned long long)tap_request_bytes,
         (unsigned long long)mix_peak_bytes,(unsigned long long)decode_block_peak_bytes,
         (unsigned long long)source_window_peak_bytes,(unsigned long long)reader_cache_peak_bytes,
         (unsigned long long)caption_rasterizations,(unsigned long long)caption_raster_peak_bytes,probe_ms,device_open_ms,
-        ms(Clock::time_point{},entered),ms(entered,Clock::now()));
+        ms(Clock::time_point{},entered),ms(entered,Clock::now()),
+        (unsigned long long)device_mix_samples,(unsigned long long)device_queue_samples,
+        (unsigned long long)device_clock_reads,(unsigned long long)monotonic_clock_reads);
   }
 };
 

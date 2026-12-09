@@ -151,12 +151,12 @@ def exercise(cli, barrier, route, work, display, name, spelling, kind, json_outp
         os.close(nw); os.close(rr); os.close(capture.writer)
         try:
             if kind == 'historical':
-                # This spelling is observed as supplied. Native-backend failure
-                # is retained; no other audio hint silently selects dummy.
+                # This spelling is observed as supplied. A native-backend
+                # failure now warns and plays silently; no hint selects dummy.
                 deadline = time.monotonic() + 10
                 while b'V'[0] not in pending and process.poll() is None and time.monotonic() < deadline: pump()
                 if process.poll() is not None:
-                    expected_exit = 2
+                    raise AssertionError((label, process.returncode, capture.data.decode(), stdout_path.read_text()))
                 elif b'V'[0] not in pending:
                     killed = True; process.kill(); process.wait(timeout=3)
                     expected_exit = process.returncode
@@ -195,8 +195,10 @@ def exercise(cli, barrier, route, work, display, name, spelling, kind, json_outp
             if expected_exit == 0:
                 trace_rows = rows()
                 audio_open = [row for row in trace_rows if row['event'] == 'audio_open']
-                assert audio_open and audio_open[-1]['opened'], trace_rows
-                if spelling == 'SDL_AUDIO_DRIVER': assert audio_open[-1]['driver'] == 'dummy', trace_rows
+                if spelling == 'SDL_AUDIO_DRIVER':
+                    assert audio_open and audio_open[-1]['opened'] and audio_open[-1]['driver'] == 'dummy', trace_rows
+                elif not audio_open or not audio_open[-1]['opened']:
+                    assert capture.data.decode().count('FreeJ warning:') == 1, capture.data.decode()
                 assert (case / 'first-picture.argb').read_bytes() == expected_argb
                 window = next((window for window in display.windows() if display.window_title(window) == 'FreeJ'), None)
                 assert window, trace_rows
@@ -235,10 +237,6 @@ def exercise(cli, barrier, route, work, display, name, spelling, kind, json_outp
         assert 'configured budget 5000ms' in text and 'stream 0' in text and 'quantum.mkv' in text
         assert 'first picture presented' not in text and 'preparation settled ' in text
         assert observations['settled'] - observations['release_events'][-1] < 1
-    elif expected_exit == 2:
-        report = parse_report(raw, json_output)
-        assert report['error']['code'] == 'playback_error' and report['error']['field'] == '/play', report
-        assert 'initialize preview devices' in report['error']['message'] or 'open audio playback device' in report['error']['message']
     elif expected_exit == 0:
         assert raw == '' and text.count('Startup: first picture presented') == 1
         assert not any(row['event'] == 'decoded_unit_gate' for row in trace_rows) if kind == 'historical' else True

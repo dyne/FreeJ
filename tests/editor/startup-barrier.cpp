@@ -10,6 +10,7 @@
 #include <ctime>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 #include "editor/play_profile.h"
 extern "C" {
 #include <libavformat/avformat.h>
@@ -22,6 +23,8 @@ extern "C" int __real_avcodec_receive_frame(AVCodecContext *,AVFrame *);
 extern "C" void __real_av_sha_update(AVSHA *,const std::uint8_t *,std::size_t);
 extern "C" SDL_Window *__real_SDL_CreateWindow(const char *,int,int,SDL_WindowFlags);
 extern "C" bool __real_SDL_InitSubSystem(SDL_InitFlags);
+extern "C" void __real_SDL_QuitSubSystem(SDL_InitFlags);
+extern "C" void __real_SDL_DestroyAudioStream(SDL_AudioStream *);
 extern "C" SDL_AudioStream *__real_SDL_OpenAudioDeviceStream(SDL_AudioDeviceID,const SDL_AudioSpec *,SDL_AudioStreamCallback,void *);
 extern "C" bool __real_SDL_UpdateTexture(SDL_Texture *,const SDL_Rect *,const void *,int);
 extern "C" bool __real_SDL_RenderPresent(SDL_Renderer *);
@@ -30,6 +33,8 @@ extern "C" bool __real_SDL_RenderPresent(SDL_Renderer *);
 #define av_sha_update __wrap_av_sha_update
 #define SDL_CreateWindow __wrap_SDL_CreateWindow
 #define SDL_InitSubSystem __wrap_SDL_InitSubSystem
+#define SDL_QuitSubSystem __wrap_SDL_QuitSubSystem
+#define SDL_DestroyAudioStream __wrap_SDL_DestroyAudioStream
 #define SDL_OpenAudioDeviceStream __wrap_SDL_OpenAudioDeviceStream
 #define SDL_UpdateTexture __wrap_SDL_UpdateTexture
 #define SDL_RenderPresent __wrap_SDL_RenderPresent
@@ -38,6 +43,7 @@ namespace {
 std::atomic<bool> window_created{false};
 std::atomic<bool> picture_uploaded{false};
 thread_local unsigned probe_depth=0;
+std::uint32_t transport_pixel=0;
 void screen_trace(const char *event,const std::string &fields={}) {
   const auto *path=std::getenv("FREEJ_TEST_SCREEN_TRACE");
   if (!path) return;
@@ -90,12 +96,29 @@ extern "C" SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID device,c
   screen_trace("audio_open",std::string(",\"opened\":")+(stream ? "true":"false")+",\"driver\":\""+(driver ? driver:"none")+"\"");
   return stream;
 }
+extern "C" void SDL_DestroyAudioStream(SDL_AudioStream *stream) {
+#ifdef FREEJ_TEST_WRAP
+  __real_SDL_DestroyAudioStream(stream);
+#else
+  reinterpret_cast<void (*)(SDL_AudioStream *)>(dlsym(RTLD_NEXT,"SDL_DestroyAudioStream"))(stream);
+#endif
+  if (stream) screen_trace("audio_destroy");
+}
+extern "C" void SDL_QuitSubSystem(SDL_InitFlags flags) {
+#ifdef FREEJ_TEST_WRAP
+  __real_SDL_QuitSubSystem(flags);
+#else
+  reinterpret_cast<void (*)(SDL_InitFlags)>(dlsym(RTLD_NEXT,"SDL_QuitSubSystem"))(flags);
+#endif
+  if (flags&SDL_INIT_AUDIO) screen_trace("audio_quit");
+}
 extern "C" bool SDL_UpdateTexture(SDL_Texture *texture,const SDL_Rect *rect,const void *pixels,int pitch) {
 #ifdef FREEJ_TEST_WRAP
   const auto ok=__real_SDL_UpdateTexture(texture,rect,pixels,pitch);
 #else
   const auto ok=reinterpret_cast<bool (*)(SDL_Texture *,const SDL_Rect *,const void *,int)>(dlsym(RTLD_NEXT,"SDL_UpdateTexture"))(texture,rect,pixels,pitch);
 #endif
+  if (ok && !rect && std::getenv("FREEJ_TEST_TRANSPORT_TRACE")) transport_pixel=*static_cast<const std::uint32_t *>(pixels);
   const auto *path=std::getenv("FREEJ_TEST_SCREEN_TEXTURE");
   if (ok && path && !rect && !picture_uploaded && std::getenv("FREEJ_TEST_SCREEN_WIDTH") &&
       pitch==std::atoi(std::getenv("FREEJ_TEST_SCREEN_WIDTH"))*4) {
@@ -113,6 +136,13 @@ extern "C" bool SDL_RenderPresent(SDL_Renderer *renderer) {
 #else
   const auto ok=reinterpret_cast<bool (*)(SDL_Renderer *)>(dlsym(RTLD_NEXT,"SDL_RenderPresent"))(renderer);
 #endif
+  if (ok && std::getenv("FREEJ_TEST_TRANSPORT_TRACE")) {
+    struct stat status{};
+    const auto *pcm=std::getenv("SDL_AUDIO_DISK_OUTPUT_FILE");
+    const auto bytes=pcm && ::stat(pcm,&status)==0 ? status.st_size : -1;
+    screen_trace("transport_present",",\"red\":"+std::to_string((transport_pixel>>16)&255)+
+        ",\"pcm_bytes\":"+std::to_string(bytes));
+  }
   static bool presented=false;
   if (ok && picture_uploaded && !presented) {
     presented=true; screen_trace("presentation"); preparation_notice('V');
@@ -130,6 +160,7 @@ extern "C" SDL_Window *SDL_CreateWindow(const char *title,int width,int height,S
   return window;
 }
 extern "C" int avformat_find_stream_info(AVFormatContext *input,AVDictionary **options) {
+  screen_trace("media_probe");
   struct ProbeScope { ProbeScope() { ++probe_depth; } ~ProbeScope() { --probe_depth; } } probe_scope;
   static bool held=false;
   const auto *notify=std::getenv("FREEJ_TEST_STARTUP_NOTIFY");

@@ -53,6 +53,16 @@ def clock(seconds):
     return f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}"
 
 
+def capture_origin_hint(title, frames, start, rate=48000):
+    # Disk output records physical-device silence during early negotiation and
+    # loading, even while the app stream is paused. Locate the capture origin
+    # from an observed picture, then independently verify the PCM marker.
+    text = title.split("Sequence ")[1].split(" |")[0]
+    hh, mm, ss = text.split(":")
+    timeline = int(hh)*3600 + int(mm)*60 + float(ss)
+    return round(frames-(timeline-start)*rate)
+
+
 def label(seconds):
     source = "No video clip" if seconds < 5 else f"Slide source {clock(5762 + seconds - 5)}.000"
     return f"Portrait | Sequence {clock(seconds)}.000 | {source} | Paused"
@@ -182,10 +192,11 @@ def sustained(cli, fixture, work, display, name):
     raw = array("f", pcm.read_bytes())
     assert raw[::2] == raw[1::2]
     samples = raw[::2]
-    marker = next(i for i in range(42000, min(len(samples)-6, 63000))
+    hint = capture_origin_hint(*observed[0], start)
+    marker = next(i for i in range(max(0,hint+48000-12000), min(len(samples)-6,hint+48000+12000))
                   if samples[i] == 0.75 and samples[i+6] == 0)
     origin = marker - 48000
-    assert len(src) == 84800 and 0 <= origin < 12000
+    assert len(src) == 84800 and origin >= 0 and abs(origin-hint) < 12000
     assert len(samples) >= origin + 6*len(src)
     for i, current in enumerate(src):
         following = src[min(i+1, len(src)-1)]
@@ -198,7 +209,7 @@ def sustained(cli, fixture, work, display, name):
         timeline = int(hh)*3600 + int(mm)*60 + float(ss)
         assert abs((count-origin)/48000 - (timeline-start)) < 0.15, (title, count, origin)
     return {"command": command, "cwd": str(work), "exit": 0, "observed_device_frames": observed,
-            "device_origin_sample": origin, "compared_sample_frames": 6*len(src),
+            "device_origin_sample": origin, "picture_origin_hint": hint, "compared_sample_frames": 6*len(src),
             "last_label": "00:30:02.560 | Slide source 02:05:59.560 | End"}
 
 
@@ -258,6 +269,7 @@ def dialogue_playback(cli, fixture, work, display, name):
             command, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT) as player:
         try:
             win = await_title(display, player, "Landscape | Sequence 00:29:53.", timeout=20)
+            hint = capture_origin_hint(display.window_title(win),pcm.stat().st_size//8,start,RATE)
             key(display, win, ord("l"))
             await_title(display, player, "Portrait | Sequence 00:29:54.", timeout=10)
             await_title(display, player, "00:30:02.560 | Slide source 02:05:59.560 | End", timeout=20)
@@ -269,14 +281,14 @@ def dialogue_playback(cli, fixture, work, display, name):
     captured = array("f", pcm.read_bytes())
     assert captured[::2] == captured[1::2]
     heard = captured[::2]
-    marker = next(i for i in range(47000, 64000)
+    marker = next(i for i in range(max(0,hint+RATE-12000),min(len(heard)-6,hint+RATE+12000))
                   if abs(heard[i]-.79) < 1e-6 and heard[i+6] == 0 and
                   abs(heard[i-1]-expected[47999]) < 1e-6)
     origin = marker - RATE
-    assert 0 <= origin < 12000 and len(heard) >= origin+len(expected)
+    assert origin >= 0 and abs(origin-hint) < 12000 and len(heard) >= origin+len(expected)
     worst = max(abs(a-b) for a,b in zip(heard[origin:origin+len(expected)],expected))
     assert worst < 2e-6, (origin, worst)
-    return {"command":command,"reference_command":oracle,"decode_command":decode,"device_origin_sample":origin,
+    return {"command":command,"reference_command":oracle,"decode_command":decode,"device_origin_sample":origin,"picture_origin_hint":hint,
             "sequence_samples":validated["output_sample_count"],"sequence_frames":validated["output_frame_count"],
             "continuous_reference_input_samples":149*12*RATE+len(last),"compared_tail_frames":len(expected),
             "worst_absolute_error":worst,"peak":max(map(abs,expected)),"layout_switch":"Landscape to Portrait"}

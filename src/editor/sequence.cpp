@@ -768,7 +768,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
 }
 
 Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,
-    const VideoIndexes *retained_indexes) {
+    const VideoIndexes *retained_indexes,const PrepareAudioOutput &prepare_audio) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
       {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues","transitions","composites","master_effects"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
@@ -800,6 +800,27 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   fields(d.at("audio"),"/audio",{"sample_rate","channels"},{"master_gain"});
   p.sample_rate=num(d.at("audio").at("sample_rate"),"/audio/sample_rate",8000,192000);
   const int channels=num(d.at("audio").at("channels"),"/audio/channels",1,8);
+  // Only identify whether a clip requests an audio track here. The normal
+  // validation below retains its ordering and rejects malformed/media inputs.
+  // Merely declaring an unused audio track does not require an output device.
+  if (prepare_audio) {
+    const auto *tracks=std::get_if<Json::Array>(&d.at("tracks").value);
+    const auto *clips=std::get_if<Json::Array>(&d.at("clips").value);
+    std::set<std::string> requested_tracks;
+    if (tracks && clips) for (const auto &track:*tracks) {
+      if (!track.has("id") || !track.has("kind")) continue;
+      const auto *kind=std::get_if<std::string>(&track.at("kind").value);
+      const auto *id=std::get_if<std::string>(&track.at("id").value);
+      if (!kind || *kind!="audio" || !id) continue;
+      requested_tracks.insert(*id);
+    }
+    bool needed=false;
+    if (clips) for (const auto &clip:*clips) if (clip.has("track")) {
+      const auto *name=std::get_if<std::string>(&clip.at("track").value);
+      if (name && requested_tracks.count(*name)) needed=true;
+    }
+    if (needed) prepare_audio(channels,p.sample_rate);
+  }
   std::map<std::string,MediaInfo> assets;
   std::map<std::string,std::pair<std::string,std::size_t>> tracks;
   const auto &aa=array(d.at("assets"),"/assets");
