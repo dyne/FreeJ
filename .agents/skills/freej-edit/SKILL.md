@@ -1,6 +1,6 @@
 ---
 name: freej-edit
-description: Edit FreeJ sequences and live shows with VectorLayer, frei0r generators, filters and mixers, animated and audio-reactive controls, timeline review and verified delivery.
+description: Edit FreeJ sequences and live shows with VectorLayer, choreography, keyframes, frei0r effects, audio-reactive controls, timeline review and verified delivery.
 ---
 
 # Edit with FreeJ
@@ -50,6 +50,8 @@ sequence by hand, use the [three-second interview project](references/timeline.m
   dialogue routing, patch proposals and inverse recovery.
 - [Filter placement and automation](references/automation.md): clip versus
   finished picture, titles, keyframes, captions and soundtrack reactions.
+- [Choreography](references/choreography.md) covers motion direction, eased
+  entrances, staggered accents, reduced motion and saved keyframes.
 - [Layers and frei0r controls](references/layers.md): draw with VectorLayer,
   add generators, filter or mix layers, and drive parameters from time or sound.
 - [JavaScript host and Python helpers](references/scripting.md): live faders,

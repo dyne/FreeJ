@@ -2,8 +2,8 @@
 
 Prefer `VectorLayer` for live and saved drawing in Cairo-enabled builds.
 Use its atomic redraw and cue APIs when the selected build exposes them.
-Use `GeometryLayer` for existing geometry cues, distance-based paths or
-when the build lacks the VectorLayer operation the drawing needs.
+Use `GeometryLayer` for existing geometry cues or when the build lacks the
+VectorLayer operation the drawing needs.
 
 ## Draw curves and contours with VectorLayer
 
@@ -43,6 +43,21 @@ retains its pixels, so repaint a known background when redrawing and give
 the engine a tick to publish the update before sampling it. See the
 [two-layer show](layers.md#run-a-two-layer-show).
 
+## Reveal a stroke by distance
+
+On builds with `VectorLayer.path()`, create a path once with `moveTo()`,
+`lineTo()`, `bezierCurveTo()` and `closePath()`. `path.length()` reports its
+measured pixel length. Pass progress from 0 to 1 as `end` to
+`layer.stroke(path, {end, color})` and use `path.pointAt(end)` for a moving
+tip. Advance progress linearly for a constant-speed trace or ease it to
+emphasize the start or arrival. The stroke and tip use the same path measure.
+
+On each redraw, `layer.clear(0)` resets the surface to transparent. Draw the
+stroke and any tip for that frame, then advance the show. Use the measured
+path for a handwritten signature, a trace following a border, or an accent
+that draws on behind a title. See [Choreography](choreography.md) for staging
+and tying the reveal to the picture.
+
 ## Redraw and save with VectorLayer
 
 Check the methods on a VectorLayer instance in the FreeJ binary that will
@@ -52,6 +67,10 @@ to transparent first, then draw the entire overlay for that frame in the
 same synchronous callback. The finished overlay replaces the previous
 frame after the callback succeeds. Use the same pattern for a moving mask,
 a cursor trail that fades out, or an outline that follows a panel.
+On builds with `clear(0)`, use the direct redraw in
+[Reveal a stroke by distance](#reveal-a-stroke-by-distance) for a frame-driven
+show. Use GeometryLayer's `draw()` if the build lacks VectorLayer atomic
+publication and the overlay needs that guarantee.
 
 For a saved drawing, prefer the vector cue workflow when the build exposes
 `layer.exportCue` and `layer.cueFrame`. Author the resolved frame commands
@@ -64,22 +83,16 @@ for standalone readback. For sequence playback and delivery,
 editor binary that will render it. Compare a representative live frame
 with the saved preview at the same cadence before building a longer cue.
 
-## Use GeometryLayer for measured paths and compatibility
+## Use GeometryLayer for compatibility
 
 | Drawing task | GeometryLayer operation |
 |---|---|
 | An open contour, a closed outline or a solid silhouette | Pass the vertices once to `polyline`, `polygon` or `polygon_fill`. |
-| A pen travels at constant speed around bends | Build a path with `layer.path().moveTo(...)`, then add lines and cubic curves. Use `layer.stroke(path, {end})` with progress 0–1 by distance. Use `path.pointAt(end)` for the tip. |
 | Scrub a reveal or shift an ink impression | In `layer.draw(g => { ... })`, clear with `g.clear(0)` and call `g.stroke(path, {end, offset, color})` for each impression. One successful callback publishes the complete overlay. |
 
-Use the direct layer methods for filled polygons. Keep the path geometry
-across ticks and put the frame-dependent progress and placement in the show
-script. To share a shape with VectorLayer today, keep its points and curve
-commands in JavaScript and replay them through the chosen layer's API.
-VectorLayer's current path API has no reusable path object, distance-based
-stroke or `pointAt()`. A future binding could reuse GeometryLayer's native
-`GeoPath` distance sampler for pen positions and partial strokes while
-letting Cairo render the original curves for full paths.
+Use the direct layer methods for filled polygons. GeometryLayer supports the
+same distance-based path model. Builds with both path APIs can pass a path
+between the two layers.
 
 For a GeometryLayer cue, copy `scripts/fingerprint-show.js`, set `exportPath` to a
 new project-relative filename such as `"fingerprint-v1.json"`, and run it inside

@@ -251,31 +251,7 @@ and reapply the boxes when the viewport or design changes. Call
 
 ### Choreograph an entrance, hold and exit
 
-For a live show, include `motion.js` from the installed layouts directory.
-Measure the resting slots once. Describe each cue in frames at the show cadence.
-For example, at 25 fps this caption takes 12 frames to enter, stays for two
-seconds, then takes ten frames to leave.
-
-```javascript
-const captionAt = layoutTransition(view, boxes.caption, {
-    enter: {edge:"right", frames:12, fade:true},
-    hold:50,
-    exit: {edge:"bottom", frames:10, fade:true}
-});
-for (let frame=0; frame<=72; ++frame) {
-    caption.place(captionAt(frame));
-    run();
-}
-```
-
-A sampled box has `opacity` between 0 and 1 and can place a playing movie,
-text panel, generator or drawing. Prefer VectorLayer for a drawn panel and
-[atomic transparent redraw](drawing.md#redraw-and-save-with-vectorlayer) of
-its outline when supported. For the installed `traceLayoutBorder` helper,
-place a transparent GeometryLayer in the same box and pass progress from 0
-to 1. The helper uses
-GeometryLayer's path-length reveal and transparent redraw. The installed
-`transition-show.js` has the full shutter reveal, trace and exit. Inspect the
-first visible frame, the resting composition and the last visible frame in
-both formats. Keep a reduced-motion version with stationary fades and a
-static outline.
+Measure the resting boxes and choose the type, color and safe margins here.
+Use [Choreography](choreography.md) to turn those boxes into timed entrances,
+staggered accents, holds and exits. The worked lower third uses the same
+layout in the live cue and its reduced-motion variant.

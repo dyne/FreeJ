@@ -19,6 +19,8 @@ unique scoped effect IDs as well as legacy IDs.
 See [parameter discovery and animation](layers.md#animate-a-parameter) for a
 keyframe example and [custom frequency bands](layers.md#follow-a-frequency-band-in-a-saved-edit)
 for a soundtrack reaction with an explicit range in Hz.
+To carry the timing of a live cue into clip controls, see
+[Bake the cue into a saved edit](choreography.md#bake-the-cue-into-a-saved-edit).
 
 ## Title and soundtrack recipe
 
