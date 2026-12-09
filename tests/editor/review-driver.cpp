@@ -21,7 +21,7 @@ int main(int argc,char **argv) {
   if (argc!=3) return 2;
   try {
     const auto start=Clock::now();
-    const auto p=load_project(argv[1],ProjectLoadMode::read_only,true);
+    const auto p=load_project(argv[1],ProjectLoadMode::read_only,MediaVerification::watched);
     auto request=p.request(std::stoll(argv[2]));
     for (std::string name;std::getline(std::cin,name);) {
       try {

@@ -1,16 +1,72 @@
 #include "review_inputs.h"
 #include "delivery.h"
+#include "local_write.h"
 #include "project.h"
 #include "play_progress.h"
 #include "geometry_cue.h"
+#include <algorithm>
+#include <array>
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace freej_edit {
+namespace {
+timespec modified(const struct stat &status) {
+#ifdef __APPLE__
+  return status.st_mtimespec;
+#else
+  return status.st_mtim;
+#endif
+}
+timespec changed(const struct stat &status) {
+#ifdef __APPLE__
+  return status.st_ctimespec;
+#else
+  return status.st_ctim;
+#endif
+}
+
+std::string hash_text(const std::string &value) {
+  return digest_bytes(reinterpret_cast<const std::uint8_t *>(value.data()),value.size());
+}
+
+// Keep reads bounded even if a damaged cache entry is a FIFO or a huge file.
+std::string read_digest_hint(const std::filesystem::path &entry,const std::string &fingerprint) {
+  const int fd=::open(entry.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if (fd<0) return {};
+  constexpr std::size_t sha_size=64;
+  std::array<char,3*sha_size> bytes{};
+  struct stat status{};
+  const bool read=::fstat(fd,&status)==0 && S_ISREG(status.st_mode) && status.st_size==off_t(bytes.size()) &&
+      ::read(fd,bytes.data(),bytes.size())==ssize_t(bytes.size());
+  ::close(fd);
+  if (!read) return {};
+  const std::string payload(bytes.data(),2*sha_size);
+  if (payload.compare(0,sha_size,fingerprint)!=0 ||
+      hash_text(payload)!=std::string(bytes.data()+2*sha_size,sha_size)) return {};
+  const auto digest=payload.substr(sha_size);
+  if (digest.find_first_not_of("0123456789abcdef")!=std::string::npos) return {};
+  return digest;
+}
+
+bool read_sample(int fd,off_t offset,char *dest,std::size_t remaining) {
+  while (remaining) {
+    const auto count=::pread(fd,dest,remaining,offset);
+    if (count<0 && errno==EINTR) continue;
+    if (count<=0) return false;
+    offset+=count;
+    dest+=count;
+    remaining-=std::size_t(count);
+  }
+  return true;
+}
+}
 
 struct ReviewInput::State {
   std::filesystem::path original,opened;
+  std::string preview_index_digest;
   int fd=-1;
   struct stat initial{};
   ~State() { if (fd>=0) ::close(fd); }
@@ -40,13 +96,8 @@ void ReviewInput::verify() const {
   const auto &s=*state_;
   struct stat current{};
   if (::fstat(s.fd,&current)<0) s.uncertain();
-#ifdef __APPLE__
-  const auto &mtime=current.st_mtimespec,&ctime=current.st_ctimespec;
-  const auto &old_mtime=s.initial.st_mtimespec,&old_ctime=s.initial.st_ctimespec;
-#else
-  const auto &mtime=current.st_mtim,&ctime=current.st_ctim;
-  const auto &old_mtime=s.initial.st_mtim,&old_ctime=s.initial.st_ctim;
-#endif
+  const auto mtime=modified(current),ctime=changed(current);
+  const auto old_mtime=modified(s.initial),old_ctime=changed(s.initial);
   if (current.st_size!=s.initial.st_size || mtime.tv_sec!=old_mtime.tv_sec ||
       mtime.tv_nsec!=old_mtime.tv_nsec || ctime.tv_sec!=old_ctime.tv_sec ||
       ctime.tv_nsec!=old_ctime.tv_nsec)
@@ -66,6 +117,56 @@ void ReviewInput::verify_digest(const std::string &expected) const {
   if (digest()!=expected)
     throw Error("changed_review_input",state_->original.string(),
         state_->original.filename().string()+" changed while open; reopen the project before approving");
+}
+
+std::string ReviewInput::preview_digest(const std::filesystem::path &canonical_path,std::int64_t duration) {
+  const auto cache=video_index_cache_root();
+  if (!cache) return digest();
+  auto &s=*state_;
+  const auto &file=s.initial;
+  const auto mtime=modified(file),ctime=changed(file);
+  const auto path=canonical_path.string();
+  const auto entry=cache->parent_path().parent_path()/"source-fingerprint"/"v1"/hash_text(path);
+  auto sample=std::to_string(file.st_dev)+"\n"+std::to_string(file.st_ino)+"\n"+
+      std::to_string(file.st_size)+"\n"+std::to_string(duration)+"\n"+
+      std::to_string(mtime.tv_sec)+"\n"+std::to_string(mtime.tv_nsec)+"\n"+
+      std::to_string(ctime.tv_sec)+"\n"+std::to_string(ctime.tv_nsec)+"\n"+path;
+  sample.push_back('\0');
+  constexpr off_t chunk=64*1024;
+  const auto first=std::min(file.st_size,chunk);
+  const auto last=std::min(file.st_size-first,chunk);
+  const auto header=sample.size();
+  sample.resize(header+std::size_t(first+last));
+  verify();
+  if (!read_sample(s.fd,0,sample.data()+header,std::size_t(first)) ||
+      !read_sample(s.fd,file.st_size-last,sample.data()+header+first,std::size_t(last))) return digest();
+  const auto fingerprint=hash_text(sample);
+  auto hint=read_digest_hint(entry,fingerprint);
+  verify();
+  if (!hint.empty()) {
+    s.preview_index_digest=std::move(hint);
+    if (auto *progress=PlayProgress::active)
+      progress->event("source fingerprint cache hit | "+progress->name(s.original));
+    return s.preview_index_digest;
+  }
+  // Only an actual full read may teach the cache a source SHA-256.
+  auto full=digest();
+  const auto payload=fingerprint+full;
+  std::error_code error;
+  std::filesystem::create_directories(entry.parent_path(),error);
+  if (!error) {
+    try { publish_local_file(entry,payload+hash_text(payload),"/cache","source fingerprint"); }
+    catch (const Error &) {} // Disposable cache. The verified digest is still usable.
+  }
+  s.preview_index_digest=full;
+  return full;
+}
+
+void ReviewInput::verify_index_hit(const std::string &expected) const {
+  // Preview already checked this pinned file's fingerprint or read its full
+  // digest. Recheck the opened file stamp after looking up its index.
+  if (!state_->preview_index_digest.empty() && state_->preview_index_digest==expected) verify();
+  else verify_digest(expected);
 }
 
 std::string watched_identity(const Project &p,const SequenceLayout &layout) {

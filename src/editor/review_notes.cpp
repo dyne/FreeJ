@@ -258,7 +258,7 @@ ReviewApproval approve_review_layout(const Project &project,const SequenceLayout
 }
 
 Json review_status(const std::filesystem::path &path) {
-  const auto project=load_project(path,ProjectLoadMode::read_only,true);
+  const auto project=load_project(path,ProjectLoadMode::read_only,MediaVerification::watched);
   if (!project.sequence || !project.watching_inputs)
     throw Error("invalid_request","/layout","review status requires a sequence with named layouts");
   const auto &sequence=std::get<std::string>(project.document.at("id").value);

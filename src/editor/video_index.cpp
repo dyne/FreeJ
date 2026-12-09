@@ -236,7 +236,7 @@ std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
   PlayProgress::Phase lookup("looking up video index in disk cache",source.path);
   auto *profile=PlayProfile::active;
   if (entry) if (auto frames=read_video_index(*entry,key)) {
-    verify_source(source);
+    source.review_input->verify_index_hit(source.digest);
     if (profile) ++profile->index_disk_hits;
     if (auto *progress=PlayProgress::active) progress->event("video index cache hit | disk | "+progress->name(source.path));
     return std::move(*frames);
@@ -266,10 +266,10 @@ VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoInde
   source.review_input->verify();
   const Key key{source.digest,stream,video_index_compatibility()};
   if (const auto found=entries_.find(key);found!=entries_.end()) {
-    // Per-load aliases share the immutable object, but each opened input must
-    // establish its own post-lookup content continuity once.
+    // Per-load aliases share the immutable object. Check each opened input
+    // against its own snapshot once after lookup.
     if (!verified_inputs_.contains(source.review_input.get())) {
-      verify_source(source);
+      source.review_input->verify_index_hit(source.digest);
       verified_inputs_.insert(source.review_input.get());
     }
     if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | current load");
@@ -278,9 +278,7 @@ VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoInde
   VideoIndex index;
   if (retained) if (const auto found=retained->entries_.find(key);found!=retained->entries_.end()) {
     PlayProgress::Phase lookup("looking up video index in memory cache",source.path);
-    // A new reload open has already been fully hashed by inspect. Verify that
-    // same opened source again; metadata alone never selects a memory hit.
-    verify_source(source);
+    source.review_input->verify_index_hit(source.digest);
     index=found->second;
     if (auto *profile=PlayProfile::active) ++profile->index_memory_hits;
     if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | retained reload");

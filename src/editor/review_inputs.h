@@ -20,6 +20,8 @@ public:
   void verify() const;
   std::string digest() const;
   void verify_digest(const std::string &expected) const;
+  std::string preview_digest(const std::filesystem::path &canonical_path,std::int64_t duration);
+  void verify_index_hit(const std::string &expected) const;
 
 private:
   struct State;

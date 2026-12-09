@@ -84,6 +84,7 @@ def exercise(cli, barrier, route, work):
                 os.close(nw); os.close(rr)
                 try:
                     assert select.select([nr], [], [], 15)[0] and os.read(nr, 1) == b'W', log.read_text()
+                    assert 'source fingerprint cache hit | watched.nut' in log.read_text()
                     assert 'video index cache hit | disk | watched.nut' in log.read_text()
                     assert 'first picture presented' not in log.read_text() and output.read_bytes() == b''
                     # Preserve inode, length, PTS and mtime while changing pixels.

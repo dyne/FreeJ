@@ -99,8 +99,10 @@ struct MediaInfo {
   std::shared_ptr<const class ReviewInput> review_input;
   const std::filesystem::path &input_path() const;
 };
+enum class MediaVerification { direct, watched, preview };
 MediaInfo inspect(const std::filesystem::path &path);
-MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,bool watch=false);
+MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,
+    MediaVerification verification=MediaVerification::direct);
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream);
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream,std::size_t limit);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,

@@ -83,7 +83,7 @@ def main():
             observations.append(observation)
             print("OBSERVATION " + json.dumps(observation, sort_keys=True), flush=True)
 
-        def oracle(value, pixels=frames, digest=source_digest):
+        def oracle(value, pixels=frames, digest=source_digest, hash_bytes=2 * len(source_bytes)):
             assert value["source_digest"] == digest, value
             for picture in value.get("pictures", []):
                 n = picture["frame"] % 30
@@ -92,7 +92,7 @@ def main():
                 assert picture["pixels_sha256"] == hashlib.sha256(expected).hexdigest(), picture
             for picture in value.get("pixels", []):
                 assert picture["rgb_sha256"] == hashlib.sha256(pixels[picture["frame"]]).hexdigest(), picture
-            assert value["stats"]["hash_bytes"] == 2 * len(source_bytes), value["stats"]
+            assert value["stats"]["hash_bytes"] == hash_bytes, value["stats"]
 
         cold = call()
         oracle(cold)
@@ -105,6 +105,49 @@ def main():
         assert warm["frames"] == cold["frames"] and warm["pictures"] == cold["pictures"]
         assert warm["stats"]["disk_hits"] == 1 and warm["stats"]["scan_frames"] == 0
         passed("fresh processes: empty store scans/publishes once; verified disk hit scans zero; exact fields and composed pixel oracle")
+
+        sampled = root / "sampled.mov"
+        # A valid padding atom gives us unsampled bytes we can change without altering decoded pictures.
+        padding = 256 * 1024
+        sampled.write_bytes(source_bytes + struct.pack(">I4s", padding, b"free") + bytes(padding - 8))
+        sampled_bytes = sampled.read_bytes()
+        sampled_sha = hashlib.sha256(sampled_bytes).hexdigest()
+        preview_cold = call("preview-source", sampled)
+        oracle(preview_cold, digest=sampled_sha, hash_bytes=2 * len(sampled_bytes))
+        assert preview_cold["stats"]["builds"] == 1
+        preview_warm = call("preview-source", sampled)
+        oracle(preview_warm, digest=sampled_sha, hash_bytes=0)
+        assert preview_warm["stats"]["disk_hits"] == 1 and preview_warm["stats"]["scan_frames"] == 0
+        assert preview_warm["frames"] == preview_cold["frames"]
+        strict = call("source", sampled)
+        oracle(strict, digest=sampled_sha, hash_bytes=2 * len(sampled_bytes))
+        passed("preview warm open reuses the full SHA-256 without a full read; watched verification still reads the source")
+
+        hint, = (root / "cache/freej/source-fingerprint/v1").iterdir()
+        hint_bytes = hint.read_bytes()
+        hint.write_bytes(hint_bytes[:64] + (b"f" if hint_bytes[64:65] == b"0" else b"0") + hint_bytes[65:])
+        repaired = call("preview-source", sampled)
+        oracle(repaired, digest=sampled_sha, hash_bytes=len(sampled_bytes))
+        assert repaired["stats"]["disk_hits"] == 1
+        assert hint.read_bytes() == hint_bytes
+        passed("bad hint checksum falls back to one full read and repairs the entry")
+
+        stamp = sampled.stat()
+        with sampled.open("r+b") as output:
+            output.seek(128 * 1024)
+            output.write(b"x")
+        os.utime(sampled, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        current = sampled.stat()
+        current_bytes = sampled.read_bytes()
+        assert (current.st_ino, current.st_size, current.st_mtime_ns) == (stamp.st_ino, stamp.st_size, stamp.st_mtime_ns)
+        assert current.st_ctime_ns != stamp.st_ctime_ns
+        assert current_bytes[:65536] == sampled_bytes[:65536] and current_bytes[-65536:] == sampled_bytes[-65536:]
+        new_sha = hashlib.sha256(current_bytes).hexdigest()
+        assert new_sha != sampled_sha
+        rescanned = call("preview-source", sampled)
+        oracle(rescanned, digest=new_sha, hash_bytes=2 * len(sampled_bytes))
+        assert rescanned["stats"]["builds"] == 1 and rescanned["entry"] != preview_cold["entry"]
+        passed("ctime invalidates the sampled hint after a same-size in-place unsampled edit with restored mtime")
 
         duplicate = json.loads(json.dumps(doc))
         duplicate["clips"].append(dict(duplicate["clips"][0], id="second", at={"num": 6, "den": 5}))

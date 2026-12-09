@@ -195,7 +195,8 @@ def observe(args, project, metadata, oracle, work, display, name, cache, state, 
             assert timings[f"{prefix}_index_builds"] == int(wanted == "scan"), row
             assert timings[f"{prefix}_index_memory_hits"] == int(wanted == "memory"), row
             assert timings[f"{prefix}_index_disk_hits"] == int(wanted == "disk"), row
-            assert timings[f"{prefix}_hash_bytes"] >= metadata["input_bytes"], row
+            expected_hash_bytes = 2 * metadata["input_bytes"] if wanted == "scan" else 0
+            assert timings[f"{prefix}_hash_bytes"] == expected_hash_bytes, row
     write(work / f"{stem}.rows.json", rows)
     return rows
 

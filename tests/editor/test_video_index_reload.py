@@ -251,7 +251,7 @@ def main():
                                 result = row("reload_index_result ", revision - 1)
                                 assert result["committed"] == 1 and result["active_indexes"] == 1
                                 assert result["memory_hits"] == 1 and result["disk_hits"] == result["scan_frames"] == 0
-                                assert result["hash_bytes"] == 2 * len(original_bytes)
+                                assert result["hash_bytes"] == 0
                             bad = copy.deepcopy(edited)
                             bad["assets"][0]["path"] = other.name
                             bad["clips"][0]["effects"][0]["plugin"] = "builtin:freej-index-missing"
