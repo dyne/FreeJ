@@ -28,6 +28,7 @@
 #include <soft_screen.h>
 #include "engine/composition_tick.h"
 #include "engine/work_observer.h"
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -114,12 +115,26 @@ FrameLease compose_software(const CompositionView &view,const std::vector<Contri
   WorkObserver::Phase progress("compositing pixels");
   progress.work("pixels",output->pixels.size()*view.sources.size());
   std::uint64_t completed=0;
+  const bool single=view.sources.size()==1;
   for (auto index:view.sources) {
     const auto &picture=*sources.at(index).picture;
     if (picture.layout.width!=view.width || picture.layout.height!=view.height ||
         picture.layout.stride_bytes!=std::size_t(view.width)*4 ||
         picture.layout.format!=FrameFormat::rgba32 || picture.pixels.size()!=output->pixels.size())
       throw std::invalid_argument("composition requires matching native 32-bit source geometry");
+    if (single) {
+      // One straight-alpha layer over transparent black preserves all
+      // visible pixels and normalizes hidden RGB in fully transparent pixels.
+      constexpr std::size_t batch=65536;
+      for (std::size_t start=0;start<picture.pixels.size();start+=batch) {
+        const auto count=std::min(batch,picture.pixels.size()-start);
+        std::transform(picture.pixels.data()+start,picture.pixels.data()+start+count,
+            output->pixels.data()+start,[](std::uint32_t pixel) { return pixel>>24 ? pixel : 0u; });
+        if (checkpoint) checkpoint();
+        progress.update(start+count);
+      }
+      return output;
+    }
     // Straight alpha over transparent black, in declared bottom-to-top order.
     for (std::size_t i=0;i<output->pixels.size();++i) {
       auto in=picture.pixels[i],under=output->pixels[i];
