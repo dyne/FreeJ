@@ -65,6 +65,8 @@ sequence by hand, use the [three-second interview project](references/timeline.m
   and [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show).
   [Vector overlay](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay):
   atomically draw, save, and replay transparent Cairo cues over footage.
+  [Path animation](references/drawing.md#animate-paths-and-styles) covers
+  distance, trim, stroke styles, groups, masks, and motion controls.
 
 ## Review and deliver
 

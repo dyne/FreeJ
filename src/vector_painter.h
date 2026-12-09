@@ -14,7 +14,10 @@
 enum class VectorOp {
   clear, color, begin_path, move, line, quadratic, cubic, close_path, rect, arc,
   fill, stroke, fill_rect, circle_fill, translate, scale, rotate, save, restore,
-  fill_rule, line_width, line_cap, push_color, pop_color
+  fill_rule, line_width, line_cap, push_color, pop_color,
+  trim_stroke, line_join, miter_limit, line_dash, dash_offset,
+  transform, clip, begin_group, end_group, begin_mask, end_mask,
+  linear_gradient, radial_gradient, gradient_stop, use_gradient, erase
 };
 
 struct VectorOpSpec {
@@ -31,6 +34,7 @@ struct VectorCommand {
   VectorOp op;
   std::array<double, 6> args{};
   unsigned count = 0;
+  std::vector<double> dashes;
 };
 
 class VectorPainter {
@@ -40,13 +44,23 @@ public:
   bool apply(const VectorCommand &command);
   bool stroke_path(const GeoPath &, double progress, GeoPath::Point offset, std::optional<uint32_t> ink);
   bool ok() const;
-  bool complete() const { return ok() && depth_ == 0; }
+  bool complete() const { return ok() && depth_ == 0 && !group_count_ && !gradient_; }
 
 private:
   bool charge(std::size_t cost);
+  bool begin_group(bool mask);
+  bool end_group(bool mask, double opacity);
+  bool trim_stroke(double start, double end, double phase);
+  bool gradient_stop(double position, double rgba);
   std::size_t path_work_ = 0, work_ = 0;
   std::unique_ptr<cairo_t, decltype(&cairo_destroy)> cr_;
   unsigned depth_ = 0;
+  struct Group { unsigned depth; bool mask; };
+  std::array<Group, 4> groups_{};
+  unsigned group_count_ = 0;
+  std::unique_ptr<cairo_pattern_t, decltype(&cairo_pattern_destroy)> gradient_{nullptr, cairo_pattern_destroy};
+  unsigned stops_ = 0;
+  double last_stop_ = 0;
   std::unique_ptr<cairo_pattern_t, decltype(&cairo_pattern_destroy)> saved_ink_{nullptr, cairo_pattern_destroy};
 };
 

@@ -106,9 +106,12 @@ std::vector<VectorCommand> vector_program(const Json::Array &list) {
     VectorCommand result{found->op};
     result.count = count;
     for (std::size_t i = 0; i < count; ++i) {
-      if (const auto *name = std::get_if<std::string>(&c[i + 1].value)) {
+      if (result.op == VectorOp::line_dash && i == 0) {
+        for (const auto &dash : array(c[i + 1], 0, 32))
+          result.dashes.push_back(number(dash, 0, 32767));
+      } else if (const auto *name = std::get_if<std::string>(&c[i + 1].value)) {
         const auto style = vector_style_value(result.op, *name);
-        if (!style || i != 0) invalid("unknown fill rule or line cap");
+        if (!style || i != 0) invalid("unknown vector style");
         result.args[i] = *style;
       } else {
         result.args[i] = number(c[i + 1], INT32_MIN, UINT32_MAX);

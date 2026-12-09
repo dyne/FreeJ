@@ -42,6 +42,8 @@ class GeoPath {
   // Both queries take normalized progress. sample() requires a nonempty segment list.
   Sample sample(double progress) const;
   std::optional<Point> point_at(double progress) const;
+  std::optional<Point> tangent_at(double progress) const;
+  std::optional<GeoPath> trim(double start, double end, double phase) const;
   bool prefix_fits(Sample tip, Point offset) const;
 
  private:

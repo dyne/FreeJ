@@ -220,6 +220,10 @@ if(FREEJ_WITH_CAIRO)
         "$<TARGET_FILE:freej-script-test>" "$<TARGET_FILE:editor-cue-driver>"
         "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/vector-overlay.js")
     set_tests_properties(edit-vector-cues PROPERTIES TIMEOUT 90)
+    add_test(NAME edit-vector-motion COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_vector_motion.py" "$<TARGET_FILE:freej-script-test>"
+        "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/vector-motion.js")
+    set_tests_properties(edit-vector-motion PROPERTIES TIMEOUT 40)
 endif()
 add_executable(editor-resolve-driver editor/resolve-driver.cpp)
 add_executable(editor-review-driver editor/review-driver.cpp)

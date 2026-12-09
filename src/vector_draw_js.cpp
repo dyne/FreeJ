@@ -47,16 +47,30 @@ DrawingScope *drawing_scope(JSContext *cx, JS::HandleObject object) {
 }
 
 bool argument(JSContext *cx, JS::HandleValue value, VectorOp op, double &out) {
-  if (value.isString() && (op == VectorOp::fill_rule || op == VectorOp::line_cap)) {
+  if (value.isString()) {
     std::string name;
     if (!js_get_string(cx, value, name)) return false;
     if (const auto style = vector_style_value(op, name)) {
       out = *style;
       return true;
     }
-    JS_ERROR("unknown fill rule or line cap");
+    JS_ERROR("unknown vector style");
   }
   return js_get_double(cx, value, out);
+}
+
+bool dash_pattern(JSContext *cx, JS::HandleValue value, std::vector<double> &dashes) {
+  uint32_t size;
+  if (!freej_path_js::array_length(cx, value, size))
+    return false;
+  if (size > 32) JS_ERROR("dash pattern exceeds 32 entries");
+  JS::RootedObject array(cx, &value.toObject());
+  JS::RootedValue item(cx);
+  dashes.resize(size);
+  for (uint32_t i = 0; i < size; ++i)
+    if (!freej_path_js::dense_element(cx, array, i, &item) || !js_get_double(cx, item, dashes[i]))
+      return false;
+  return true;
 }
 
 bool apply(DrawingScope &scope, const VectorCommand &command) {
@@ -83,8 +97,12 @@ JS(target_method) {
     command.count = argc;
     if (argc <= command.args.size()) {
       bool parsed = true;
-      for (unsigned i = 0; i < argc; ++i)
-        if (!argument(cx, argv[i], op, command.args[i])) { parsed = false; break; }
+      for (unsigned i = 0; i < argc; ++i) {
+        const bool ok = op == VectorOp::line_dash && i == 0
+            ? dash_pattern(cx, argv[i], command.dashes)
+            : argument(cx, argv[i], op, command.args[i]);
+        if (!ok) { parsed = false; break; }
+      }
       if (parsed && apply(*scope, command)) return true;
     }
   } catch (const std::bad_alloc &) {
@@ -133,6 +151,19 @@ bool style_property(JSContext *cx, unsigned argc, JS::Value *frame) {
     if (!name) return false;
     args.rval().setString(name);
   }
+  if constexpr (op == VectorOp::line_join) {
+    const char *names[] = {"miter", "round", "bevel"};
+    auto *name = JS_NewStringCopyZ(cx, names[cairo_get_line_join(scope->style())]);
+    if (!name) return false;
+    args.rval().setString(name);
+  }
+  if constexpr (op == VectorOp::miter_limit)
+    args.rval().setDouble(cairo_get_miter_limit(scope->style()));
+  if constexpr (op == VectorOp::dash_offset) {
+    double offset = 0;
+    cairo_get_dash(scope->style(), nullptr, &offset);
+    args.rval().setDouble(offset);
+  }
   return true;
 }
 
@@ -164,6 +195,22 @@ const JSFunctionSpec target_methods[] = {
   VECTOR_TARGET("setLineCap", line_cap, 1),
   VECTOR_TARGET("push_color", push_color, 0),
   VECTOR_TARGET("pop_color", pop_color, 0),
+  VECTOR_TARGET("trimStroke", trim_stroke, 2),
+  VECTOR_TARGET("setLineJoin", line_join, 1),
+  VECTOR_TARGET("setMiterLimit", miter_limit, 1),
+  VECTOR_TARGET("setLineDash", line_dash, 1),
+  VECTOR_TARGET("setDashOffset", dash_offset, 1),
+  VECTOR_TARGET("transform", transform, 6),
+  VECTOR_TARGET("clip", clip, 0),
+  VECTOR_TARGET("beginGroup", begin_group, 0),
+  VECTOR_TARGET("endGroup", end_group, 0),
+  VECTOR_TARGET("beginMask", begin_mask, 0),
+  VECTOR_TARGET("endMask", end_mask, 0),
+  VECTOR_TARGET("beginLinearGradient", linear_gradient, 4),
+  VECTOR_TARGET("beginRadialGradient", radial_gradient, 6),
+  VECTOR_TARGET("addGradientStop", gradient_stop, 2),
+  VECTOR_TARGET("useGradient", use_gradient, 0),
+  VECTOR_TARGET("erase", erase, 0),
   JS_FS_END
 };
 #undef VECTOR_TARGET
@@ -174,6 +221,9 @@ const JSPropertySpec target_styles[] = {
   VECTOR_STYLE("fillRule", fill_rule),
   VECTOR_STYLE("lineWidth", line_width),
   VECTOR_STYLE("lineCap", line_cap),
+  VECTOR_STYLE("lineJoin", line_join),
+  VECTOR_STYLE("miterLimit", miter_limit),
+  VECTOR_STYLE("dashOffset", dash_offset),
   JS_PS_END
 };
 #undef VECTOR_STYLE

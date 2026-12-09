@@ -123,7 +123,8 @@ JS(path_close) {
   return update_path(cx, obj, rval, [](GeoPath &path) { return path.close(); });
 }
 
-JS(path_point_at) {
+template<bool tangent, bool distance>
+JS(path_sample) {
   JS_CHECK_ARGC(1);
   const auto *path = path_value(obj);
   if (!path)
@@ -131,7 +132,10 @@ JS(path_point_at) {
   double progress;
   if (!js_get_double(cx, argv[0], progress))
     return false;
-  const auto point = path->point_at(std::clamp(progress, 0.0, 1.0));
+  if constexpr (distance)
+    progress = path->length() ? progress / path->length() : 0;
+  progress = std::clamp(progress, 0.0, 1.0);
+  const auto point = tangent ? path->tangent_at(progress) : path->point_at(progress);
   if (!point) {
     rval.setNull();
     return true;
@@ -146,6 +150,8 @@ JS(path_point_at) {
   return true;
 }
 
+JS(path_trim);
+
 JS(path_length) {
   const auto *path = path_value(obj);
   if (!path)
@@ -154,31 +160,74 @@ JS(path_length) {
   return true;
 }
 
+JS(path_contour_count) {
+  const auto *path = path_value(obj);
+  if (!path) JS_ERROR("expected a GeometryLayer path receiver");
+  const auto &segments = path->segments();
+  rval.setInt32(std::count_if(segments.begin(), segments.end(), [](const auto &s) { return s.starts_contour; }));
+  return true;
+}
+
+JS(path_is_closed) {
+  const auto *path = path_value(obj);
+  if (!path) JS_ERROR("expected a GeometryLayer path receiver");
+  const auto &segments = path->segments();
+  rval.setBoolean(!segments.empty() && segments.back().closes_contour &&
+      std::none_of(segments.begin() + 1, segments.end(), [](const auto &s) { return s.starts_contour; }));
+  return true;
+}
+
 const JSFunctionSpec path_methods[] = {
   JS_FN("moveTo", js_method<path_move_to>, 2, 0),
   JS_FN("lineTo", js_method<path_line_to>, 2, 0),
   JS_FN("bezierCurveTo", js_method<path_bezier_curve_to>, 6, 0),
   JS_FN("closePath", js_method<path_close>, 0, 0),
-  JS_FN("pointAt", js_method<path_point_at>, 1, 0),
+  JS_FN("pointAt", (js_method<path_sample<false, false>>), 1, 0),
+  JS_FN("pointAtDistance", (js_method<path_sample<false, true>>), 1, 0),
+  JS_FN("tangentAt", (js_method<path_sample<true, false>>), 1, 0),
+  JS_FN("tangentAtDistance", (js_method<path_sample<true, true>>), 1, 0),
+  JS_FN("trim", js_method<path_trim>, 2, 0),
+  JS_FN("contourCount", js_method<path_contour_count>, 0, 0),
+  JS_FN("isClosed", js_method<path_is_closed>, 0, 0),
   JS_FN("length", js_method<path_length>, 0, 0),
   JS_FS_END
 };
 
-} // namespace
-
-JS(create) {
+bool new_path(JSContext *cx, JS::MutableHandleValue rval, GeoPath path = {}) {
   JS::RootedObject object(cx, JS_NewObject(cx, &path_class));
   if (!object || !JS_DefineFunctions(cx, object, path_methods))
     return false;
-  auto *path = new (std::nothrow) GeoPath;
-  if (!path) {
+  auto *owned = new (std::nothrow) GeoPath(std::move(path));
+  if (!owned) {
     JS_ReportOutOfMemory(cx);
     return false;
   }
-  JS::SetReservedSlot(object, 0, JS::PrivateValue(path));
+  JS::SetReservedSlot(object, 0, JS::PrivateValue(owned));
   rval.setObject(*object);
   return true;
 }
+
+JS(path_trim) {
+  const auto *path = path_value(obj);
+  if (!path || argc < 2 || argc > 3)
+    JS_ERROR("trim requires normalized start, end and optional phase");
+  double start, end, phase = 0;
+  if (!js_get_double(cx, argv[0], start) || !js_get_double(cx, argv[1], end) ||
+      (argc == 3 && !js_get_double(cx, argv[2], phase)))
+    return false;
+  try {
+    auto result = path->trim(start, end, phase);
+    if (!result) JS_ERROR("trim exceeds the measured path budget");
+    return new_path(cx, rval, std::move(*result));
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+    return false;
+  }
+}
+
+} // namespace
+
+JS(create) { return new_path(cx, rval); }
 
 bool read_stroke(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
                  Stroke &stroke) {
