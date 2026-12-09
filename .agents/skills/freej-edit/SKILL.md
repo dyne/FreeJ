@@ -1,6 +1,6 @@
 ---
 name: freej-edit
-description: Edit FreeJ sequences with two-shot transitions, scoped filters, automated controls, live shows, layout review and verified rendered deliveries.
+description: Edit FreeJ sequences and live shows with VectorLayer, frei0r generators, filters and mixers, animated and audio-reactive controls, timeline review and verified delivery.
 ---
 
 # Edit with FreeJ
@@ -48,6 +48,8 @@ and [append and undo](guide/editor.md#append-a-clip-with-undo).
   dialogue routing, patch proposals and inverse recovery.
 - [Filter placement and automation](references/automation.md): clip versus
   finished picture, titles, keyframes, captions and soundtrack reactions.
+- [Layers and frei0r controls](references/layers.md): draw with VectorLayer,
+  add generators, filter or mix layers, and drive parameters from time or sound.
 - [JavaScript host and Python helpers](references/scripting.md): live faders,
   composite recipes and generated edits. Set `SKILL` to this directory;
   Python helpers accept the chosen executable through `FREEJ_BIN`.

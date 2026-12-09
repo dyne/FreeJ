@@ -16,6 +16,10 @@ Track and master controls use project time. Check `scoped_effects` in `explain`
 for the placement, clock, and evaluated parameters. Reactions can target
 unique scoped effect IDs as well as legacy IDs.
 
+See [parameter discovery and animation](layers.md#animate-a-parameter) for a
+keyframe example and [custom frequency bands](layers.md#follow-a-frequency-band-in-a-saved-edit)
+for a soundtrack reaction with an explicit range in Hz.
+
 ## Title and soundtrack recipe
 
 Start with `rough.yaml` from `Start from the media` in the skill entry. Place
