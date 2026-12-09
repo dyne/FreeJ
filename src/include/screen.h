@@ -172,6 +172,7 @@ class ViewPort : public Entry {
   std::mutex geometry_mutex_;
   std::mutex picture_mutex_;
   std::vector<uint32_t> picture_pixels_;
+  bool picture_presented_ = false;
   unsigned picture_width_ = 0, picture_height_ = 0;
   const void *picture_owner_ = nullptr;
   std::weak_ptr<void> picture_lifetime_;

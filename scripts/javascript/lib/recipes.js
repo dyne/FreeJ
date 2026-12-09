@@ -52,13 +52,12 @@ var PictureRecipes = (function () {
         if (typeof value === "number") return number(value, "progress");
         if (!value || value.interpolation !== "linear" || !Array.isArray(value.keys))
             throw new Error("recipe progress requires linear numeric keys");
-        var result = number(value.value, "progress"), previous = null;
-        value.keys.forEach(function (key) {
-            number(key.value, "progress");
-            if (previous && time(key.at) <= time(previous.at)) throw new Error("progress keys must be ordered");
-            previous = key;
-        });
+        number(value.value, "progress");
+        value.keys.forEach(function (key) { number(key.value, "progress"); });
         return number(Picture.valueAt(value, clock === undefined ? t : clock), "progress");
+    }
+    function checkProgress(value) {
+        if (typeof value !== "function") progress(value, 0, 0);
     }
     function expand(name, supplied, catalog) {
         if (!Object.prototype.hasOwnProperty.call(table, name)) throw new Error("unknown recipe: " + name);
@@ -70,7 +69,7 @@ var PictureRecipes = (function () {
         });
         Object.keys(controls).forEach(function (key) {
             var value = controls[key];
-            if (key === "progress") { progress(value, 0); return; }
+            if (key === "progress") { checkProgress(value); return; }
             if (Array.isArray(recipe.defaults[key])) {
                 if (!Array.isArray(value) || value.length !== 3) throw new Error(key + " requires RGB components");
                 value.forEach(function (v) { number(v, key); }); controls[key] = value.slice();
@@ -139,7 +138,7 @@ var PictureRecipes = (function () {
         };
         result.expansion = expansion;
         if (expansion.recipe === "dipToColor") result.progress = function (value) {
-            progress(value, 0); expansion.controls.progress = value; return result;
+            checkProgress(value); expansion.controls.progress = value; return result;
         };
         return result;
     }

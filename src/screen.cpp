@@ -342,6 +342,24 @@ void ViewPort::blit_layers() { blit_layers(true); }
 
 void ViewPort::blit_layers(bool picture) {
   std::lock_guard<Linklist<Layer>> list_lock(layers);
+  std::lock_guard<std::mutex> sample_lock(picture_mutex_);
+  if (picture_owner_ && picture_lifetime_.expired()) {
+    picture_pixels_.clear();
+    picture_owner_ = nullptr;
+  }
+  const bool present_picture = picture && !picture_pixels_.empty() &&
+    picture_width_ == geo.w && picture_height_ == geo.h;
+  // Recompose from blank pixels when leaving a full-canvas Picture sample.
+  // Ordinary layers may cover only part of the surface, and clear() can be a no-op.
+  if (picture_presented_ && !present_picture) {
+    const freej_engine::SurfaceLock display(*this);
+    auto *destination = display ? static_cast<unsigned char *>(get_surface()) : nullptr;
+    if (destination) {
+      for (unsigned y = 0; y < geo.h; ++y)
+        std::memset(destination + y * geo.bytewidth, 0, size_t(geo.w) * 4);
+      picture_presented_ = false;
+    }
+  }
   for (Layer *layer = layers.end(); layer; layer = static_cast<Layer *>(layer->prev)) {
     std::lock_guard<Layer> layer_lock(*layer);
     if (!layer->buffer || !layer->active || !layer->opened)
@@ -352,18 +370,13 @@ void ViewPort::blit_layers(bool picture) {
     if (display)
       blit(layer);
   }
-  if (picture) {
-    std::lock_guard<std::mutex> sample_lock(picture_mutex_);
-    if(picture_owner_ && picture_lifetime_.expired()) {
-      picture_pixels_.clear();picture_owner_ = nullptr;
-    }
-    if (!picture_pixels_.empty() && picture_width_ == geo.w && picture_height_ == geo.h) {
-      const freej_engine::SurfaceLock display(*this);
-      if (display) {
-        auto *destination = static_cast<unsigned char *>(get_surface());
-        for (unsigned y = 0; y < geo.h; ++y)
-          std::memcpy(destination + y * geo.bytewidth, picture_pixels_.data() + y * geo.w, geo.w * 4);
-      }
+  if (present_picture) {
+    const freej_engine::SurfaceLock display(*this);
+    auto *destination = display ? static_cast<unsigned char *>(get_surface()) : nullptr;
+    if (destination) {
+      for (unsigned y = 0; y < geo.h; ++y)
+        std::memcpy(destination + y * geo.bytewidth, picture_pixels_.data() + y * geo.w, size_t(geo.w) * 4);
+      picture_presented_ = true;
     }
   }
 }
