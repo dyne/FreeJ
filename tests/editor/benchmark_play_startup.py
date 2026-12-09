@@ -30,7 +30,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def fixture(directory, seconds, source=None):
+def fixture(directory, seconds, source=None, title_edits=False):
     directory.mkdir()
     movie = directory / "source.mp4"
     command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=5",
@@ -67,6 +67,15 @@ def fixture(directory, seconds, source=None):
                     tracks=[{"id": kind, "kind": kind} for kind in ("video", "audio")],
                     clips=clips, canvas={"width": 192, "height": 108}, cadence=q(25),
                     audio={"sample_rate": 48000, "channels": 1})
+    if title_edits:
+        font = directory / "DejaVuSans.ttf"
+        shutil.copyfile(Path(__file__).parent / "fonts/DejaVuSans.ttf", font)
+        document["titles"] = [dict(id="heading", text="Revision 1", begin=q(0), end=q(seconds),
+            font=dict(path=font.name, sha256=digest(font)), size=10, wrap_width=180,
+            align="left", padding=0, foreground="#ffffffff", background="#00000000",
+            outline=dict(width=0, color="#00000000"),
+            safe=dict.fromkeys(("left", "right", "top", "bottom"), 0),
+            transform=dict(x=1, y=60, scale=q(1), rotation=0))]
     project = directory / "project.json"
     write(project, document)
     metadata = dict(generation_command=command, copied_from=str(source) if source else None,
@@ -138,6 +147,8 @@ def observe(args, project, metadata, oracle, work, display, name, cache, state, 
                              timings=first, picture=evidence))
             document = json.loads(project.read_text())
             document["revision"] += 1
+            if args.title_edits:
+                document["titles"][0]["text"] = f"Revision {document['revision']}"
             write(project, document)
             before_reload = cache_files(cache)
             reload_os_state = residency(movie, state)
@@ -167,11 +178,25 @@ def observe(args, project, metadata, oracle, work, display, name, cache, state, 
     write(work / f"{stem}.rows.json", rows)
     for row in rows:
         assert 0 <= row["observation_lag_ms"] < 1000, (stem, row["operation"], row["observation_lag_ms"])
+        prefix = "startup" if row["operation"] == "fresh-process-open" else "reload"
+        timings = row["timings"]
+        row["hit_tier"] = ("memory" if timings.get(f"{prefix}_index_memory_hits", 0) else
+                           "disk" if timings.get(f"{prefix}_index_disk_hits", 0) else
+                           "scan" if timings[f"{prefix}_index_frames"] else "unknown")
+        row["title_edit"] = args.title_edits
         if args.expect_scans:
-            prefix = "startup" if row["operation"] == "fresh-process-open" else "reload"
             assert row["timings"][f"{prefix}_index_frames"] == metadata["duration_seconds"] * 5, row
             assert row["timings"][f"{prefix}_hash_bytes"] >= metadata["input_bytes"], row
             assert row["freej_cache_state"] == "empty" and not row["cache_files_after"], (stem, "unexpected XDG cache files")
+        if args.expect_index_reuse:
+            wanted = "memory" if prefix == "reload" else "scan" if process_number == 1 else "disk"
+            assert row["hit_tier"] == wanted, row
+            assert timings[f"{prefix}_index_frames"] == (metadata["duration_seconds"] * 5 if wanted == "scan" else 0), row
+            assert timings[f"{prefix}_index_builds"] == int(wanted == "scan"), row
+            assert timings[f"{prefix}_index_memory_hits"] == int(wanted == "memory"), row
+            assert timings[f"{prefix}_index_disk_hits"] == int(wanted == "disk"), row
+            assert timings[f"{prefix}_hash_bytes"] >= metadata["input_bytes"], row
+    write(work / f"{stem}.rows.json", rows)
     return rows
 
 
@@ -179,7 +204,7 @@ def main(args):
     args.output.mkdir()
     work = args.output.resolve()
     args.cli = args.cli.resolve()
-    fixtures = {label: fixture(work / label, seconds, args.fixture_root / label if args.fixture_root else None)
+    fixtures = {label: fixture(work / label, seconds, args.fixture_root / label if args.fixture_root else None, args.title_edits)
                 for label, seconds in (("short", 12), ("long", 1800))}
     filesystem_command = ["findmnt", "-J", "-T", str(work), "-o", "SOURCE,FSTYPE,TARGET,OPTIONS"]
     filesystem = subprocess.run(filesystem_command, capture_output=True, text=True, timeout=10)
@@ -194,6 +219,7 @@ def main(args):
                     ffmpeg_version=run(["ffmpeg", "-version"]).stdout.decode().splitlines()[0],
                     cache_expectation="absent persistent FreeJ index; all operations scan" if args.expect_scans else "record actual cache state",
                     repeats=args.repeats, observed_at=utc())
+    identity.update(title_edits=args.title_edits, expect_index_reuse=args.expect_index_reuse)
     write(work / "identity.json", identity)
     rows = []
     with x11(work, os.environ.copy()) as name:
@@ -231,5 +257,8 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-root", type=Path, help="copy verified inputs from a previous retained benchmark")
     parser.add_argument("--verb", choices=("preview", "play"), default="preview")
     parser.add_argument("--repeats", type=int, choices=range(1, 11), default=3)
-    parser.add_argument("--expect-scans", action="store_true", help="assert baseline has no persistent video index")
+    expectations = parser.add_mutually_exclusive_group()
+    expectations.add_argument("--expect-scans", action="store_true", help="assert baseline has no persistent video index")
+    expectations.add_argument("--expect-index-reuse", action="store_true", help="assert scan/disk opens and memory reloads")
+    parser.add_argument("--title-edits", action="store_true", help="change a real title on reload; fresh process keeps that edit")
     main(parser.parse_args())
