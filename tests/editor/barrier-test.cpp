@@ -1,5 +1,6 @@
 #include "composition_tick.h"
 #include "../editor/render.h"
+#include "../editor/play_progress.h"
 #include <atomic>
 #include <condition_variable>
 #include <future>
@@ -99,6 +100,134 @@ struct Running {
     return work.get();
   }
 };
+struct PolicySource final : CompositionSource {
+  std::mutex mutex;
+  std::condition_variable changed;
+  int count=0,active=0,settled=0,freeze=-1,units=8;
+  bool released=false,opaque=false,churn=false;
+  std::atomic<std::int64_t> stop_observed_ns{0};
+  std::chrono::milliseconds period{35};
+  SourceSnapshot resolve(const CompositionRequest &r) override { return {r.frame,r.begin,{}}; }
+  void reset(const Preparation &p) override {
+    p.checkpoint(); std::lock_guard lock(mutex); count=0; released=false; stop_observed_ns=0;
+  }
+  FrameLease prepare(const CompositionRequest &,const SourceSnapshot &) override { throw std::runtime_error("missing preparation"); }
+  FrameLease prepare(const CompositionRequest &,const SourceSnapshot &,const Preparation &p) override {
+    WorkObserver::Phase progress("controlled preparation","policy.mov",3);
+    progress.work("frames",units);
+    std::unique_lock lock(mutex); ++active; changed.notify_all();
+    struct Settle {
+      PolicySource &source;
+      ~Settle() { --source.active; ++source.settled; source.changed.notify_all(); }
+    } settle{*this};
+    std::stop_callback wake(p.stop,[&] {
+      stop_observed_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+      changed.notify_all();
+    });
+    while (count<units) {
+      if (count==freeze) {
+        const auto safety=std::chrono::steady_clock::now()+2s;
+        while (!released && (opaque || !p.cancelled())) {
+          if (churn) {
+            progress.baseline(0); progress.update(count);
+            WorkObserver::Phase polling("polling without forward work");
+          }
+          if (changed.wait_until(lock,std::min(safety,std::chrono::steady_clock::now()+5ms))==std::cv_status::timeout &&
+              std::chrono::steady_clock::now()>=safety) throw std::runtime_error("policy gate safety deadline");
+        }
+      }
+      changed.wait_for(lock,period,[&] { return p.cancelled(); });
+      p.checkpoint();
+      ++count; progress.update(count); changed.notify_all();
+    }
+    auto result=std::make_shared<Frame>(); result->layout={1,1,4,FrameFormat::rgba32};
+    result->pixels={0xff000008}; return result;
+  }
+  bool reached(int n) {
+    std::unique_lock lock(mutex);
+    return changed.wait_for(lock,1s,[&] { return count>=n; });
+  }
+  void release() { std::lock_guard lock(mutex); released=true; changed.notify_all(); }
+};
+freej_edit::Json policy_trace(const std::string &kind,bool stall=false) {
+  auto source=std::make_shared<PolicySource>();
+  if (kind.find("frozen")!=std::string::npos) source->freeze=1;
+  source->opaque=kind=="opaque"; if (source->opaque) source->freeze=1;
+  source->churn=kind=="churn"; if (source->churn) source->freeze=1;
+  auto limits=options(1); limits.timeout=180ms;
+  limits.stall_watchdog=stall;
+  CompositionClock clock({source},{{1,1,{0}}},limits);
+  const auto started=std::chrono::steady_clock::now();
+  auto future=std::async(std::launch::async,[&] {
+    freej_edit::PlayProgress observer((stall ? "stall":"fixed")+std::string(" policy trace ")+kind);
+    return clock.evaluate(tick(0));
+  });
+  struct Cleanup {
+    PolicySource &source; CompositionClock &clock; std::future<CompositionLease> &future;
+    ~Cleanup() { source.release(); clock.cancel(); if (future.valid()) future.wait(); }
+  } cleanup{*source,clock,future};
+  std::optional<std::chrono::steady_clock::time_point> cancelled;
+  std::optional<std::chrono::steady_clock::time_point> released;
+  bool held_after_budget=false,held_after_cancel=false;
+  if (kind.starts_with("cancel")) {
+    require(source->reached(source->freeze==1 ? 1:2),"policy cancel precondition missing");
+    cancelled=std::chrono::steady_clock::now(); clock.cancel();
+  } else if (source->opaque) {
+    require(source->reached(1),"opaque precondition missing");
+    held_after_budget=future.wait_until(started+240ms)!=std::future_status::ready;
+    cancelled=std::chrono::steady_clock::now(); clock.cancel();
+    held_after_cancel=future.wait_for(50ms)!=std::future_status::ready;
+    released=std::chrono::steady_clock::now(); source->release();
+  }
+  require(future.wait_for(2s)==std::future_status::ready,"policy source failed to settle");
+  std::string outcome="picture";
+  try { auto picture=future.get(); require(picture->views[0]->pixels[0]==0xff000008,"policy pixel oracle differs"); }
+  catch (const CompositionFailure &e) { outcome=e.code==CompositionError::deadline ? "deadline":e.code==CompositionError::cancelled ? "cancelled":"other"; }
+  const auto ended=std::chrono::steady_clock::now();
+  require(source->active==0 && source->settled==1,"policy source remained active after evaluate");
+  const auto stop=source->stop_observed_ns.load();
+  return freej_edit::Json::Object{{"case",kind},{"policy",stall ? "stall":"fixed"},{"budget_ms",180},{"count",source->count},
+      {"outcome",outcome},{"elapsed_ms",std::chrono::duration<double,std::milli>(ended-started).count()},
+      {"cancel_settle_ms",cancelled ? freej_edit::Json(std::chrono::duration<double,std::milli>(ended-*cancelled).count()):freej_edit::Json()},
+      {"release_settle_ms",released ? freej_edit::Json(std::chrono::duration<double,std::milli>(ended-*released).count()):freej_edit::Json()},
+      {"stop_settle_ms",stop ? freej_edit::Json(std::chrono::duration<double,std::milli>(ended.time_since_epoch()).count()-double(stop)/1000000):freej_edit::Json()},
+      {"held_after_budget",held_after_budget},{"held_after_cancel",held_after_cancel},{"active",source->active},{"settled",source->settled}};
+}
+void fixed_policy_traces() {
+  freej_edit::Json::Array traces;
+  for (const auto *kind:{"advancing","frozen","cancel advancing","cancel frozen","opaque"}) traces.push_back(policy_trace(kind));
+  std::cout<<freej_edit::Json(traces).dump()<<'\n';
+}
+freej_edit::Json parallel_policy_case() {
+  auto frozen=std::make_shared<PolicySource>(),advancing=std::make_shared<PolicySource>();
+  frozen->freeze=1; advancing->units=100; advancing->period=20ms;
+  auto limits=options(2); limits.timeout=180ms; limits.stall_watchdog=true;
+  CompositionClock clock({frozen,advancing},{{1,1,{0,1}}},limits);
+  const auto started=std::chrono::steady_clock::now();
+  failure(CompositionError::deadline,[&] { clock.evaluate(tick(0)); });
+  const auto ended=std::chrono::steady_clock::now();
+  require(frozen->count==1 && advancing->count>=4,"unrelated worker-progress preconditions absent");
+  require(frozen->active==0 && advancing->active==0 && frozen->settled==1 && advancing->settled==1,"parallel stall left a job");
+  frozen->freeze=-1; advancing->units=8; advancing->period=20ms;
+  const auto recovered=clock.evaluate(tick(0,1));
+  require(recovered->views[0]->pixels[0]==0xff000008,"parallel failure recovery published a partial picture");
+  const auto retained=recovered->views[0]->pixels;
+  frozen->freeze=1;
+  failure(CompositionError::deadline,[&] { clock.evaluate(tick(0,2)); });
+  require(recovered->views[0]->pixels==retained,"failed tick changed previously published storage");
+  frozen->freeze=-1;
+  const auto retry=clock.evaluate(tick(0,2));
+  require(retry->views[0]->pixels==retained && frozen->active==0 && advancing->active==0,"retry failed exact publication/settlement");
+  return freej_edit::Json::Object{{"case","parallel frozen branch"},{"elapsed_ms",std::chrono::duration<double,std::milli>(ended-started).count()},
+      {"recovered",true},{"active",frozen->active+advancing->active},{"settled",frozen->settled+advancing->settled}};
+}
+void stall_policy_traces() {
+  freej_edit::PlayProgress observer("stall policy controls");
+  freej_edit::Json::Array traces;
+  for (const auto *kind:{"advancing","frozen","cancel advancing","cancel frozen","opaque","churn"}) traces.push_back(policy_trace(kind,true));
+  traces.push_back(parallel_policy_case());
+  std::cout<<freej_edit::Json(traces).dump()<<'\n';
+}
 void engine_cases() {
   auto a=std::make_shared<Source>(1),b=std::make_shared<Source>(2);
   auto x=std::make_shared<Source>(1),y=std::make_shared<Source>(2);
@@ -189,6 +318,7 @@ void engine_cases() {
   std::cout<<"PASS one admitted request, no pending request queue, at most two independent preparations, all six jobs settled\n";
 }
 void project_case(const char *path) {
+  freej_edit::PlayProgress progress("controlled file preparation");
   auto p=freej_edit::load_project(path);
   auto serialOptions=options(1),parallelOptions=options(4);
   CompositionClock serial({freej_edit::project_source(p)},{{unsigned(p.width),unsigned(p.height),{0}}},serialOptions);
@@ -206,10 +336,23 @@ void project_case(const char *path) {
   try { freej_edit::read_picture(p.source.path,p.video_stream,p.frames,0,false,[]{ return true; }); }
   catch (const freej_edit::Error &e) { interrupted=e.code=="interrupted"; }
   require(interrupted,"file decoder ignored cooperative cancellation");
+  freej_edit::AudioBlock block;
+  freej_edit::AudioStreamReader audio(p.source.path,p.audio_stream);
+  auto cancel_audio=[] { throw CompositionFailure(CompositionError::cancelled,"controlled audio cancellation"); };
+  failure(CompositionError::cancelled,[&] { audio.next(block,cancel_audio); });
+  require(audio.next(block),"source audio retained an expired borrowed cancellation callback");
+  freej_edit::AudioIndex index;
+  freej_edit::validate_audio(p.source.path,p.audio_stream,p.begin,p.finish,index);
+  freej_edit::AudioRangeReader range(p.source.path,p.audio_stream,index);
+  failure(CompositionError::cancelled,[&] { range.read(p.begin,p.finish,cancel_audio); });
+  require(!range.read(p.begin,p.finish,{}).empty(),"audio window failed to recover after cooperative cancellation");
+  progress.presented();
   std::cout<<freej_edit::Json(records).dump()<<'\n';
 }
 }
 int main(int argc,char **argv) {
-  try { if (argc==2) project_case(argv[1]); else engine_cases(); return 0; }
+  try { if (argc==2 && std::string(argv[1])=="--fixed-traces") fixed_policy_traces();
+    else if (argc==2 && std::string(argv[1])=="--stall-traces") stall_policy_traces();
+    else if (argc==2) project_case(argv[1]); else engine_cases(); return 0; }
   catch (const std::exception &error) { std::cerr<<"FAIL "<<error.what()<<'\n'; return 1; }
 }

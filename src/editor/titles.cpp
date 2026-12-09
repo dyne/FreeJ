@@ -1,6 +1,7 @@
 #include "render.h"
 #include "analysis.h"
 #include "play_profile.h"
+#include "play_progress.h"
 #include "title_design.h"
 #include "../include/text_layout.h"
 #include <config.h>
@@ -422,6 +423,8 @@ class TitleSource final : public freej_engine::CompositionSource {
       const int left=std::max(clip.left,origin_x),top=std::max(clip.top,origin_y);
       const int right=std::min(clip.right,origin_x+width),bottom=std::min(clip.bottom,origin_y+height);
       if (right<=left || bottom<=top) return;
+      PlayProgress::Phase progress("painting title/subtitle");
+      progress.work("rows",bottom-top);
       if (!out) out=std::make_shared<freej_engine::Frame>(*input);
       for(int y=top;y<bottom;++y) {
         if(check && y%64==0) check();
@@ -431,6 +434,7 @@ class TitleSource final : public freej_engine::CompositionSource {
           auto rgba=((src&0xffffff)<<8)|(src>>24);
           over(out->pixels[std::size_t(y)*layout_.width+x],rgba);
         }
+        progress.update(y-top+1);
       }
     };
     for (const auto &c:layout_.titles) {

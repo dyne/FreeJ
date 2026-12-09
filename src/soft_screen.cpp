@@ -27,6 +27,7 @@
 #include <jutils.h>
 #include <soft_screen.h>
 #include "engine/composition_tick.h"
+#include "engine/work_observer.h"
 #include <limits>
 #include <stdexcept>
 
@@ -104,12 +105,15 @@ void *SoftScreen::get_surface() {
 }
 
 namespace freej_engine {
-FrameLease compose_software(const CompositionView &view,const std::vector<Contribution> &sources) {
+FrameLease compose_software(const CompositionView &view,const std::vector<Contribution> &sources,const std::function<void()> &checkpoint) {
   if (!view.width || !view.height || view.width>std::numeric_limits<std::size_t>::max()/4/view.height)
     throw std::invalid_argument("invalid composition geometry");
   auto output=std::make_shared<Frame>();
   output->layout={view.width,view.height,std::size_t(view.width)*4,FrameFormat::rgba32};
   output->pixels.resize(std::size_t(view.width)*view.height,0);
+  WorkObserver::Phase progress("compositing pixels");
+  progress.work("pixels",output->pixels.size()*view.sources.size());
+  std::uint64_t completed=0;
   for (auto index:view.sources) {
     const auto &picture=*sources.at(index).picture;
     if (picture.layout.width!=view.width || picture.layout.height!=view.height ||
@@ -127,7 +131,12 @@ FrameLease compose_software(const CompositionView &view,const std::vector<Contri
         result|=value<<shift;
       }
       output->pixels[i]=result;
+      if ((i+1)%65536==0 || i+1==output->pixels.size()) {
+        if (checkpoint) checkpoint();
+        progress.update(completed+i+1);
+      }
     }
+    completed+=output->pixels.size();
   }
   return output;
 }

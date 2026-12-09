@@ -1,4 +1,5 @@
 #include "render.h"
+#include "play_progress.h"
 #include "../engine/composition_tick.h"
 #include <algorithm>
 #include <atomic>
@@ -197,6 +198,9 @@ public:
   freej_engine::PreparedAudio audio(const freej_engine::CompositionRequest &request,
       const freej_engine::SourceSnapshot &,const freej_engine::Preparation &control) override {
     if (!channels_) return {};
+    PlayProgress::Phase progress("preparing source audio window",project_.source.input_path(),project_.audio_stream);
+    progress.work("audio blocks",std::nullopt);
+    std::uint64_t blocks=0;
     freej_engine::PreparedAudio result;
     result.channels=channels_;
     auto count=request.end_sample-request.first_sample;
@@ -207,13 +211,14 @@ public:
     if (!audio_) {
       if (!audio_reader_ || request.first_sample<last_audio_end_) {
         audio_reader_=std::make_unique<AudioStreamReader>(project_.source.input_path(),project_.audio_stream,
-            project_.begin,project_.finish,0,nullptr);
+            project_.begin,project_.finish,0,nullptr,[&] { control.checkpoint(); });
         audio_block_={};
       }
       last_audio_end_=request.end_sample;
       for (;;) {
         control.checkpoint();
-        if (audio_block_.samples.empty() && !audio_reader_->next(audio_block_)) break;
+        if (audio_block_.samples.empty() && !audio_reader_->next(audio_block_,[&] { control.checkpoint(); })) break;
+        progress.update(++blocks);
         const auto &block=audio_block_;
         if (block.channels!=channels_ || block.sample_rate!=project_.sample_rate)
           throw Error("unavailable_capability","/audio","source PCM geometry changed during extraction");
@@ -229,6 +234,7 @@ public:
     }
     for (const auto &block:audio_->blocks) {
       control.checkpoint();
+      progress.update(++blocks);
       if (block.channels!=channels_ || block.sample_rate!=project_.sample_rate)
         throw Error("unavailable_capability","/audio","source PCM geometry changed during extraction");
       auto first=ceiling((block.begin-project_.audio_origin)*Rational(project_.sample_rate))-origin;
@@ -252,9 +258,13 @@ private:
     result->layout={unsigned(picture_.width),unsigned(picture_.height),std::size_t(picture_.width)*4,
                    freej_engine::FrameFormat::rgba32};
     result->pixels.resize(std::size_t(picture_.width)*picture_.height);
-    for (std::size_t i=0;i<result->pixels.size();++i)
+    PlayProgress::Phase progress("packing picture",project_.source.input_path(),project_.video_stream);
+    progress.work("pixels",result->pixels.size());
+    for (std::size_t i=0;i<result->pixels.size();++i) {
       result->pixels[i]=0xff000000u|(std::uint32_t(picture_.rgb[i*3])<<16)|
           (std::uint32_t(picture_.rgb[i*3+1])<<8)|picture_.rgb[i*3+2];
+      if ((i+1)%65536==0 || i+1==result->pixels.size()) progress.update(i+1);
+    }
     return result;
   }
   const Project &project_;

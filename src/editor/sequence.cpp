@@ -5,6 +5,7 @@
 #include "cue_bindings.h"
 #include "video_index.h"
 #include "review_inputs.h"
+#include "play_progress.h"
 #include <filter_instance.h>
 #include <frei0r_freej.h>
 #include <layout_fit.h>
@@ -494,11 +495,14 @@ using Scaler=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
 PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceClip &c,
     SDL_Rect source,SDL_Rect destination,const std::function<void()> &check) {
   PackedRgb input(source.w,source.h), output(destination.w,destination.h);
+  PlayProgress::Phase progress("fitting picture");
+  progress.work("rows",source.h);
   for (int y=0;y<source.h;++y) {
     if (check && y%64==0) check();
     auto *row=input.bytes.data()+std::size_t(y)*input.pitch;
     for (int x=0;x<source.w;++x)
       std::memcpy(row+x*3,oriented_pixel(pic,c,source.x+x,source.y+y),3);
+    progress.update(y+1);
   }
   scaler.reset(sws_getCachedContext(scaler.release(),source.w,source.h,AV_PIX_FMT_RGB24,
       destination.w,destination.h,AV_PIX_FMT_RGB24,SWS_LANCZOS|SWS_BITEXACT,nullptr,nullptr,nullptr));
@@ -506,6 +510,7 @@ PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceCli
   const std::uint8_t *src[]={input.bytes.data(),nullptr,nullptr,nullptr};
   std::uint8_t *dst[]={output.bytes.data(),nullptr,nullptr,nullptr};
   const int src_pitch[]={input.pitch,0,0,0}, dst_pitch[]={output.pitch,0,0,0};
+  PlayProgress::Phase scaling("scaling picture");
   if (sws_scale(scaler.get(),src,src_pitch,0,source.h,dst,dst_pitch)!=destination.h)
     throw Error("media_error","/canvas","Lanczos scaling did not produce a complete picture");
   if (check) check();
@@ -566,6 +571,7 @@ private:
   }
   void paint_fitted(freej_engine::Frame &frame,const VideoPicture &pic,const SequenceClip &c,
       const VideoPlacement &placement,bool lanczos,Rational time,Rational alpha,const std::function<void()> &check) {
+    PlayProgress::Phase progress("painting fitted picture",c.source.input_path(),c.stream);
     const auto &box=placement.box;
     const SDL_Rect stage=box ? round_layout_edges(box->x,box->y,box->width,box->height) :
         SDL_Rect{0,0,layout_.width,layout_.height};
@@ -594,6 +600,7 @@ private:
     PackedRgb scaled;
     if (lanczos) scaled=scale_lanczos(scaler_,pic,c,src,dst,check);
     const int sample_width=lanczos ? dst.w : src.w, sample_height=lanczos ? dst.h : src.h;
+    progress.work("rows",end_y-first_y);
     for (int y=first_y;y<end_y;++y) {
       if (check && y%64==0) check();
       const int sy=std::clamp(int((y+0.5-top)*sample_height/height),0,sample_height-1);
@@ -603,6 +610,7 @@ private:
             oriented_pixel(pic,c,src.x+sx,src.y+sy);
         blend_rgb(frame.pixels[std::size_t(y)*layout_.width+x],rgb,alpha);
       }
+      progress.update(y-first_y+1);
     }
   }
 
@@ -617,6 +625,7 @@ private:
         }
         return;
       }
+      PlayProgress::Phase clip_progress("preparing clip "+c.id,c.source.input_path(),c.stream);
       if(!unweighted && std::any_of(c.effects.begin(),c.effects.end(),[](const auto &effect){return !effect.bypass;})) {
         freej_engine::Frame input;
         input.layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
@@ -651,6 +660,8 @@ private:
       const double h=rotated ? c.crop_width*real(c.aspect) : c.crop_height;
       const double scale=(c.fit=="fit" ? std::min(layout_.width/w,layout_.height/h) : std::max(layout_.width/w,layout_.height/h))*clip_control(c,"scale",at,1);
       const double left=(layout_.width-w*scale)/2+clip_control(c,"x",at,0),top=(layout_.height-h*scale)/2+clip_control(c,"y",at,0);
+      PlayProgress::Phase progress("painting picture",c.source.input_path(),c.stream);
+      progress.work("rows",layout_.height);
       for (int y=0;y<layout_.height;++y) {
         if (check && y%64==0) check();
         for (int x=0;x<layout_.width;++x) {
@@ -666,6 +677,7 @@ private:
           auto offset=(std::size_t(iy)*pic.width+ix)*3;
           blend_rgb(out.pixels[std::size_t(y)*layout_.width+x],pic.rgb.data()+offset,alpha);
         }
+        progress.update(y+1);
       }
   }
   freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
@@ -711,6 +723,7 @@ private:
           throw Error("unavailable_capability","/transitions/progress","numeric progress setter failed");
       }
       if(check) check();
+      PlayProgress::Phase mixing("mixing pictures "+m.effect.id);
       auto pixels=mixers_[i]->process_frames_at(r.seconds(),frames.data(),frames.size());
       if(!pixels) throw Error("unavailable_capability","/transitions","mixer frame dispatch failed");
       for(std::size_t pixel=0;pixel<target.pixels.size();++pixel) {

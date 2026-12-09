@@ -59,11 +59,12 @@ struct AudioData {
 struct AudioIndex;
 class AudioStreamReader {
 public:
-  AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t sample_limit=0);
+  AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t sample_limit=0,
+                    const std::function<void()> &checkpoint={});
   AudioStreamReader(const std::filesystem::path &path,int stream,Rational begin,Rational end,
-                    std::int64_t sample_limit,AudioIndex *index);
+                    std::int64_t sample_limit,AudioIndex *index,const std::function<void()> &checkpoint={});
   ~AudioStreamReader();
-  bool next(AudioBlock &block);
+  bool next(AudioBlock &block,const std::function<void()> &checkpoint={});
   const AudioData &summary() const;
 private:
   struct State;

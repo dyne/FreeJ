@@ -774,6 +774,7 @@ private:
   std::unique_ptr<CompositionClock> picture_clock(const Project &p,std::size_t selected) const {
     const auto &layout=p.layouts[selected];
     CompositionOptions options;
+    options.stall_watchdog=true;
     options.request_at=[&p](auto n,const auto &r){return p.request(n,r.epoch);};
     std::vector<std::shared_ptr<CompositionSource>> sources{review_picture_source(p,layout)};
     std::vector<CompositionView> views{{unsigned(layout.width),unsigned(layout.height),{0}}};
@@ -848,7 +849,10 @@ private:
       return tap;
     }();
     const auto bytes=(end-submitted_)*p_->audio_channels*sizeof(float);
+    PlayProgress::Phase queuing("queuing device audio");
+    queuing.work("queued samples",end-submitted_);
     check(SDL_PutAudioStreamData(audio,pcm.data(),int(bytes)),"queue timeline PCM");
+    queuing.update(end-submitted_);
     submitted_=end;
     if (submitted_==limit) check(SDL_FlushAudioStream(audio),"flush final audio samples");
   }
