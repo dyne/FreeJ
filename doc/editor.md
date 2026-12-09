@@ -626,10 +626,10 @@ the SDK. Validate the actual project to check its media, timing and installed
 providers. The skill's Python helper exposes all JSON editor commands and
 preserves structured errors for caller-side recovery.
 
-`freej edit validate PROJECT` prints a short result for a person reading it.
-Add `--json` for the full report. Files ending in `.yaml` or `.yml` use the
+`freej edit validate PROJECT` prints a short YAML summary.
+Add `--json` for the full JSON report. Files ending in `.yaml` or `.yml` use the
 same project fields and media checks as JSON. See the
-[editing tutorial](editing-guide.md#write-the-same-timeline-in-yaml) for an example.
+[editing tutorial](editing-guide.md#project-files-and-command-output) for an example.
 
 ## Shareable SDR delivery
 

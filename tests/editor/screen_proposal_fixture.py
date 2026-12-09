@@ -182,7 +182,7 @@ def exercise(cli, root):
                       (['play',project,'--proposal',patch],'invalid_request'),
                       (['preview',project,'--screen','--proposal',patch,'--note','note-1'],'invalid_request'),
                       (['preview',project,'--screen','--proposal',patch,'--proposal',patch],'invalid_request')]:
-        result=subprocess.run([str(cli),'edit',*map(str,args)],env=bad_env,capture_output=True,timeout=15)
+        result=subprocess.run([str(cli),'edit',*map(str,args),'--json'],env=bad_env,capture_output=True,timeout=15)
         report=json.loads(result.stdout)
         assert result.returncode==2 and report['error']['code']==code,report
     assert files()==before

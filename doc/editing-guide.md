@@ -6,11 +6,11 @@ Preview a cut between two color cards, reverse the wipe, and export your version
 
 | File | What FreeJ does with it |
 |---|---|
-| `join.json` | A saved timeline. It tells `freej edit` which media to open, where to cut, and which effects to apply. |
+| `join.yaml` | A saved timeline. It tells `freej edit` which media to open, where to cut, and which effects to apply. |
 | `A.mov` and `B.mov` | The two source movies. The timeline looks for them relative to its own file. |
 | `fader.js` plus the PNG cards | A live show. `freej -j` runs the script and lets it choose what appears on each frame. These scripts look for their media and helpers from the working directory. |
 
-Start with `join.json`. You'll use the JavaScript files later.
+Start with `join.yaml`. You'll use the JavaScript files later.
 
 ## Find the example files
 
@@ -21,7 +21,7 @@ Start with `join.json`. You'll use the JavaScript files later.
 | One-line install | `~/.local/share/freej/current/examples/transitions` | `~/.local/share/freej/current/bin/freej` |
 | Native CMake install | `share/doc/freej/editor/transitions` under the install prefix | The matching installed `bin/freej` under that prefix |
 
-`examples/transitions` is the release archive's layout. In Git, open `doc/editor-demo/transitions/fader.js` beside `join.json` and the cards. In both layouts the live scripts include helpers from the sibling `lib/` directory. Git's `doc/editor-demo/lib` points to `scripts/javascript/lib`, where the helpers are maintained.
+`examples/transitions` is the release archive's layout. In Git, open `doc/editor-demo/transitions/fader.js` beside `join.yaml` and the cards. In both layouts the live scripts include helpers from the sibling `lib/` directory. Git's `doc/editor-demo/lib` points to `scripts/javascript/lib`, where the helpers are maintained.
 
 The commands create files and directories beside the source media. Use a fresh extraction, or copy the example and its sibling `lib/` directory to a writable location. When copying from Git, follow the `lib/` symlink so your copy contains the helpers.
 
@@ -50,59 +50,62 @@ cd doc/editor-demo/transitions
 
 ### Watch the cut
 
-Run these commands beside `join.json`. The first checks that FreeJ can open and resolve the timeline. The second makes a short video around the start of the second shot.
+Run these commands beside `join.yaml`. The first checks that FreeJ can open and resolve the timeline. The second makes a short video around the start of the second shot.
 
 ```sh
-"$FREEJ" edit validate join.json
-"$FREEJ" edit preview join.json --around shot-b --context-frames 5 -o join-review --json
-"$FREEJ" edit swatch join.json --frame 15 -o midpoint --json
+"$FREEJ" edit validate join.yaml
+"$FREEJ" edit preview join.yaml --around shot-b --context-frames 5 -o join-review
+"$FREEJ" edit swatch join.yaml --frame 15 -o midpoint
 ```
 
 Open `join-review/preview.mkv` in a video player. The cards are only 32 by 16 pixels, so zoom in. In `midpoint/after.bmp`, the red card fills the left half and the blue card comes in from the right.
 
-### Find the cut in JSON
+### Find the cut in YAML
 
-Open `join.json` and find `shot-b` in `clips`. The `assets` list names the movie files. A clip uses one of those assets and tells FreeJ which frames to take and when to play them.
+Open `join.yaml` and find `shot-b` in `clips`. The `assets` list names the movie files. A clip uses one of those assets and tells FreeJ which frames to take and when to play them.
 
-```json
-{
-  "id": "shot-b",
-  "asset": "B",
-  "at": {"num": 15, "den": 25},
-  "range": {"unit": "frames", "start": 5, "end": 20}
-}
+```yaml
+- id: shot-b
+  asset: B
+  at:
+    num: 15
+    den: 25
+  range:
+    unit: frames
+    start: 5
+    end: 20
 ```
 
 This excerpt leaves out the clip's track, stream and transform settings. `range` takes frames 5 through 19 from B. `at` puts that material at 15/25 seconds on the timeline. At 25 frames per second, that's frame 15. The `transitions` entry uses five frames around that cut, starting at frame 13 and ending at frame 17.
 
 ### Reverse the wipe and export it
 
-Make a copy of `join.json` and change the transition's `plugin` from `builtin:sleid0r_wipe-left` to `builtin:sleid0r_wipe-right`. This command makes that same change without opening a text editor.
+Make a copy of `join.yaml` and change the transition's `plugin` from `builtin:sleid0r_wipe-left` to `builtin:sleid0r_wipe-right`. This command makes that same change without opening a text editor.
 
 ```sh
-sed 's/"builtin:sleid0r_wipe-left"/"builtin:sleid0r_wipe-right"/' join.json > my-wipe.json
-"$FREEJ" edit validate my-wipe.json
-"$FREEJ" edit swatch my-wipe.json --frame 15 -o my-midpoint --json
+sed 's/builtin:sleid0r_wipe-left/builtin:sleid0r_wipe-right/' join.yaml > my-wipe.yaml
+"$FREEJ" edit validate my-wipe.yaml
+"$FREEJ" edit swatch my-wipe.yaml --frame 15 -o my-midpoint
 ```
 
 Open `my-midpoint/after.bmp` beside `midpoint/after.bmp`. Blue now enters from the left. The two shots still meet at the same time.
 
 ```sh
-"$FREEJ" edit render my-wipe.json --preset reference -o my-wipe.mkv --json
-"$FREEJ" edit verify my-wipe.json my-wipe.mkv --target technical --json > verified.json
+"$FREEJ" edit render my-wipe.yaml --preset reference -o my-wipe.mkv
+"$FREEJ" edit verify my-wipe.yaml my-wipe.mkv --target technical > verified.yaml
 ```
 
-Play `my-wipe.mkv`. It has 30 frames and no sound. In `verified.json`, look for `"ok": true` and `"decoded_frames": 30`. On a desktop you can also open the saved sequence with `"$FREEJ" edit play my-wipe.json --pause-at 00:00:00`. Right steps a frame, Space plays, Q closes the window, and R reloads a saved change at the playhead.
+Play `my-wipe.mkv`. It has 30 frames and no sound. In `verified.yaml`, look for `ok: true` and `decoded_frames: 30`. On a desktop you can also open the saved sequence with `"$FREEJ" edit play my-wipe.yaml --pause-at 00:00:00`. Right steps a frame, Space plays, Q closes the window, and R reloads a saved change at the playhead.
 
 ### Check a project while you edit
 
-Use `edit validate` after changing a project. It checks JSON syntax, the project fields, media and stream references, timing, and installed effects. `unknown-plugin.json` is an example of a project that has the right shape and still fails FreeJ's project check.
+Use `edit validate` after changing a project. It checks the file syntax, project fields, media and stream references, timing, and installed effects. `unknown-plugin.json` is an example of a project that has the right shape and still fails FreeJ's project check.
 
 ```sh
 "$FREEJ" edit validate unknown-plugin.json
 ```
 
-FreeJ names the transition and points to `/transitions/0/plugin`, the plugin on the first transition. It suggests checking which effects your build provides. Add `--json` if a script needs the detailed report or the structured error.
+FreeJ names the transition and points to `/transitions/0/plugin`, the plugin on the first transition. It suggests checking which effects your build provides. The brief validation report uses YAML. Add `--json` if a tool needs the full JSON report.
 
 For field names and types, use the JSON Schema in `doc/editor-sequence.schema.json` in Git. Its `$ref` entries also use the other schema files in `doc/`. Configure your editor or validator to resolve those files from the same checkout. The CLI can show the sequence schema in its `schema` result field.
 
@@ -110,28 +113,21 @@ For field names and types, use the JSON Schema in `doc/editor-sequence.schema.js
 "$FREEJ" edit schema sequence --json
 ```
 
-## Write the same timeline in YAML
+## Project files and command output
 
-Open `join.yaml` beside `join.json`. It describes the same cut, with comments you can leave beside the fields you change. Use the same FreeJ commands and pass the YAML filename.
-
-```sh
-"$FREEJ" edit validate join.yaml
-"$FREEJ" edit preview join.yaml --around shot-b --context-frames 5 -o yaml-review --json
-```
-
-Open `yaml-review/preview.mkv`. It shows the original wipe. Try changing the plugin in a copy of `join.yaml`, then validate and preview that copy.
+The shipped `join.json` describes the same timeline. You can pass either filename to the editor. FreeJ keeps the format named by the extension when it saves changes.
 
 Use a `.yaml` or `.yml` extension and indent maps and lists as shown in the example. Write empty maps and lists as `{}` and `[]`. The reader accepts one document with unique text keys, ordinary numbers, and `true`, `false` and `null`. Quote strings that look like numbers or booleans. For text with line breaks, use a double-quoted string with `\n`. Write out values you would otherwise share with anchors, aliases or tags.
 
-`edit create` can start a new YAML project. `edit patch` and `edit append` save it back as freshly formatted YAML. Keep a copy of a hand-annotated file if you want to retain its comments. The `--json` flag still controls what FreeJ prints in the terminal.
+A name without an extension gains `.yaml` when you run `edit create`. Use a `.json` filename to create a JSON project. `edit patch` and `edit append` save it back as freshly formatted YAML. Keep a copy of a hand-annotated file if you want to retain its comments. Reports use YAML by default. Add `--json` when you want a JSON report. That flag controls the report format.
 
 ## Compare filter placement
 
 Try this if you want to understand why the same filter can give you two different pictures. Both examples use the original wipe. `filter-a.json` inverts A before the mixer sees it. `filter-output.json` inverts the composed track, so the change affects B too.
 
 ```sh
-"$FREEJ" edit swatch filter-a.json --frame 15 -o treated-a --json
-"$FREEJ" edit swatch filter-output.json --frame 15 -o treated-output --json
+"$FREEJ" edit swatch filter-a.json --frame 15 -o treated-a
+"$FREEJ" edit swatch filter-output.json --frame 15 -o treated-output
 ```
 
 Open `treated-a/after.bmp` and `treated-output/after.bmp`. In the first picture, the blue part stays blue. In the second, it turns yellow.
@@ -141,20 +137,20 @@ Open `treated-a/after.bmp` and `treated-output/after.bmp`. In the first picture,
 `edit explain` shows what FreeJ resolves at a particular frame. The report below gives the midpoint progress as `mixers[0].progress_value = 0.5`. It also lists `scoped_effects`, which tells you where filters run and which clock drives their controls.
 
 ```sh
-"$FREEJ" edit explain join.json --frame 15 --json > midpoint.json
-"$FREEJ" edit swatch join.json --frame 12 -o before-join --json
-"$FREEJ" edit swatch join.json --frame 13 -o first-overlap --json
-"$FREEJ" edit swatch join.json --frame 17 -o last-overlap --json
-"$FREEJ" edit swatch join.json --frame 18 -o after-join --json
+"$FREEJ" edit explain join.json --frame 15 > midpoint.yaml
+"$FREEJ" edit swatch join.json --frame 12 -o before-join
+"$FREEJ" edit swatch join.json --frame 13 -o first-overlap
+"$FREEJ" edit swatch join.json --frame 17 -o last-overlap
+"$FREEJ" edit swatch join.json --frame 18 -o after-join
 ```
 
 For comparison, export and verify both filtered versions.
 
 ```sh
-"$FREEJ" edit render filter-a.json -o filter-a.mkv --json
-"$FREEJ" edit verify filter-a.json filter-a.mkv --target technical --json
-"$FREEJ" edit render filter-output.json -o filter-output.mkv --json
-"$FREEJ" edit verify filter-output.json filter-output.mkv --target technical --json
+"$FREEJ" edit render filter-a.json -o filter-a.mkv
+"$FREEJ" edit verify filter-a.json filter-a.mkv --target technical
+"$FREEJ" edit render filter-output.json -o filter-output.mkv
+"$FREEJ" edit verify filter-output.json filter-output.mkv --target technical
 ```
 
 If you want to compare pixels, here are the values in each folder's `after.bmp`. The coordinates are zero-based and the colors are RGB.
@@ -202,10 +198,10 @@ status=0
 SDL_VIDEODRIVER=dummy "$FREEJ" -c -s 32x16 -j save-dip.js > saved-dip.log || status=$?
 test "$status" -eq 1
 sed -n 's/^FREEJ_PROJECT //p' saved-dip.log > saved-dip.json
-"$FREEJ" edit validate saved-dip.json --json
-"$FREEJ" edit swatch saved-dip.json --frame 2 -o dip-midpoint --json
-"$FREEJ" edit render saved-dip.json -o saved-dip.mkv --json
-"$FREEJ" edit verify saved-dip.json saved-dip.mkv --target technical --json
+"$FREEJ" edit validate saved-dip.json
+"$FREEJ" edit swatch saved-dip.json --frame 2 -o dip-midpoint
+"$FREEJ" edit render saved-dip.json -o saved-dip.mkv
+"$FREEJ" edit verify saved-dip.json saved-dip.mkv --target technical
 ```
 
 Open `dip-midpoint/after.bmp`. Its solid midpoint matches the blue in `dip.js`. Both call the same recipe helpers. The live example shows a sampled frame, while the saved example has five frames at a fixed cadence and can be rendered again from the JSON and its movie inputs.
@@ -215,10 +211,10 @@ Open `dip-midpoint/after.bmp`. Its solid midpoint matches the blue in `dip.js`. 
 You can have FreeJ write a starter sequence for your own footage with `edit create`. Try it on card A first. The command writes a new file beside the media and checks the requested source range.
 
 ```sh
-"$FREEJ" edit create first-edit.json --video A.mov --frames 5:20 --fps 25 --size 32 16 --json
+"$FREEJ" edit create first-edit --video A.mov --frames 5:20 --fps 25 --size 32 16
 ```
 
-Open `first-edit.json` and compare it with `join.json`. It has one asset and one clip. Use `edit append` to add material to an existing track, or try one of the larger examples below.
+Open the new `first-edit.yaml` and compare it with `join.yaml`. It has one asset and one clip. Use `edit append` to add material to an existing track, or try one of the larger examples below.
 
 | Example | In Git | In the static archive |
 |---|---|---|
@@ -227,6 +223,6 @@ Open `first-edit.json` and compare it with `join.json`. It has one asset and one
 | Live layout gallery, inset, and animated title | `doc/editor-demo/layouts/` | `examples/layouts/` |
 | Keynote sequence, a portrait placement, and example patches | `doc/editor-demo/keynote/` | `.agents/skills/freej-edit/guide/editor-demo/keynote/` |
 
-For River at dawn, return to the extracted `freej/` root and run `python3 examples/interview/interview.py --output review --cache review-cache` with Python 3.11 or newer. Open `review/contact-sheet.html` and compare the exit and return around the cut. The recipe saves `review/revision-1.json` and `review/revision-2.json` beside their media. With the same `FREEJ` variable, run `"$FREEJ" edit explain review/revision-1.json --frame 64 --json` and `"$FREEJ" edit preview review/revision-1.json --around return -o return-window --json` to trace the decisions. The first exit is at frame 64, and the second is at 66. Listen for dialogue and music continuing across the picture cut.
+For River at dawn, return to the extracted `freej/` root and run `python3 examples/interview/interview.py --output review --cache review-cache` with Python 3.11 or newer. Open `review/contact-sheet.html` and compare the exit and return around the cut. The recipe saves `review/revision-1.json` and `review/revision-2.json` beside their media. With the same `FREEJ` variable, run `"$FREEJ" edit explain review/revision-1.json --frame 64` and `"$FREEJ" edit preview review/revision-1.json --around return -o return-window` to trace the decisions. The first exit is at frame 64, and the second is at 66. Listen for dialogue and music continuing across the picture cut.
 
 Use `freej edit --help` for the commands in your build. In Git, see `doc/editor.md` for the full editor reference, `doc/scripting-picture.md` for the Picture API, and `doc/scripting-recipes.md` for the recipe controls. The archive has all three in `.agents/skills/freej-edit/guide/`.

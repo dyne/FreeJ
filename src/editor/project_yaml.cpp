@@ -79,13 +79,17 @@ Json project_value(const Yaml::Node &node) {
 
 void write_entry(std::string &output,const Json &value,std::size_t indent);
 
+bool plain_key(const std::string &name) {
+  if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == 0 ||
+      name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789-")!=std::string::npos) return false;
+  return name!="true" && name!="false" && name!="null" && name!="y" && name!="n" &&
+      name!="yes" && name!="no" && name!="on" && name!="off";
+}
+
 void write_mapping(std::string &output,const Json::Object &object,std::size_t indent) {
   for (const auto &[name,value]:object) {
     output.append(indent,' ');
-    if (!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-0123456789")==std::string::npos
-        && name!="true" && name!="false" && name!="null" && !is_number(name))
-      output+=name;
-    else output+=Json(name).dump();
+    output+=plain_key(name) ? name : Json(name).dump();
     output+=':';
     write_entry(output,value,indent+2);
   }
@@ -134,9 +138,15 @@ Json parse_project_yaml(const std::string &text) {
 }
 
 std::string project_document_text(const std::filesystem::path &path,const Json &document) {
-  if (!is_yaml_project(path)) return document.dump()+"\n";
+  return editor_report_text(document,!is_yaml_project(path));
+}
+
+std::string editor_report_text(const Json &document,bool json) {
+  if (json) return document.dump()+"\n";
   std::string output;
-  write_mapping(output,std::get<Json::Object>(document.value),0);
+  if (const auto *object=std::get_if<Json::Object>(&document.value);object && !object->empty())
+    write_mapping(output,*object,0);
+  else write_entry(output,document,0);
   return output;
 }
 

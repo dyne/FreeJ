@@ -10,13 +10,13 @@ sequences from JavaScript shows, locates the files in Git and the archive,
 and walks through the two-shot wipe, filter placement, and live and saved recipes.
 
 1. Locate the user's executable. An extracted static release has `bin/freej`.
-   Run `freej edit --help` and `freej edit capabilities --json` against those
+   Run `freej edit --help` and `freej edit capabilities` against those
    exact bytes. Use its effect IDs, kinds, supported contexts and parameter
    domains. Installation generates `references/frei0r-index.md` and the complete
    `references/frei0r-reference.md` beside this skill from that binary.
-2. Probe each input with `freej edit probe FILE --json`. Select absolute stream
+2. Probe each input with `freej edit probe FILE`. Select absolute stream
    indices. Use `--video-stream I --frames START:END` for VFR presentation
-   intervals. Read `freej edit schema sequence --json` before authoring JSON.
+   intervals. Read `freej edit schema sequence` before authoring a project.
 3. Keep source paths relative to the project and times as integer rational
    pairs. Validate, inspect frames before/at/after the join, and audition its
    picture and sound. Use fresh output destinations.
@@ -28,16 +28,17 @@ and walks through the two-shot wipe, filter placement, and live and saved recipe
 Copy the shipped `interview.mov` beside the new edit, then run:
 
 ```sh
-freej edit create rough.json --video interview.mov --video-stream 0 --audio interview.mov --audio-stream 1 --duration 3 --fps 25 --size 640 360 --json
-freej edit append rough.json --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1 --dry-run --json
-freej edit append rough.json --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1 --json
-freej edit append rough.json --track audio --input interview.mov --stream 1 --start 3 --duration 1 --id audio-2 --expected-revision 2 --json
-freej edit preview rough.json --screen
+freej edit create rough --video interview.mov --video-stream 0 --audio interview.mov --audio-stream 1 --duration 3 --fps 25 --size 640 360
+freej edit append rough.yaml --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1 --dry-run
+freej edit append rough.yaml --track video --input interview.mov --stream 0 --start 3 --duration 1 --id video-2 --expected-revision 1
+freej edit append rough.yaml --track audio --input interview.mov --stream 1 --start 3 --duration 1 --id audio-2 --expected-revision 2
+freej edit preview rough.yaml --screen
 ```
 
-Append defaults to the track end; `--at NUM/DEN` places it exactly. Save the
-applied response's `inverse` for undo with `freej edit patch rough.json --patch
-undo.json --json`. Apply undo against its returned revision. Create never
+Create adds `.yaml` to an extensionless name. Append defaults to the track end.
+Use `--at NUM/DEN` for an exact position. Save the fields under `inverse` as a
+patch and run `freej edit patch rough.yaml --patch undo.yaml`.
+Apply undo against its returned revision. Create never
 overwrites. See [native assembly](guide/editor.md#create-a-sequence-from-local-media)
 and [append and undo](guide/editor.md#append-a-clip-with-undo).
 
@@ -70,10 +71,10 @@ and streaming are disabled, while scripts retain ordinary program access.
 For files and complete delivery:
 
 ```sh
-freej edit validate rough.json --preset reference --json
-freej edit preview rough.json --around-end video-1 -o exit-review --json
-freej edit render rough.json --preset reference -o delivery.mkv --json
-freej edit verify rough.json delivery.mkv --target technical --json
+freej edit validate rough.yaml --preset reference
+freej edit preview rough.yaml --around-end video-1 -o exit-review
+freej edit render rough.yaml --preset reference -o delivery.mkv
+freej edit verify rough.yaml delivery.mkv --target technical
 ```
 
 Keep the project and inputs with the delivery and verification report. The
@@ -83,19 +84,22 @@ capabilities advertises it and validation accepts the geometry/audio. Consult
 for long or large projects. Notes and approvals bind the watched revision and
 inputs; revalidate after source changes.
 
-## JSON results and patch recovery
+## Report formats and patch recovery
 
 `create`, `append`, `probe`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
 `suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
-`capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
-`patch` require `--json`. Pass `--json` to `validate`, `preview` and `render` when you need machine-readable results.
-Use `play` for the interactive window without `--json`.
+`capabilities`, `swatch`, `preview`, `render`, `verify`, `notes`, `note`, `review-status` and
+`patch` print YAML reports. `validate` prints a brief YAML summary.
+`play` opens an interactive window and reports a problem if it cannot start.
+Use YAML for new projects and patch files. Ask for `--json` when the caller
+specifically needs JSON, such as a script that parses an existing JSON response.
+The project filename controls how FreeJ saves the project.
 
-JSON commands return one object on stdout, diagnostics on stderr. Inspect
+Reports are one mapping on stdout. Inspect
 `error.code`, `error.field`, `error.message` and exit status. For an unavailable
 plugin, follow the [inventory recovery steps](references/timeline.md#when-a-plugin-is-unavailable).
 After `stale_revision`, reread and validate the current edit, rebuild the patch,
 dry-run, then apply once. Save its returned inverse unchanged. Preview a patch
 without publishing using `preview PROJECT --proposal PATCH --screen`; notes and
-approvals are unavailable until it is applied. Inspect `schema patch --json`
+approvals are unavailable until it is applied. Inspect `schema patch`
 for typed title, clip, effect, transition, composite and layout operations.

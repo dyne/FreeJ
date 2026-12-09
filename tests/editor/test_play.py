@@ -1029,7 +1029,7 @@ def exercise_note_return(cli, root):
 
     def unavailable(case, reason, candidates=(), ambiguous=False):
         env = dict(os.environ, SDL_VIDEO_DRIVER="invalid-review-device", PATH="/no-runtime-tools")
-        command = [cli, "edit", "play", project, "--note", "note-1"]
+        command = [cli, "edit", "play", project, "--note", "note-1", "--json"]
         result = subprocess.run(command, env=env, capture_output=True, timeout=15)
         assert result.returncode == 2, (case,result.returncode,result.stdout,result.stderr)
         info = json.loads(result.stdout)

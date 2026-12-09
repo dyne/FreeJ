@@ -40,11 +40,15 @@ Rational time(const Json &v,const std::string &field) {
   if(!n || *n<0) invalid(field+"/num","expected nonnegative time");
   return {*n,number(v.at("den"),field+"/den")};
 }
-Json read_json(const std::filesystem::path &path,const std::string &field) {
-  std::ifstream in(path,std::ios::binary); if(!in) invalid(field,"cannot open JSON file");
+Json read_patch_file(const std::filesystem::path &path) {
+  std::ifstream in(path,std::ios::binary); if(!in) invalid("/patch","cannot open patch file");
   std::string data; char c;
-  while(in.get(c)) {if(data.size()>=4*1024*1024) invalid(field,"JSON exceeds 4 MiB"); data+=c;}
-  if(!in.eof()) invalid(field,"cannot read complete JSON file");
+  while(in.get(c)) {if(data.size()>=4*1024*1024) invalid("/patch","patch exceeds 4 MiB"); data+=c;}
+  if(!in.eof()) invalid("/patch","cannot read complete patch file");
+  if (is_yaml_project(path)) {
+    try { return parse_project_yaml(data); }
+    catch (const Error &error) { throw Error(error.code,"/patch",error.message); }
+  }
   return Json::parse(data);
 }
 void cancelled(const std::function<bool()> &test) {
@@ -401,7 +405,7 @@ Json swatch(const Project &p,const std::filesystem::path &output,std::int64_t fr
 }
 
 Json patch_project(const std::filesystem::path &path,const std::filesystem::path &patch_path,bool dry_run) {
-  return apply_project_patch(path,read_json(patch_path,"/patch"),dry_run);
+  return apply_project_patch(path,read_patch_file(patch_path),dry_run);
 }
 
 Json apply_project_patch(const std::filesystem::path &path,const Json &request,bool dry_run) {

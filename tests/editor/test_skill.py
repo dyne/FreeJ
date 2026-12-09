@@ -81,14 +81,14 @@ def check_native_recipe(cli, skill, guide, root):
     help_lines = subprocess.check_output(["freej", "edit", "--help"], cwd=work, env=env, text=True)
     native_help = {}
     for line in help_lines.splitlines():
-        match = re.search(r"freej edit (\S+)(.*)", line)
+        match = re.match(r"\s+freej edit (\S+)(.*)", line)
         if match:
             name, usage = match.groups()
             native_help.setdefault(name, set()).update(re.findall(r"--[a-z-]+", usage))
-    documentation = (skill / "SKILL.md").read_text().split("## JSON results and patch recovery", 1)[1]
+    documentation = (skill / "SKILL.md").read_text().split("## Report formats and patch recovery", 1)[1]
     for name in native_help:
         assert f"`{name}`" in documentation, name
-        assert ("--json" in native_help[name]) == (name != "play"), name
+        assert "--json" in native_help[name], name
 
     def call(command, *, error=None):
         result = subprocess.run(command, cwd=work, env=env, capture_output=True, timeout=30)
@@ -211,24 +211,24 @@ def check_native_assembly(directory):
     reports = []
     original = None
     for line in recipe[:-1]:
-        result = subprocess.run(shlex.split(line),env=env,cwd=work,capture_output=True,timeout=30)
+        result = subprocess.run([*shlex.split(line), "--json"],env=env,cwd=work,capture_output=True,timeout=30)
         answer = json.loads(result.stdout)
         assert result.returncode == 0 and answer["ok"], (line,answer,result.stderr)
         reports.append(answer)
         if len(reports)==1:
-            original=(work/"rough.json").read_bytes()
+            original=(work/"rough.yaml").read_bytes()
         elif len(reports)==2:
-            assert (work/"rough.json").read_bytes()==original and answer["dry_run"] and not answer["applied"]
+            assert (work/"rough.yaml").read_bytes()==original and answer["dry_run"] and not answer["applied"]
     assert reports[1]["project"] == reports[2]["project"] and reports[1]["inverse"] == reports[2]["inverse"]
     assert reports[-1]["revision"] == 3 and len(reports[-1]["project"]["assets"]) == 1
     assert [c["id"] for c in reports[-1]["project"]["clips"]] == ["video-1","audio-1","video-2","audio-2"]
-    assert recipe[-1] == "freej edit preview rough.json --screen"
+    assert recipe[-1] == "freej edit preview rough.yaml --screen"
     from native_append_fixture import screen
-    screen(cli,work/"rough.json",work/"screen-evidence",
+    screen(cli,work/"rough.yaml",work/"screen-evidence",
            pause="00:00:03",title="video-2 source 00:00:03.000")
     undo = work/"undo.json"
     undo.write_text(json.dumps(reports[-1]["inverse"]))
-    result = subprocess.run([str(cli),"edit","patch",str(work/"rough.json"),"--patch",str(undo),"--json"],
+    result = subprocess.run([str(cli),"edit","patch",str(work/"rough.yaml"),"--patch",str(undo),"--json"],
                             env=env,cwd=work,capture_output=True,timeout=30)
     assert result.returncode == 0 and json.loads(result.stdout)["revision"] == 4
     print("Native first edit: create, dry-run, append picture/sound, screen review and inverse passed")
@@ -360,7 +360,7 @@ quit();
                       ["--show", "missing.js", "--screen", "-o", "forbidden.ogg"],
                       ["--show", "missing.js", "--screen", "--layout", "Portrait"],
                       ["missing.json", "--screen", "--screen"]):
-        conflict = subprocess.run([cli, "edit", "preview", *arguments], cwd=directory,
+        conflict = subprocess.run([cli, "edit", "preview", *arguments, "--json"], cwd=directory,
                                   env=env, capture_output=True, text=True, timeout=5)
         report = json.loads(conflict.stdout)
         assert conflict.returncode == 2 and report["error"]["field"] == "/arguments", report

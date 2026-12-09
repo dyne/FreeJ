@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import textwrap
 
 
 def check(cli, samples):
@@ -25,22 +26,25 @@ def check(cli, samples):
         assert positions == sorted(positions) and "YAML (.yaml or .yml)" in help_text
 
         plain = run(cli, "edit", "validate", "join.json", "--preset", "reference")
-        assert plain.stdout == 'Valid project "two-shot-wipe" (revision 1) for the reference preset.\n'
+        assert plain.stdout.splitlines() == ['id: "two-shot-wipe"', 'ok: true', 'preset: "reference"', 'revision: 1']
+        assert 'name: "sequence"' in run(cli, "edit", "schema", "sequence").stdout
+        assert "effects:\n" in run(cli, "edit", "capabilities").stdout
+        assert "streams:\n" in run(cli, "edit", "probe", "A.mov").stdout
         original = json.loads((work / "join.json").read_text())
         report = json.loads(run(cli, "edit", "validate", "join.json", "--json").stdout)
         assert report["project"] == original
         invalid = run(cli, "edit", "validate", "unknown-plugin.json", expected=2)
         transition = json.loads((work / "unknown-plugin.json").read_text())["transitions"][0]["id"]
-        assert not invalid.stdout
-        assert f'"{transition}" at /transitions/0/plugin' in invalid.stderr
-        assert "freej edit capabilities --json" in invalid.stderr
+        assert f'item: "{transition}"' in invalid.stdout
+        assert 'field: "/transitions/0/plugin"' in invalid.stdout
+        assert "freej edit capabilities" in invalid.stdout
         error = json.loads(run(cli, "edit", "validate", "unknown-plugin.json", "--json", expected=2).stdout)
         assert error == {"ok": False, "error": {"code": "unavailable_effect", "field": "/transitions/0/plugin",
                                                "message": "stable plugin ID is not installed"}}
         (work / "broken.json").write_text('{"clips": [}')
         assert "Check commas, brackets and quotes" in run(
-            cli, "edit", "validate", "broken.json", expected=2).stderr
-        print("PASS grouped help, text validation and existing JSON diagnostics")
+            cli, "edit", "validate", "broken.json", expected=2).stdout
+        print("PASS grouped help, default YAML reports and explicit JSON diagnostics")
 
         yaml = (work / "join.yaml").read_text()
         yaml_report = json.loads(run(cli, "edit", "validate", "join.yaml", "--json").stdout)
@@ -70,15 +74,22 @@ def check(cli, samples):
             "format": "freej-edit-patch", "version": 1, "expected_revision": 1,
             "operations": [{"op": "update_transition", "id": "wipe", "value": transition}],
         }))
-        patched = json.loads(run(cli, "edit", "patch", alternate.name, "--patch", patch_file.name, "--json").stdout)
-        assert patched["applied"] and patched["revision"] == 2
+        patched = run(cli, "edit", "patch", alternate.name, "--patch", patch_file.name).stdout
+        assert "applied: true\n" in patched
         assert not alternate.read_text().startswith("{")
-        assert json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)["project"] == patched["project"]
-        created = json.loads(run(cli, "edit", "create", "new.yaml", "--video", "A.mov",
+        updated = json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)["project"]
+        assert updated["revision"] == 2 and updated["transitions"] == [transition]
+        inverse = patched.split("\ninverse:\n", 1)[1]
+        end = next(index for index, line in enumerate(inverse.splitlines()) if not line.startswith(" "))
+        (work / "undo.yaml").write_text(textwrap.dedent("\n".join(inverse.splitlines()[:end]))+"\n")
+        undone = json.loads(run(cli, "edit", "patch", alternate.name, "--patch", "undo.yaml", "--json").stdout)
+        assert undone["revision"] == 3 and undone["project"]["transitions"] == original["transitions"]
+        created = json.loads(run(cli, "edit", "create", "new", "--video", "A.mov",
                                    "--frames", "5:20", "--fps", "25", "--size", "32", "16", "--json").stdout)
         assert not (work / "new.yaml").read_text().startswith("{")
         assert json.loads(run(cli, "edit", "validate", "new.yaml", "--json").stdout)["project"] == created["project"]
-        print("PASS native create and patch write reusable YAML projects")
+        assert created["path"].endswith("/new.yaml")
+        print("PASS extensionless create and YAML patch reports round-trip through undo")
 
         failures = [
             (yaml + "format: other\n", "invalid_yaml", "Duplicate key"),

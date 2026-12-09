@@ -105,7 +105,7 @@ Json publish(const std::filesystem::path &target,const Json &document) {
 }
 
 int create_command(int argc,char **argv) {
-  if (argc<4) bad("/arguments","expected create NEW_PROJECT --video FILE and/or --audio FILE, a range and --json");
+  if (argc<4) bad("/arguments","expected create NEW_PROJECT --video FILE and/or --audio FILE and a range");
   Input video{"video"},audio{"audio"};
   Rational start,duration,fps(25);
   bool json=false,start_given=false,duration_given=false,fps_given=false,size_given=false;
@@ -131,14 +131,14 @@ int create_command(int argc,char **argv) {
       first=number(range.substr(0,colon),"/frames/start"); last=number(range.substr(colon+1),"/frames/end");
     } else bad("/arguments","unknown or repeated option: "+option);
   }
-  if (!json) bad("/arguments","--json is required");
   if (video.path.empty() && audio.path.empty()) bad("/arguments","supply --video, --audio, or both");
   if (first>=0 && (start_given || duration_given || video.path.empty()))
     bad("/frames","frame range requires video and excludes --start/--duration");
   if (first<0 && (!duration_given || !duration.num)) bad("/duration","a positive --duration is required");
   if (!fps.num || Rational(240)<fps) bad("/cadence","expected positive cadence <=240");
   if (!width || !height || width>4096 || height>4096) bad("/canvas","expected width and height in 1..4096");
-  const auto requested=std::filesystem::absolute(argv[2]);
+  auto requested=std::filesystem::absolute(argv[2]);
+  if (!requested.filename().empty() && !requested.has_extension()) requested+=".yaml";
   std::error_code ec;
   const auto parent=std::filesystem::canonical(requested.parent_path(),ec);
   if (ec) throw Error("output_error","/project","destination directory is unavailable: "+ec.message());
@@ -191,12 +191,12 @@ int create_command(int argc,char **argv) {
       {"assets",std::move(assets)},{"tracks",std::move(tracks)},{"clips",std::move(clips)},
       {"canvas",Json::Object{{"width",width},{"height",height}}},{"cadence",fps.json()},
       {"audio",Json::Object{{"sample_rate",48000},{"channels",2}}}};
-  std::cout<<publish(target,document).dump()<<'\n';
+  std::cout<<editor_report_text(publish(target,document),json);
   return 0;
 }
 
 int append_command(int argc,char **argv) {
-  if (argc<4) bad("/arguments","expected append PROJECT --track ID --input FILE --expected-revision N, a range and --json");
+  if (argc<4) bad("/arguments","expected append PROJECT --track ID --input FILE --expected-revision N and a range");
   Input input;
   std::string track,id;
   Rational start,duration,at;
@@ -226,8 +226,8 @@ int append_command(int argc,char **argv) {
       first=number(range.substr(0,colon),"/frames/start"); last=number(range.substr(colon+1),"/frames/end");
     } else bad("/arguments","unknown or repeated option: "+option);
   }
-  if (!json || track.empty() || input.path.empty() || !expected)
-    bad("/arguments","append requires --track, --input, positive --expected-revision and --json");
+  if (track.empty() || input.path.empty() || !expected)
+    bad("/arguments","append requires --track, --input and positive --expected-revision");
   if (first>=0 && (start_given || duration_given)) bad("/frames","frame range excludes --start/--duration");
   if (first<0 && (!duration_given || !duration.num)) bad("/duration","a positive --duration is required");
   auto project=load_project(argv[2],ProjectLoadMode::read_only);
@@ -284,7 +284,7 @@ int append_command(int argc,char **argv) {
   auto result=apply_project_patch(argv[2],request,dry_run);
   auto &report=std::get<Json::Object>(result.value);
   report["command"]="append"; report["clip"]=id; report["track"]=track; report["patch"]=request;
-  std::cout<<result.dump()<<'\n';
+  std::cout<<editor_report_text(result,json);
   return 0;
 }
 }
