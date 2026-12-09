@@ -1,10 +1,11 @@
-"""Follow the installed skill using only its runtime and shipped media."""
+"""Follow the shipped editing tutorial with the packaged runtime and media."""
 import argparse
 import datetime
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 
@@ -18,12 +19,16 @@ def check(runtime, evidence):
                SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', FREI0R_PATH='/no-external-modules')
     cli = runtime/'bin/freej'
     refs = runtime/'.agents/skills/freej-edit/references'
+    guide = (runtime/'examples/editing-guide.md').read_text()
+    assert guide == (refs.parent/'guide/editing-guide.md').read_text()
     work = runtime/'examples/transitions'
     commands = []
+    env['FREEJ'] = str(cli)
 
-    def run(command, cwd=work, expected=0, marker=None):
+    def run(command, cwd=work, expected=0, marker=None, shell_tools=None):
         started = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=60)
+        command_env = env if shell_tools is None else env | {'PATH': str(shell_tools)}
+        result = subprocess.run(command, cwd=cwd, env=command_env, capture_output=True, timeout=60)
         number = len(commands)+1
         stdout, stderr = evidence/f'{number:02d}.stdout', evidence/f'{number:02d}.stderr'
         stdout.write_bytes(result.stdout); stderr.write_bytes(result.stderr)
@@ -45,12 +50,24 @@ def check(runtime, evidence):
     assert inventory['build']['executable_sha256']==hashlib.sha256(cli.read_bytes()).hexdigest()
     assert 'builtin:sleid0r_wipe-left' in (refs/'frei0r-reference.md').read_text()
 
-    def recipe(file):
-        block=re.findall(r'```sh\n(.*?)\n```',(refs/file).read_text(),re.S)[0]
-        for line in block.splitlines():
-            if line=='cd examples/transitions': continue
-            run(['/bin/sh','-ec',line])
-    recipe('timeline.md'); recipe('automation.md')
+    def recipes(section):
+        chapter = guide.split(f'\n## {section}\n', 1)[1].split('\n## ', 1)[0]
+        return re.findall(r'```sh\n(.*?)\n```', chapter, re.S)
+
+    shell_tools = evidence/'shell-tools'
+    shell_tools.mkdir(exist_ok=True)
+    (shell_tools/'sed').symlink_to(shutil.which('sed'))
+    for section in ('Read the saved wipe', 'Compare filter placement'):
+        for block in recipes(section):
+            if 'validate unknown-plugin.json' in block:
+                rejected = run(['/bin/sh', '-ec', block + ' 2>&1'], expected=2)
+                assert b'/transitions/0/plugin' in rejected and b'freej edit capabilities' in rejected
+            else:
+                result = run(['/bin/sh', '-ec', block], shell_tools=shell_tools)
+                if 'schema sequence' in block:
+                    schema = json.loads(result)['schema']
+                    assert schema['properties']['format']['const'] == 'freej-edit'
+                    assert schema['properties']['version']['const'] == 2
     midpoint=json.loads((work/'midpoint.json').read_text())
     assert midpoint['mixers'][0]['progress_value']==.5
 
@@ -72,8 +89,7 @@ def check(runtime, evidence):
         actual=bmp(work/folder/'after.bmp')
         assert actual==[pixel(x) for y in range(16) for x in range(32)],folder
     # Read the point expectations from the shipped document, not a second table.
-    documented = (refs/'timeline.md').read_text()
-    rows=re.findall(r'\| `([^`]+)` / ([0-9, ]+) \| \(([0-9,]+)\) \| \(([0-9,]+)\) \|',documented)
+    rows=re.findall(r'\| `([^`]+)` / ([0-9, ]+) \| \(([0-9,]+)\) \| \(([0-9,]+)\) \|',guide)
     assert len(rows)==5
     folders={('join.json',12):'before-join',('join.json',13):'first-overlap',('join.json',15):'midpoint',
              ('join.json',17):'last-overlap',('join.json',18):'after-join',
@@ -85,20 +101,34 @@ def check(runtime, evidence):
             assert actual[8*32+31]==tuple(map(int,right.split(',')))
     verified=json.loads((work/'verified.json').read_text())
     assert verified['ok'] and verified['video']['decoded_frames']==30
-    rejected=json.loads(run([cli,'edit','validate','unknown-plugin.json','--json'],expected=2))
-    assert rejected['error']['code']=='unavailable_effect' and rejected['error']['field']=='/transitions/0/plugin'
-    for name,marker in [('fader','FADER_COMPLETE:25 frames A=0 B=1'),('dip','RECIPE_EXAMPLE_COMPLETE:dipToColor'),
-                        ('backdrop','RECIPE_EXAMPLE_COMPLETE:softBackdrop'),('print','RECIPE_EXAMPLE_COMPLETE:duotonePrint')]:
-        run([cli,'-c','-s','32x16','-j',name+'.js'],expected=1,marker=marker)
+    changed = json.loads((work/'my-wipe.json').read_text())
+    assert changed['transitions'][0]['plugin'] == 'builtin:sleid0r_wipe-right'
+    reversed_pixels = bmp(work/'my-midpoint/after.bmp')
+    assert reversed_pixels[8*32] == b and reversed_pixels[8*32+31] == a
+    shows = [('fader','FADER_COMPLETE:25 frames A=0 B=1'),('dip','RECIPE_EXAMPLE_COMPLETE:dipToColor'),
+             ('backdrop','RECIPE_EXAMPLE_COMPLETE:softBackdrop'),('print','RECIPE_EXAMPLE_COMPLETE:duotonePrint')]
+    live, = recipes('Play the live examples')
+    for command, (name, marker) in zip(live.splitlines(), shows, strict=True):
+        assert command.endswith(name + '.js'), command
+        run(['/bin/sh', '-c', command], expected=1, marker=marker)
+    bridge, = recipes('Use JavaScript to write a saved edit')
+    run(['/bin/sh', '-ec', bridge], shell_tools=shell_tools)
+    saved = json.loads((work/'saved-dip.json').read_text())
+    assert saved['id']=='two-shot-dip' and len(saved['composites'])==2
+    assert bmp(work/'dip-midpoint/after.bmp')==[(51,102,153)]*512
+    starter, = recipes('Try a larger project')
+    run(['/bin/sh', '-ec', starter])
+    first_edit = json.loads(run([cli, 'edit', 'validate', 'first-edit.json', '--json']))['project']
+    assert len(first_edit['assets']) == len(first_edit['clips']) == 1
     from test_skill import check_skill_tree
     check_skill_tree(runtime/'.agents/skills/freej-edit',runtime)
     artifacts={str(p.relative_to(runtime)):dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(),bytes=p.stat().st_size)
                for p in sorted(work.rglob('*')) if p.is_file()}
-    proof=dict(commands=len(commands),swatch_frames=7,pixels_compared=7*512,saved_projects=3,
-               rendered_frames=90,live_shows=4,unknown_plugin_rejections=1,
-               external_tools=False,external_modules=False,artifacts=artifacts)
+    proof=dict(commands=len(commands),swatch_frames=9,pixels_compared=8*512+2,saved_projects=4,
+               rendered_frames=95,live_shows=4,unknown_plugin_rejections=1,
+               external_tools=['sed'],external_modules=False,artifacts=artifacts)
     (evidence/'proof.json').write_text(json.dumps(proof,indent=2)+'\n')
-    print('PASS installed walkthrough: 3 render/verifies, 7 exact swatches (3584 pixels), 4 live shows, unknown plugin')
+    print('PASS installed tutorial: 4 render/verifies, 9 swatches, 4 live shows, schema, starter and invalid plugin')
     return proof
 
 

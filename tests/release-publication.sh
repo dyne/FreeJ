@@ -23,7 +23,7 @@ done
 mkdir -p "$docs/editor/transitions"
 cp -a "$scripts/../../doc/editor-demo/transitions/." "$docs/editor/transitions/"
 rm "$docs/editor/transitions/generate-assets.py"
-cp "$scripts/../../doc/scripting-picture.md" "$scripts/../../doc/scripting-recipes.md" "$docs/"
+cp "$scripts/../../doc/"{editing-guide,scripting-picture,scripting-recipes}.md "$docs/"
 printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
@@ -69,9 +69,11 @@ freej/.agents/skills/freej-edit/scripts/freej_edit.py
 freej/.agents/skills/freej-edit/scripts/frei0r-use-tags.json
 freej/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py
 freej/.agents/skills/freej-edit/scripts/hatch-study.js
+freej/.agents/skills/freej-edit/scripts/import_yaml.py
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
+freej/examples/editing-guide.md
 freej/examples/interview/DejaVuSans.ttf
 freej/examples/interview/design_study.py
 freej/examples/interview/interview.py
@@ -95,7 +97,9 @@ freej/examples/transitions/filter-a.json
 freej/examples/transitions/filter-output.json
 freej/examples/transitions/foreground.png
 freej/examples/transitions/join.json
+freej/examples/transitions/join.yaml
 freej/examples/transitions/print.js
+freej/examples/transitions/save-dip.js
 freej/examples/transitions/unknown-plugin.json
 freej/licenses/COPYING
 freej/licenses/clay/LICENSE.md

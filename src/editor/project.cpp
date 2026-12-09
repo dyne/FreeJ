@@ -9,11 +9,13 @@
 #include "review_notes.h"
 #include "create.h"
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <set>
+#include <string_view>
 
 namespace freej_edit {
 namespace {
@@ -78,8 +80,8 @@ Json read_project_document(const std::filesystem::path &path) {
   if (!input.eof()) invalid("/project","could not read complete project");
   return Json::parse(text);
 }
-Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
-  Project p; p.document=read_project_document(path);
+static Project resolve_project(Json document,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
+  Project p; p.document=std::move(document);
   if (p.document.has("version") && std::get_if<std::int64_t>(&p.document.at("version").value) &&
       std::get<std::int64_t>(p.document.at("version").value)==2)
     return load_sequence(std::move(p.document),path,mode,watch_inputs);
@@ -153,6 +155,10 @@ Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool
     p.first=first-p.frames.begin(); p.end=end-p.frames.begin();
   }
   return p;
+}
+
+Project load_project(const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
+  return resolve_project(read_project_document(path),path,mode,watch_inputs);
 }
 
 Project movie_project(const std::filesystem::path &path,Rational cadence) {
@@ -308,52 +314,101 @@ Json Project::explain(std::int64_t index) const {
   return result;
 }
 
+namespace {
+std::string validation_item(const Json &document,std::string_view field) {
+  if (!field.starts_with('/')) return {};
+  field.remove_prefix(1);
+  const auto separator=field.find('/');
+  if (separator==std::string_view::npos) return {};
+  const std::string collection(field.substr(0,separator));
+  if (!document.has(collection)) return {};
+  const auto *items=std::get_if<Json::Array>(&document.at(collection).value);
+  if (!items) return {};
+  const auto tail=field.substr(separator+1);
+  const auto index_text=tail.substr(0,tail.find('/'));
+  if (index_text.empty()) return {};
+  std::size_t index=0;
+  const auto end=index_text.data()+index_text.size();
+  const auto parsed=std::from_chars(index_text.data(),end,index);
+  if (parsed.ec!=std::errc{} || parsed.ptr!=end || index>=items->size()) return {};
+  const auto &item=(*items)[index];
+  if (!item.has("id")) return {};
+  const auto *id=std::get_if<std::string>(&item.at("id").value);
+  return id ? Json(*id).dump() : std::string{};
+}
+
+const char *validation_hint(const Error &error) {
+  if (error.code=="invalid_json")
+    return "Check commas, brackets and quotes near the reported byte.";
+  if (error.code=="unavailable_effect")
+    return "Run freej edit capabilities --json to find installed effect IDs and controls.";
+  if (error.field.starts_with("/assets") || error.field=="/file")
+    return "Check that the media exists and that its path is relative to the project file.";
+  if (error.field.ends_with("/stream") || error.field.ends_with("_stream"))
+    return "Run freej edit probe FILE --json to find the source's stream indexes.";
+  if (error.field=="/arguments")
+    return "Run freej edit --help for command options.";
+  if (error.field=="/project")
+    return "Check the project path and file permissions.";
+  return "Run freej edit schema --json to find the schema for this file.";
+}
+}
+
 int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
+  const bool validate_in_text=argc>=2 && std::string_view(argv[1])=="validate" &&
+      (argc<=3 || std::none_of(argv+3,argv+argc,[](const char *option) { return std::string_view(option)=="--json"; }));
+  Json validation_document;
   try {
     if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
-      std::cout<<"Usage: freej edit probe FILE --json [--video-stream I --frames START:END]\n"
-          "       freej edit validate PROJECT [--preset reference|webm-sdr] --json\n";
-      std::cout<<"       freej edit create NEW.json [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json\n"
-          "           (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)\n"
-          "           [--fps NUM[/DEN]] [--size WIDTH HEIGHT]\n"
-          "       create uses decoded source origins, preserves shared-file A/V offsets, validates and never replaces an existing path\n";
-      std::cout<<"       freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json\n"
-          "           (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)\n"
-          "       append returns the patch and inverse; default placement is the named track's end\n";
-      std::cout<<"       freej edit explain PROJECT --frame N [--layout NAME] --json\n";
-      std::cout<<"       freej edit audio-tap PROJECT --tap NAME --frame N --json\n";
-      std::cout<<"       freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json\n";
-      std::cout<<"       freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json\n";
-      std::cout<<"       freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json\n";
-      std::cout<<"       freej edit schema [NAME] --json\n";
-      std::cout<<"       freej edit layout SCENE [-o NEW.png] --json\n";
-      std::cout<<"       freej edit import-srt FILE --json\n";
-      std::cout<<"       freej edit suggest-captions PROJECT --attachment ID --json\n";
-      std::cout<<"       freej edit capabilities --json\n       freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] --json\n";
-      std::cout<<"       freej edit render PROJECT -o FILE [--layout NAME] [--preset reference|webm-sdr] [--json]\n"
-          "       freej edit verify PROJECT OUTPUT [--layout NAME] [--target technical|web] --json\n";
-      std::cout<<"       freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]\n"
-          "       freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]\n"
-          "       freej edit notes PROJECT --json\n"
-          "       freej edit note PROJECT --id ID --json\n"
-          "       freej edit review-status PROJECT --json\n"
-          "       freej edit preview PROJECT -o FILE [--layout NAME] [--json]\n"
-          "       freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]\n"
-          "       proposals are marked NOT SAVED; notes/approvals disabled; apply with edit patch, then R reloads saved revision\n"
-          "       freej edit preview --show SHOW.js --screen   rehearse a trusted local script; native recording/streaming disabled\n"
-          "       screen player: R reloads saved revision at the playhead; failed reload keeps the loaded edit\n"
-          "       freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]\n"
-          "       freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]\n"
-          "       freej edit patch PROJECT --patch PATCH [--dry-run] --json\n"
-          "       patch v1: add/update/remove_title, _effect, _reaction, _title_placement, _clip_placement; set_track_mix\n"
-          "       saved picture edits: add/update/remove_transition, _composite, _clip; set_effect_chain\n"
-          "       typed entries use id/value; placements also layout; mix uses track/value (null removes mix)\n"
-          "       schema patch documents exact operations, add-before ordering and generated inverse fields\n"
-          "       preview/render use --scheduler timeline (default); live is unavailable for exact output\n";
-      std::cout<<"       explain/swatch/file preview/render: --layout selects a saved ID; omitted uses default_layout; results include view ID/width/height\n";
-      std::cout<<"       geometry cue host API: GeometryLayer.exportCue(relativePath, JSONtext) returns SHA-256;\n"
-          "       GeometryLayer.cueFrame(relativePath, SHA256, frame, layer) reads a pinned standalone cue\n"
-          "       version-2 geometry_cues bind SHA-256-pinned drawings above footage; schema sequence documents timing/layers\n";
+      std::cout << R"help(Usage: freej edit COMMAND [OPTIONS]
+
+Create and change a project
+  freej edit create NEW.json [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json
+      (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END) [--fps NUM[/DEN]] [--size WIDTH HEIGHT]
+      Keeps the decoded timing of the selected streams and writes a new file.
+  freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json
+      (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)
+      Defaults to the end of the track and returns the patch and its inverse.
+  freej edit patch PROJECT --patch PATCH [--dry-run] --json
+  YAML authoring: see the import_yaml.py tool in the freej-edit skill.
+
+Inspect a project or source
+  freej edit validate PROJECT [--preset reference|webm-sdr] [--json]
+      Prints a short result. Use --json for the full report.
+  freej edit probe FILE --json [--video-stream I --frames START:END]
+  freej edit explain PROJECT --frame N [--layout NAME] --json
+  freej edit capabilities --json
+  freej edit schema [NAME] --json
+
+Preview an edit
+  freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]
+  freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]
+      Press R to reload a saved edit at the playhead.
+  freej edit preview PROJECT -o FILE [--layout NAME] [--json]
+  freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]
+  freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]
+  freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]
+      A proposal previews a patch before you save it.
+  freej edit preview --show SHOW.js --screen
+      Rehearse a trusted local script with recording and streaming disabled.
+  freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] --json
+
+Export and check a delivery
+  freej edit render PROJECT -o FILE [--layout NAME] [--preset reference|webm-sdr] [--json]
+  freej edit verify PROJECT OUTPUT [--layout NAME] [--target technical|web] --json
+
+Audio, captions, layouts and review
+  freej edit audio-tap PROJECT --tap NAME --frame N --json
+  freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json
+  freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json
+  freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json
+  freej edit import-srt FILE --json
+  freej edit suggest-captions PROJECT --attachment ID --json
+  freej edit layout SCENE [-o NEW.png] --json
+  freej edit notes PROJECT --json
+  freej edit note PROJECT --id ID --json
+  freej edit review-status PROJECT --json
+)help";
       return 0;
     }
     if (std::string(argv[1]) == "schema") {
@@ -418,7 +473,8 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
         return play_command(int(pointers.size()),pointers.data(),true);
       }
     }
-    if (argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
+    if (validate_in_text && argc<3) invalid("/arguments","expected a project filename");
+    if (!validate_in_text && argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
@@ -495,7 +551,7 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     if (scheduler=="live") throw Error("unavailable_capability","/scheduler","exact preview/render requires timeline scheduler; live output is unavailable");
     if(context_given && around.empty()) invalid("/around","context frames require --around CLIP_ID");
     if(!proposal.empty() && around.empty()) invalid("/proposal","proposal requires an explicit --around or --around-end boundary");
-    if (!json && command!="render" && command!="preview") invalid("/arguments","--json is required");
+    if (!json && command!="render" && command!="preview" && command!="validate") invalid("/arguments","--json is required");
     Json result;
     auto picture_project=[&] {
       auto project=load_project(argv[2]);
@@ -541,10 +597,20 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       if(frame<0 || tap.empty()) invalid("/arguments","audio-tap requires --tap NAME and --frame N");
       result=audio_tap(load_project(argv[2]),tap,frame);
     } else if (command=="validate") {
-      auto project=load_project(argv[2]);
+      if (validate_in_text) validation_document=read_project_document(argv[2]);
+      auto project=validate_in_text
+          ? resolve_project(validation_document,argv[2],ProjectLoadMode::regular,false)
+          : load_project(argv[2]);
       validate_subtitle_rasters(project);
       if (!preset_option.empty()) validate_delivery(project,preset);
       result=project.report();
+      if (validate_in_text) {
+        std::cout << "Valid project " << project.document.at("id").dump()
+                  << " (revision " << project.document.at("revision").dump() << ")";
+        if (!preset_option.empty()) std::cout << " for the " << delivery_name(preset) << " preset";
+        std::cout << ".\n";
+        return 0;
+      }
       if (!preset_option.empty()) std::get<Json::Object>(result.value)["preset"]=delivery_name(preset);
     }
     else if (command=="verify") {
@@ -574,9 +640,21 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);
     std::cout<<result.dump()<<'\n'; return 0;
   } catch (const Error &e) {
+    if (validate_in_text) {
+      std::cerr << "Validation failed";
+      const auto item=validation_item(validation_document,e.field);
+      if (!item.empty()) std::cerr << " in " << item;
+      if (!e.field.empty()) std::cerr << " at " << e.field;
+      std::cerr << ": " << e.message << "\n" << validation_hint(e) << '\n';
+      return 2;
+    }
     std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code",e.code},{"field",e.field},{"message",e.message}}}}).dump()<<'\n';
     return 2;
   } catch (const std::exception &e) {
+    if (validate_in_text) {
+      std::cerr << "Validation could not finish: " << e.what() << '\n';
+      return 3;
+    }
     std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code","internal_error"},{"field",""},{"message",e.what()}}}}).dump()<<'\n';
     return 3;
   }

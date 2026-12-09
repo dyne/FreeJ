@@ -2,36 +2,19 @@
 
 ## Filter A before the wipe or filter the finished output
 
-Follow the [two-shot walkthrough](timeline.md#make-a-two-shot-wipe) first.
-From `examples/transitions`, compare the shipped variants:
-
-```sh
-../../bin/freej edit validate filter-a.json --json
-../../bin/freej edit swatch filter-a.json --frame 15 -o treated-a --json
-../../bin/freej edit validate filter-output.json --json
-../../bin/freej edit swatch filter-output.json --frame 15 -o treated-output --json
-../../bin/freej edit render filter-a.json -o filter-a.mkv --json
-../../bin/freej edit verify filter-a.json filter-a.mkv --target technical --json
-../../bin/freej edit render filter-output.json -o filter-output.mkv --json
-../../bin/freej edit verify filter-output.json filter-output.mkv --target technical --json
-```
-
-`filter-a.json` places `builtin:invert0r` in `shot-a.effects`; only A's input
-is inverted before mixing. `filter-output.json` places it in the video track's
-`effects`; the finished wipe is inverted, including B. The midpoint's left/right
-RGB pixels are respectively `(63,223,239)/(16,64,224)` and
-`(63,223,239)/(239,191,31)`. Their media, timing and wipe are identical.
-In both cases the placement is `{id,plugin,bypass:false,parameters:{}}`;
-Invert has no controls. For a parameterized filter use supported stable `pN`
-IDs from capabilities, with `{value,interpolation,keys}` controls.
+The [editing guide](../guide/editing-guide.md#compare-filter-placement) runs
+both saved variants and compares exact pixels at the midpoint. The filter
+placement is `{id,plugin,bypass:false,parameters:{}}`. Invert has no controls.
+For a parameterized filter, use supported `pN` IDs from capabilities and
+`{value,interpolation,keys}` for each control.
 
 Clip chains run in listed order before transforms and mixers. Track chains
-follow their composed track; `master_effects.before_titles` and
+follow their composed track. `master_effects.before_titles` and
 `master_effects.after_titles` surround titles. Legacy sequence `effects` run
-last. Clip controls default to local time and can select `clock:"project"`;
-track/master controls use project time. Check `scoped_effects` in `explain`
-to confirm placement, clock and evaluated parameters. Reactions can target
-globally unique scoped effect IDs as well as legacy IDs.
+last. Clip controls default to local time and can select `clock:"project"`.
+Track and master controls use project time. Check `scoped_effects` in `explain`
+for the placement, clock, and evaluated parameters. Reactions can target
+unique scoped effect IDs as well as legacy IDs.
 
 ## Title and soundtrack recipe
 

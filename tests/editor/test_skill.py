@@ -25,11 +25,10 @@ def check_skill_tree(skill, allowed_root):
     fields = dict(line.split(": ", 1) for line in meta.splitlines())
     assert fields["name"] == skill.name == "freej-edit"
     assert "FreeJ sequences" in fields["description"] and len(fields["description"]) < 200
-    assert body.index("two-shot wipe walkthrough") < body.index("## Start from the media")
+    assert body.index("guide/editing-guide.md") < body.index("## Start from the media")
     assert len(body.splitlines()) < 120
-    assert "references/scripting.md#run-the-installed-fader-and-composites" in body
     guide = skill / "guide/editor.md"
-    for doc in [entry, guide, *sorted((skill / "references").glob("*.md"))]:
+    for doc in [entry, guide, skill / "guide/editing-guide.md", *sorted((skill / "references").glob("*.md"))]:
         for link in re.findall(r"\]\(([^ )]+)\)", doc.read_text()):
             url = urlsplit(link)
             if url.scheme:

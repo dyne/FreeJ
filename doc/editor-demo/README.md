@@ -1,10 +1,8 @@
 # River at dawn
 
-For a first transition, use the smaller two-shot color-card exercise in the
-installed `freej-edit` skill's `references/timeline.md` (**Make a two-shot wipe**).
-The static archive ships its media, saved edits and four bounded live scripts
-under `examples/transitions`. The walkthrough compares input and finished-output
-filtering and uses only the packaged `bin/freej` for preview/render/verify.
+Start with the two-shot card exercise in `doc/editing-guide.md` in Git or
+`examples/editing-guide.md` in the static archive. Then use this larger recipe
+to follow a saved edit with real dialogue, two revisions, and delivery checks.
 
 The installed recipe edits an illustrated interview with a synthetic voice
 and an original music bed. It needs Python 3.11 or newer and the packaged
@@ -12,7 +10,7 @@ FreeJ CLI, font and Brightness effect. The two input media files sit beside
 the recipe. Rendering and verification run without display, audio device or
 network services.
 
-Run this command from any directory for the extracted static release.
+Run this command from the directory containing the extracted `freej/` folder.
 
 ```sh
 python3 freej/examples/interview/interview.py --output ./review --cache ./review-cache
@@ -66,8 +64,8 @@ and inverse patches.
 | Rank an exact exit | `freej edit suggest-cuts revision-1.json --clip outgoing --request decisions/revision-2-request.json --json` |
 | Apply the suggested trim | `freej edit patch revision-1.json --patch decisions/revision-2-exit.patch.json --json` |
 | Audition the return | `freej edit preview revision-2.json --around return -o return-window --json` |
-| Render for sharing | `freej edit render revision-2.json --preset webm-sdr -o delivery.webm --json` |
-| Verify the delivered file | `freej edit verify revision-2.json delivery.webm --json` |
+| Render a reference | `freej edit render revision-2.json -o delivery.mkv --json` |
+| Verify the delivered file | `freej edit verify revision-2.json delivery.mkv --target technical --json` |
 
 Run these commands from a disposable copy of the review directory if you
 want to edit the saved projects. On compatibility, set `HOME` to an isolated

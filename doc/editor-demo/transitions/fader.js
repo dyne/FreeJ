@@ -1,4 +1,6 @@
-// Run from examples/transitions; only this package's bin/freej is needed.
+// Run beside the PNG cards. In Git this is doc/editor-demo/transitions.
+// In the release archive this is examples/transitions.
+// Commands are in doc/editing-guide.md in Git and examples/editing-guide.md in the archive.
 include("../lib/picture.js");
 var output = new Screen();
 function source(path) {

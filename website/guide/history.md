@@ -20,7 +20,7 @@ Digitale Pioniers supported FreeJ development in 2009. At Wintercamp, a week of 
 
 ## The v2 direction
 
-V2 development brings the focus back to the video mixer. A live show can layer moving images and cue graphics from a script. In post-production a saved sequence can place a caption on an exact frame, mix dialogue with music and render the result for review. [Mix a live show](/guide/live) · [Edit an interview](/guide/edit)
+V2 development brings the focus back to the video mixer. A live show can layer moving images and cue graphics from a script. In post-production a saved sequence can place a caption on an exact frame, mix dialogue with music and render the result for review. [Mix a live show](/guide/live) · [FreeJ edit tutorial](/guide/edit)
 
 ## Credits and licences
 
