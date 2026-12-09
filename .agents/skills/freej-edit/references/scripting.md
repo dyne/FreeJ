@@ -44,11 +44,15 @@ echo("Rendered 24 live frames");
 quit();
 ```
 
-For a headless scene check, run `SDL_VIDEODRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
+For a headless scene check on SDL3, run `SDL_VIDEO_DRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
 
 For a seeded mark sequence drawn with `GeometryLayer.line()`, try the
 [drawing guide's print study](drawing.md).
 
-For a live sound-reactive show, open a real PipeWire source using AudioJack(port, window, rate). Choose the node:port reported by pw-link -o. Attach a TriggerController, implement its frame callback, call audio.fft() there and take one array snapshot with audio.get_harmonics(). The 16 values are in index order 0 through 15. On older builds read audio.get_harmonic(index) for each index after the same FFT call. Map the measured range to the actual live filter parameter and call set_parameter on the attached filter. Register the controller. Inspect examples/javascript/freej_equalizer.js for the callback structure and modern-show.js for an executable scene. The historic port, image and vertigo filter in the equalizer example are site-specific. Offline band magnitudes and smoothing come from the file analyzer; calibrate live harmonic levels independently.
+For live vector drawing, frei0r sources and a clock-driven mixer, run the
+[two-layer show](layers.md#run-a-two-layer-show). Its
+[live frequency example](layers.md#follow-live-sound) maps a PipeWire FFT band
+to the grade. The historic port, image and vertigo filter in
+`examples/javascript/freej_equalizer.js` are site-specific.
 
 For shared typography and palette roles, see [Design an edit with Impeccable](design.md).
