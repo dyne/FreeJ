@@ -1,6 +1,7 @@
 #include "video_index.h"
 #include "review_inputs.h"
 #include "play_profile.h"
+#include "play_progress.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -232,15 +233,27 @@ std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
   source.review_input->verify();
   const VideoIndexKey key{source.digest,stream};
   const auto entry=video_index_cache_path(key);
+  PlayProgress::Phase lookup("looking up video index in disk cache",source.path);
   auto *profile=PlayProfile::active;
   if (entry) if (auto frames=read_video_index(*entry,key)) {
     verify_source(source);
     if (profile) ++profile->index_disk_hits;
+    if (auto *progress=PlayProgress::active) progress->event("video index cache hit | disk | "+progress->name(source.path));
     return std::move(*frames);
   }
+  if (auto *progress=PlayProgress::active) {
+    std::error_code error;
+    const bool exists=entry && std::filesystem::exists(*entry,error);
+    progress->event("video index cache miss | disk | "+progress->name(source.path)+" | "+
+        (!entry ? "cache location unavailable" : error ? "cache inaccessible" : exists ? "entry invalid or unreadable" : "entry absent"));
+  }
+  lookup.finish();
   if (profile) { ++profile->index_cache_misses; ++profile->index_builds; }
   auto frames=scan_video(source.input_path(),stream);
+  PlayProgress::Phase publication("publishing video index",source.path);
   const auto published=publish(entry,key,frames,source);
+  if (auto *progress=PlayProgress::active) progress->event(published ? "video index cache stored | disk | "+progress->name(source.path) :
+      "video index cache not stored | disk | "+progress->name(source.path)+" | store unavailable or publication failed");
   if (profile) {
     if (published) ++profile->index_publications;
     else ++profile->index_publication_failures;
@@ -259,15 +272,18 @@ VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoInde
       verify_source(source);
       verified_inputs_.insert(source.review_input.get());
     }
+    if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | current load");
     return found->second;
   }
   VideoIndex index;
   if (retained) if (const auto found=retained->entries_.find(key);found!=retained->entries_.end()) {
+    PlayProgress::Phase lookup("looking up video index in memory cache",source.path);
     // A new reload open has already been fully hashed by inspect. Verify that
     // same opened source again; metadata alone never selects a memory hit.
     verify_source(source);
     index=found->second;
     if (auto *profile=PlayProfile::active) ++profile->index_memory_hits;
+    if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | retained reload");
   }
   if (!index) index=std::make_shared<const std::vector<FrameStamp>>(load_video_index(source,stream));
   verified_inputs_.insert(source.review_input.get());

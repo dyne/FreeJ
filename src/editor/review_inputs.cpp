@@ -1,6 +1,7 @@
 #include "review_inputs.h"
 #include "delivery.h"
 #include "project.h"
+#include "play_progress.h"
 #include "geometry_cue.h"
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -25,6 +26,7 @@ ReviewInput::ReviewInput(const std::filesystem::path &path):state_(std::make_uni
   s.fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
   if (s.fd<0 || ::fstat(s.fd,&s.initial)<0 || !S_ISREG(s.initial.st_mode)) s.uncertain();
   s.opened=std::filesystem::path("/proc/self/fd")/std::to_string(s.fd);
+  if (auto *progress=PlayProgress::active) progress->remember(s.opened,s.original);
   struct stat reopened{};
   if (::stat(s.opened.c_str(),&reopened)<0 ||
       reopened.st_dev!=s.initial.st_dev || reopened.st_ino!=s.initial.st_ino) s.uncertain();
