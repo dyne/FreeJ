@@ -2,14 +2,16 @@
 
 Prefer `VectorLayer` for live and saved drawing in Cairo-enabled builds.
 Use its atomic redraw and cue APIs when the selected build exposes them.
-Use `GeometryLayer` for existing geometry cues or when the build lacks the
-VectorLayer operation the drawing needs.
+Both layers support reusable distance paths. Use `GeometryLayer` for
+existing geometry cues or when the build lacks the VectorLayer operation
+the drawing needs.
 
 ## Draw curves and contours with VectorLayer
 
 Start the path with `beginPath()` and `moveTo(x,y)`. Add straight segments
 with `lineTo(x,y)`, a quadratic with `quadraticCurveTo(cx,cy,x,y)`, or a
-cubic with `bezierCurveTo(c1x,c1y,c2x,c2y,x,y)`. These bindings use integer
+cubic with `bezierCurveTo(c1x,c1y,c2x,c2y,x,y)`. The direct bindings round
+these coordinates to integers. The scoped `draw()` target accepts fractional
 coordinates. Use `closePath()` for a closed contour. Call `moveTo()` again
 within that path to start another contour. Use `fill()` for the whole region
 or `stroke()` for its outline. Each paint call consumes the current path.
@@ -83,16 +85,20 @@ for standalone readback. For sequence playback and delivery,
 editor binary that will render it. Compare a representative live frame
 with the saved preview at the same cadence before building a longer cue.
 
-## Use GeometryLayer for compatibility
+## Use GeometryLayer for existing cues and compatibility
 
 | Drawing task | GeometryLayer operation |
 |---|---|
 | An open contour, a closed outline or a solid silhouette | Pass the vertices once to `polyline`, `polygon` or `polygon_fill`. |
 | Scrub a reveal or shift an ink impression | In `layer.draw(g => { ... })`, clear with `g.clear(0)` and call `g.stroke(path, {end, offset, color})` for each impression. One successful callback publishes the complete overlay. |
 
-Use the direct layer methods for filled polygons. GeometryLayer supports the
-same distance-based path model. Builds with both path APIs can pass a path
-between the two layers.
+Use the direct layer methods for filled polygons. Keep the path geometry
+across ticks and put the frame-dependent progress and placement in the show
+script. A path from either layer works with `VectorLayer.stroke(path, options)`
+or `GeometryLayer.stroke(path, options)`. Use the shared `pointAt()` and
+`tangentAt()` methods to position and orient the tip. Use Cairo's current-path
+commands for full curves and [trim windows](#animate-paths-and-styles) for
+partial strokes.
 
 For a GeometryLayer cue, copy `scripts/fingerprint-show.js`, set `exportPath` to a
 new project-relative filename such as `"fingerprint-v1.json"`, and run it inside
