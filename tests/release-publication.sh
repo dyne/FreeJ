@@ -59,6 +59,7 @@ tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
 diff -u - contents <<'CONTENTS'
 freej/.agents/skills/freej-edit/SKILL.md
 freej/.agents/skills/freej-edit/references/automation.md
+freej/.agents/skills/freej-edit/references/choreography.md
 freej/.agents/skills/freej-edit/references/design.md
 freej/.agents/skills/freej-edit/references/drawing.md
 freej/.agents/skills/freej-edit/references/frei0r-index.md
