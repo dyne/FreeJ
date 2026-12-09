@@ -18,6 +18,8 @@ class GeoPath {
     Point from;
     Point to;
     double end_distance;
+    bool starts_contour = false;
+    bool closes_contour = false;
   };
 
   struct Sample {
@@ -34,11 +36,13 @@ class GeoPath {
   bool cubic_to(Point control1, Point control2, Point end);
   bool close();
   bool has_anchor() const { return current_.has_value(); }
+  double length() const { return segments_.empty() ? 0.0 : segments_.back().end_distance; }
 
   const std::vector<Segment> &segments() const { return segments_; }
   // Both queries take normalized progress. sample() requires a nonempty segment list.
   Sample sample(double progress) const;
   std::optional<Point> point_at(double progress) const;
+  bool prefix_fits(Sample tip, Point offset) const;
 
  private:
   // Keep the measured geometry as commands extend it. A move changes the
@@ -46,6 +50,7 @@ class GeoPath {
   std::vector<Segment> segments_;
   std::optional<Point> current_;
   Point anchor_{};
+  bool starts_contour_ = true;
 };
 
 #endif

@@ -68,10 +68,11 @@ curve and pixel rounding. The points define one curve of degree `n - 1`.
 Argument errors throw a catchable JavaScript error before changing any
 pixels. A native drawing failure also raises a script error.
 
-### GeometryLayer distance paths
+### GeometryLayer and VectorLayer distance paths
 
-`layer.path()` makes an empty path that can be reused across frames and on
-other GeometryLayers. It is available in builds with or without Cairo.
+`layer.path()` makes an empty path that can be reused across frames and
+passed between GeometryLayer and VectorLayer. GeometryLayer also supports
+paths in builds without Cairo.
 The path methods `moveTo(x, y)`, `lineTo(x, y)`,
 `bezierCurveTo(c1x, c1y, c2x, c2y, x, y)`, and `closePath()` return the
 path. Use `moveTo` before the first line or cubic. Each move starts a new
@@ -79,8 +80,9 @@ subpath without adding distance. Closing adds the straight edge back to its
 anchor and leaves the pen there. Closing an empty path is a no-op.
 
 Path coordinates are finite numbers in [−32768, 32767] in layer-local
-pixels and can have fractional parts. `path.pointAt(p)` returns a fresh
-`[x, y]` pair at fraction `p` of the total measured distance. Progress
+pixels and can have fractional parts. `path.length()` reports the total
+measured distance in pixels. `path.pointAt(p)` returns a fresh `[x, y]` pair
+at fraction `p` of that distance. Progress
 must be finite and is clamped to [0, 1]. Zero-length segments and moves
 consume no distance. A path with no drawn segments returns its latest
 anchor, or `null` if it is empty. On paths with distance, the exact break
@@ -93,12 +95,16 @@ optional fields are `end` (defaults to 1, with the same progress rules),
 `color` (packed numeric `0xRRGGBBAA`, defaults to the current layer color),
 and `offset` (a dense two-element array, defaults to `[0, 0]`). Offset
 coordinates have the same limits as path coordinates. The translated prefix
-must also fit the same range. Stroke rounds each translated endpoint to the
-nearest pixel, with half values rounded away from zero, then clips to the
-canvas. For an in-bounds positive reveal tip, this paints the nearest pixel
-to `pointAt(end) + offset`. Zero progress and paths without any positive
-length paint nothing. Stroke adds marks to the current canvas. Clear the
-layer before redrawing to scrub backward.
+must also fit the same range. GeometryLayer rounds each translated
+endpoint to the nearest pixel, with half values rounded away from zero,
+then clips to the canvas. For an in-bounds positive reveal tip, this
+paints the nearest pixel to `pointAt(end) + offset`. VectorLayer keeps
+fractional coordinates and uses Cairo antialiasing, stroke width, cap,
+and the current transform. Its reusable stroke keeps the current
+`beginPath()` drawing and the layer color available for later use.
+Zero progress and paths without any positive length paint nothing.
+Stroke adds marks to the current canvas. Clear the layer before redrawing
+to scrub backward.
 
 Cubics are approximated by straight segments at subpixel precision. The
 measured segments and their cumulative distances are retained as the path
@@ -111,6 +117,28 @@ changing the path or canvas.
 const route = layer.path().moveTo(10, 10).lineTo(40, 10).lineTo(40, 20);
 layer.stroke(route, {end: 0.5});
 const tip = route.pointAt(0.5); // [30, 10]
+```
+
+On VectorLayer, `clear([color])` replaces the canvas, including alpha.
+Use `clear(0)` for a transparent background. `color(packed)` and
+`color(r, g, b[, a])` set the current ink. `circle_fill(x, y, radius[, color])`
+draws a filled circle using the current transform and supports fractional
+coordinates. The optional packed color on either drawing call applies to that
+call only.
+
+```javascript
+const layer = new VectorLayer(320, 180);
+const route = layer.path().moveTo(20, 100)
+    .bezierCurveTo(85, 10, 230, 160, 300, 70);
+layer.lineWidth = 3;
+layer.lineCap = "round";
+function reveal(distanceInPixels) {
+    const end = distanceInPixels / route.length();
+    const [x, y] = route.pointAt(end);
+    layer.clear(0);
+    layer.stroke(route, {end, color: 0x5080e0ff});
+    layer.circle_fill(x, y, 4, 0xffaa44ff);
+}
 ```
 
 ### GeometryLayer drawing transactions
@@ -230,7 +258,7 @@ registered global names and 24 class registration sites, some conditional.
 | Dimensions/position: `w`, `h`, `x`, `y` (`text_scroller.js`) | Baseline probe constructs `GeometryLayer(16,12)`: `layer.w` is numeric 16; `layer.w()` fails with TypeError in both profiles. | `layer_js.cpp` defines numeric properties, not callable accessors. `text_scroller.js` still calls `x()`, `y()`, `w()`; its frame logic needs a finite-input regression in L1.2. Commented background code also uses `w()`/`h()`. |
 | `Filter`, `GeneratorLayer`, `Parameter` (`filter_image.js`, `freej_equalizer.js`) | Compatibility `effect-replay` checks isolated dynamic modules and runs 96 JS parameter changes with a live source/filter at quit. Static `frei0r-host-test` checks descriptor and instance lifetimes. `frei0r-host-test.cpp` also checks names, parameter types/readback and frame output. | Static CTest is a native host assertion, not a JS automation assertion. L1.2 needs explicit JS effect identity and frame content in both profiles. |
 | `MovieLayer` (`tests/movie.js`, `newaudiotest.js`) | `movie-replay-test` uses the shipped synthetic `movie-av.mov`; decoder and A/V timeline coverage is native. | Not selected in the L1.1 focused run. JS movie construction/loading remains a low-cost candidate if it adds distinct coverage. |
-| `TextLayer`, `VectorLayer` (`text_scroller.js`, `vector_test.js`, `processing.js`) | Build-selected registrations only; no dedicated JS text/vector CTest assertion. | Text requires a usable font; finite scroller logic is L1.2. Vector rendering and the larger Processing library remain explicit gaps. |
+| `TextLayer`, `VectorLayer` (`text_scroller.js`, `vector_test.js`, `processing.js`) | Build-selected registrations. `freej-script-vector-path` checks Cairo path rendering when enabled. | Text requires a usable font. The larger Processing library remains outside this coverage. |
 | `Controller`, `TriggerController`, `KeyboardController`, `MouseController` (`keyboard.js`, `mouse.js`) | Replay uses trigger callbacks for frame cues; `frame-step-test` checks native input-before-presentation order. | Actual callback effects, order, removal and recoverable errors need targeted JS tests in L1.3. Physical keyboard/mouse input and fullscreen need an interactive rig. |
 | `OscController` (`osc_test.js`) | `replay.py` checks ready handshake, empty/mixed arguments, signed limits, callback FIFO/order, case-insensitive paths, wrong-type/unknown-path diagnostics; lifecycle cases send 128 packets and check stop/restart, self-removal, reset and quit. Optional `osc-example` invokes the shipped handler. | Loopback needs UDP sockets; `osc-example` needs free port 9696. Compatibility CI runs the observer fixture; static has no equivalent OSC replay. Multi-context callback ownership remains a later milestone. |
 | `AudioJack`, `VideoEncoder` (`freej_equalizer.js`, `record.js`, `stream.js`) | Native audio CTests and compatibility replay observe synthetic PipeWire PCM and FFT bands. `equalizer.py` additionally checks live/injected windows and a recording. `lifetime-test` checks encoder/worker teardown. | These are separate native/CI fixtures, not all CTests or L1.1 runs. Recording/streaming JS contracts need services/codecs; physical audio, A/V sync and latency need a rig. |
@@ -468,7 +496,7 @@ the new headless cases with their own frei0r providers.
 | Dimensions and position | L1 checked numeric geometry, native conversion boundaries and scroller movement. L2 checked viewport selection per owner. | Existing assertions cover these paths. JS resolution and dimension readback after invalid arguments would be a small separate screen-adapter case. |
 | Filters, generators and parameters | L1 checked JS attachment of a fixture filter, dynamic parameter automation and native static instance output. L2 checked per-owner registry selection. | `freej-script-effect-lifecycle` checks source and filter instances created by a show, known pixels before and after the filter, survivor output after unloading a sibling show, and repeated reset. Compatibility checks ordered construction/destruction of traced directory modules. Static uses built-in onecol0r and Invert0r. The static color input is set by the native fixture. |
 | MovieLayer | The baseline inventories native decoder coverage. | The Linux build still lacks the JS movie factory and registration. See [the capability ledger](capabilities.md). A JS movie lifecycle test needs the backend restored. |
-| TextLayer and VectorLayer | L1 exercised finite and empty scroller inputs with a real font. | Text scroller skips without TextLayer or a usable font. Exact Cairo pixels and the Processing API need their own deterministic drawing fixtures. |
+| TextLayer and VectorLayer | L1 exercised finite and empty scroller inputs with a real font. | Text scroller skips without TextLayer or a usable font. The VectorLayer path fixture checks Cairo pixels. The Processing API remains outside this coverage. |
 | Trigger, keyboard and mouse controllers | L1 checked Trigger FIFO dispatch. L2 checked owner-specific callbacks, native error recovery and dispatch after peer destruction. | `freej-script-dispatch-removal` checks a Trigger callback removing a different controller with a packet already queued for the same poll. The old route works before removal, the pending packet is suppressed, and a replacement route works after the callback throws. Physical input, modifiers and fullscreen need an interactive rig. |
 | OscController | L1 checked compatibility UDP replay including self-removal. L2 added UDP loopback in both profiles. L3 tested unload in installed compatibility replay and queued-packet retirement on native reload. | The removal case exercises cross-controller registry traversal and exception recovery in both profiles. It injects packets through the registered native handler to control when they are admitted. UDP delivery is covered by the separate loopback fixture. |
 | AudioJack and VideoEncoder | L1 used synthetic PipeWire PCM and native teardown. L3 checked JS encoder registration/unload and a borrowed audio attachment. | The additions use no audio source. Physical capture, recording synchronization, latency and streaming need the audio graph, endpoint or device that supplies those signals. |

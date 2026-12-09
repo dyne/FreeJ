@@ -400,16 +400,8 @@ static int visit_stroke(const GeoPath &path, double progress, GeoPath::Point off
 
   const auto tip = path.sample(progress);
   const auto end_at = [&](std::size_t i) { return i == tip.segment ? tip.point : segments[i].to; };
-  const auto fits_raster = [&](GeoPath::Point point) {
-    const double x = point.x + offset.x;
-    const double y = point.y + offset.y;
-    return x >= GeoPath::min_coordinate && x <= GeoPath::max_coordinate &&
-           y >= GeoPath::min_coordinate && y <= GeoPath::max_coordinate;
-  };
-  for (std::size_t i = 0; i <= tip.segment; ++i) {
-    if (!fits_raster(segments[i].from) || !fits_raster(end_at(i)))
-      return -1;
-  }
+  if (!path.prefix_fits(tip, offset))
+    return -1;
 
   for (std::size_t i = 0; i <= tip.segment; ++i) {
     const auto from = segments[i].from;

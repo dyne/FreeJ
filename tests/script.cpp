@@ -2,6 +2,9 @@
 #ifdef WITH_AUDIO
 #include <audio_collector.h>
 #endif
+#ifdef WITH_CAIRO
+#include <cairo_layer.h>
+#endif
 #include <controller.h>
 #include <generator_layer.h>
 #include <geo_layer.h>
@@ -688,6 +691,113 @@ void path_scene() {
     require(at(canvas(), 62, 14) == ink, "stroke recovers after validation errors");
     std::puts("PASS distance paths: neutral, elbow, gap, offsets, mutation, 11 cubic tips and validation");
 }
+
+#ifdef WITH_CAIRO
+void vector_path_scene() {
+    Context context;
+    auto *screen = attach_screen(context);
+    evaluate(context, R"JS(
+        var vector = new VectorLayer(48, 32);
+        var geometry = new GeometryLayer(48, 32);
+        if (!add_layer(vector)) throw Error("register vector canvas");
+        const route = geometry.path().moveTo(4.25, 8).lineTo(24.25, 8).lineTo(24.25, 18);
+        const other = vector.path().moveTo(6, 25).lineTo(12, 25).moveTo(24, 21).lineTo(28, 21);
+        const empty = vector.path();
+        if (route.length() !== 30 || route.pointAt(0.5).join() !== "19.25,8" ||
+            other.pointAt(0.6).join() !== "12,25" || empty.length() !== 0 ||
+            empty.pointAt(0.5) !== null)
+            throw Error("shared distance path measurements");
+        geometry.stroke(other); // A VectorLayer path also works on GeometryLayer.
+        vector.color(0x204060ff);
+        vector.lineWidth = 2;
+        vector.clear(0);
+        vector.stroke(route, {end: 0.5, offset: [1.5, 2]});
+    )JS", "vector path distance and cross-layer reuse");
+    auto *layer = dynamic_cast<CairoLayer *>(screen->layers.begin());
+    require(layer, "find the VectorLayer");
+    const auto canvas = [&] { return static_cast<const uint32_t *>(layer->feed()); };
+    const auto at = [](const uint32_t *pixels, int x, int y) { return pixels[y * 48 + x]; };
+    const auto ink = pixel(32, 64, 96);
+    const auto *pixels = canvas();
+    require(at(pixels, 7, 9) == ink && (at(pixels, 20, 10) & alpha_bitmask) &&
+            at(pixels, 21, 10) == 0 && at(pixels, 24, 15) == 0,
+            "Cairo stroke reveals the fractional translated prefix");
+    std::vector<uint32_t> halfway(pixels, pixels + 48 * 32);
+
+    evaluate(context, R"JS(
+        vector.clear(0);
+        vector.stroke(route);
+        vector.clear(0);
+        vector.stroke(route, {end: 0.5, offset: [1.5, 2]});
+    )JS", "vector path scrub backward");
+    require(std::equal(halfway.begin(), halfway.end(), canvas()), "backward reveal reproduces every pixel");
+
+    evaluate(context, R"JS(
+        vector.clear(0);
+        vector.stroke(other, {end: 0.6});
+    )JS", "vector path contour break");
+    pixels = canvas();
+    require(at(pixels, 7, 24) == ink && at(pixels, 25, 20) == 0, "exact break excludes the next contour");
+    evaluate(context, "vector.stroke(other, {end: 5});", "vector path full clamped progress");
+    pixels = canvas();
+    require(at(pixels, 25, 20) == ink && at(pixels, 18, 22) == 0, "contours are drawn without a bridge");
+
+    evaluate(context, R"JS(
+        vector.clear();
+        vector.clear(0);
+        vector.beginPath();
+        vector.moveTo(10, 4);
+        vector.lineTo(18, 4);
+        vector.save();
+        vector.translate(1, 2);
+        vector.stroke(route, {end: 0.5, color: 0xff0000ff});
+        vector.circle_fill(19.25, 8, 2, 0x00ff00ff);
+        vector.restore();
+        vector.stroke();
+        vector.stroke(empty);
+        vector.stroke(route, {end: -1});
+    )JS", "stroke transform, tip marker, legacy path and ink");
+    pixels = canvas();
+    require(at(pixels, 13, 3) == ink && at(pixels, 8, 9) == pixel(255, 0, 0) &&
+            at(pixels, 20, 10) == pixel(0, 255, 0) && at(pixels, 9, 7) == 0,
+            "packed overrides preserve legacy path and ink, and Cairo transforms align the tip");
+
+    std::vector<uint32_t> before_invalid(pixels, pixels + 48 * 32);
+    evaluate(context, R"JS(
+        function rejects(fn) {
+            try { fn(); } catch (e) { if (e instanceof Error) return; throw e; }
+            throw Error("expected catchable vector drawing error");
+        }
+        rejects(() => vector.stroke(route, {offset: [32767, 0]}));
+        rejects(() => vector.stroke(route, {end: Infinity}));
+        rejects(() => vector.stroke({}));
+        rejects(() => vector.circle_fill(0, 0, -1));
+    )JS", "invalid vector drawing arguments");
+    require(std::equal(before_invalid.begin(), before_invalid.end(), canvas()), "invalid operations leave the canvas intact");
+
+    evaluate(context, R"JS(
+        vector.clear();
+        const closed = vector.path().moveTo(4, 4).lineTo(14, 4).lineTo(14, 14).closePath();
+        if (closed.pointAt(1).join() !== "4,4") throw Error("path closes at its anchor");
+        vector.stroke(closed, {color: 0xff0000ff});
+    )JS", "vector clear and closed stroke");
+    pixels = canvas();
+    require(at(pixels, 0, 0) == ink && at(pixels, 9, 9) == pixel(255, 0, 0),
+            "clear uses layer ink and a closed contour strokes the closing edge");
+
+    evaluate(context, R"JS(
+        vector.clear(0);
+        const curve = vector.path().moveTo(4, 25).bezierCurveTo(4, 5, 44, 5, 44, 25);
+        const [x, y] = curve.pointAt(0.5);
+        if (Math.hypot(x - 24, y - 10) > 1e-8) throw Error("symmetric cubic midpoint");
+        vector.stroke(curve, {end: 0.5});
+    )JS", "Cairo cubic reveal using measured distance");
+    pixels = canvas();
+    require(at(pixels, 4, 24) == ink && at(pixels, 23, 10) == ink && at(pixels, 25, 10) == 0,
+            "Cairo draws the curved prefix up to the same measured point");
+    std::puts("PASS VectorLayer path reuse, measured reveal, contours, tip marker and legacy stroke");
+}
+#endif
 
 void drawing_scene() {
     Context context;
@@ -2074,6 +2184,12 @@ int main(int argc, char **argv) {
             layer_formats(argv[2]);
             return EXIT_SUCCESS;
         }
+#ifdef WITH_CAIRO
+        if (argc == 2 && std::string(argv[1]) == "vector-path") {
+            vector_path_scene();
+            return EXIT_SUCCESS;
+        }
+#endif
         if (argc == 2 && std::string(argv[1]) == "scene") {
             scene();
             contour_scene();

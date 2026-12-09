@@ -314,6 +314,10 @@ add_test(NAME freej-script-recipes COMMAND "${Python3_EXECUTABLE}"
     --output "${PROJECT_BINARY_DIR}/tests/recipe-evidence")
 set_tests_properties(freej-script-recipes PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 add_test(NAME freej-script-scene COMMAND freej-script-test scene)
+if(FREEJ_WITH_CAIRO)
+    add_test(NAME freej-script-vector-path COMMAND freej-script-test vector-path)
+    set_tests_properties(freej-script-vector-path PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+endif()
 add_test(NAME freej-layer-formats COMMAND freej-script-test layer-formats
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/fixtures/legacy-layout/source.mkv")
 set_tests_properties(freej-layer-formats PROPERTIES TIMEOUT 30 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
