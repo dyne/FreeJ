@@ -7,14 +7,11 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
-#include <csignal>
 
 namespace freej_edit {
 namespace {
-volatile std::sig_atomic_t interrupted=0;
 thread_local bool poll_window=false;
 thread_local std::stop_token background_stop;
-void interrupt(int) { interrupted=1; }
 
 struct ClipRange {
   Rational begin,end;
@@ -45,7 +42,7 @@ std::unique_lock<std::timed_mutex> foreground_lock(std::timed_mutex &mutex) {
 }
 
 bool preview_interrupted() {
-  if (interrupted || background_stop.stop_requested()) return true;
+  if (freej_engine::InterruptSignal::requested() || background_stop.stop_requested()) return true;
   if (!poll_window) return false;
   using Clock=std::chrono::steady_clock;
   static thread_local auto last=Clock::time_point{};
@@ -60,24 +57,9 @@ void check_preview_interrupt() {
   if (preview_interrupted()) throw Error("interrupted","/preview","preview closed");
 }
 
-struct PreviewInterrupt::State {
-  struct sigaction previous{};
-};
-PreviewInterrupt::PreviewInterrupt():state_(std::make_unique<State>()) {
-  interrupted=0;
-  struct sigaction action{};
-  action.sa_handler=interrupt;
-  sigemptyset(&action.sa_mask);
-  if (::sigaction(SIGINT,&action,&state_->previous)<0)
-    throw Error("playback_error","/preview","could not install preview interrupt handler");
-}
-PreviewInterrupt::~PreviewInterrupt() {
-  poll_window=false;
-  ::sigaction(SIGINT,&state_->previous,nullptr);
-  interrupted=0;
-}
+PreviewInterrupt::~PreviewInterrupt() { poll_window=false; }
 void PreviewInterrupt::watch_window() { poll_window=true; }
-int PreviewInterrupt::exit_status() const { return interrupted ? 130 : 0; }
+int PreviewInterrupt::exit_status() const { return freej_engine::InterruptSignal::requested() ? 130 : 0; }
 
 struct PreviewVideoIndex::State {
   MediaInfo source;

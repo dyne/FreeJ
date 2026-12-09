@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video_index.h"
+#include "../engine/interrupt_signal.h"
 #include <mutex>
 #include <thread>
 
@@ -42,15 +43,14 @@ private:
 
 class PreviewInterrupt {
 public:
-  PreviewInterrupt();
+  PreviewInterrupt()=default;
   ~PreviewInterrupt();
   void watch_window();
   int exit_status() const;
   PreviewInterrupt(const PreviewInterrupt &)=delete;
   PreviewInterrupt &operator=(const PreviewInterrupt &)=delete;
 private:
-  struct State;
-  std::unique_ptr<State> state_;
+  freej_engine::InterruptSignal signal_;
 };
 
 struct Project;
