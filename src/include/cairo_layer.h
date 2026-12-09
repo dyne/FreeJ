@@ -23,9 +23,14 @@
 #ifdef WITH_CAIRO
 
 #include <color.h>
+#include <geo_path.h>
+#include <layer.h>
 
 #include <cairo.h>
 #include <jsapi.h>
+#include <mutex>
+#include <optional>
+#include <vector>
 
 class CairoColor: public Color {
 
@@ -68,6 +73,10 @@ class CairoLayer: public Layer {
   void close_path();
   void fill();
   void stroke();
+  bool stroke_path(const GeoPath &path, double progress, GeoPath::Point offset,
+                   std::optional<uint32_t> ink);
+  bool clear(std::optional<uint32_t> ink);
+  bool circle_fill(double x, double y, double radius, std::optional<uint32_t> ink);
   void scale(double xx, double yy);
   void rotate(double angle);
   void translate(int xx, int yy);
@@ -92,9 +101,8 @@ class CairoLayer: public Layer {
 
  private:
   cairo_surface_t *surf;
-  void *pixels;
-
-  int stride;
+  std::mutex drawing_mutex_;
+  std::vector<uint32_t> snapshot_;
   
    // allow to use Factory on this class
   FACTORY_ALLOWED

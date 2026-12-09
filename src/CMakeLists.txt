@@ -50,7 +50,7 @@ add_library(libfreej ${engine_library_type}
     sdl_blits.cpp sdl_screen.cpp sdlgl_screen.cpp gl_screen.cpp soft_screen.cpp aa_screen.cpp
     context_js.cpp parameter_js.cpp layer_js.cpp filter_js.cpp screen_js.cpp
     jsparser.cpp script_thread.cpp callbacks_js.cpp video_encoder_js.cpp cam_layer_js.cpp image_layer_js.cpp
-    text_layer_js.cpp geo_layer_js.cpp generator_layer_js.cpp video_layer_js.cpp
+    text_layer_js.cpp geo_layer_js.cpp geo_path_js.cpp generator_layer_js.cpp video_layer_js.cpp
     cairo_layer_js.cpp audio_collector_js.cpp kbd_ctrl_js.cpp)
 set_target_properties(libfreej PROPERTIES OUTPUT_NAME freej
     VERSION "${FREEJ_LIBRARY_ABI}.0.0" SOVERSION "${FREEJ_LIBRARY_ABI}")

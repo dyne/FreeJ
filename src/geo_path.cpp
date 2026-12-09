@@ -69,11 +69,17 @@ bool flatten_cubic(std::vector<Segment> &segments, const Cubic &cubic,
 
 void GeoPath::move_to(Point point) {
   current_ = anchor_ = point;
+  starts_contour_ = true;
 }
 
 bool GeoPath::line_to(Point point) {
+  const auto first = segments_.size();
   if (!current_ || !append_segment(segments_, *current_, point, max_segments))
     return false;
+  if (segments_.size() != first) {
+    segments_.back().starts_contour = starts_contour_;
+    starts_contour_ = false;
+  }
   current_ = point;
   return true;
 }
@@ -83,24 +89,35 @@ bool GeoPath::cubic_to(Point control1, Point control2, Point end) {
     return false;
   // Keep the existing path intact if this curve exceeds the segment budget.
   std::vector<Segment> curve;
-  const double start_distance = segments_.empty() ? 0.0 : segments_.back().end_distance;
+  const double start_distance = length();
   if (!flatten_cubic(curve, {*current_, control1, control2, end},
                      max_segments - segments_.size(), start_distance))
     return false;
-  segments_.insert(segments_.end(), curve.begin(), curve.end());
+  if (!curve.empty()) {
+    curve.front().starts_contour = starts_contour_;
+    segments_.insert(segments_.end(), curve.begin(), curve.end());
+    starts_contour_ = false;
+  }
   current_ = end;
   return true;
 }
 
 bool GeoPath::close() {
-  return !current_ || line_to(anchor_);
+  if (!current_)
+    return true;
+  if (!line_to(anchor_))
+    return false;
+  if (!starts_contour_)
+    segments_.back().closes_contour = true;
+  starts_contour_ = true;
+  return true;
 }
 
 GeoPath::Sample GeoPath::sample(double progress) const {
   if (progress == 0.0)
     return {0, segments_.front().from};
 
-  const double total = segments_.back().end_distance;
+  const double total = length();
   // Keep an exact normalized break on the preceding segment. Multiplying
   // progress back into distance can round it past a disjoint contour break.
   const auto tip = std::lower_bound(segments_.begin(), segments_.end(), progress,
@@ -118,4 +135,18 @@ std::optional<Point> GeoPath::point_at(double progress) const {
   if (segments_.empty())
     return current_;
   return sample(progress).point;
+}
+
+
+bool GeoPath::prefix_fits(Sample tip, Point offset) const {
+  const auto fits = [offset](Point point) {
+    const double x = point.x + offset.x;
+    const double y = point.y + offset.y;
+    return x >= min_coordinate && x <= max_coordinate &&
+           y >= min_coordinate && y <= max_coordinate;
+  };
+  for (std::size_t i = 0; i <= tip.segment; ++i)
+    if (!fits(segments_[i].from) || !fits(i == tip.segment ? tip.point : segments_[i].to))
+      return false;
+  return true;
 }

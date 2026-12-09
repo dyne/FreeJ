@@ -24,9 +24,17 @@
 
 #ifdef WITH_CAIRO
 #include <cairo_layer.h>
+#include "geo_path_js.h"
 
 
 DECLARE_CLASS("VectorLayer", vector_layer_class);
+
+namespace {
+JS(vector_layer_clear);
+JS(vector_layer_packed_color);
+JS(vector_layer_circle_fill);
+}
+
 
 ////////////////////////////////
 // Vector Layer methods
@@ -50,7 +58,11 @@ JSFunctionSpec vector_layer_methods[] = {
   JS_FN("closePath", (js_method<vector_layer_closepath, &vector_layer_class>), 0, 0),
   JS_FN("fill", (js_method<vector_layer_fill, &vector_layer_class>), 4, 0),
   JS_FN("fillRect", (js_method<vector_layer_fillrect, &vector_layer_class>), 4, 0),
+  JS_FN("path", (js_method<freej_path_js::create, &vector_layer_class>), 0, 0),
   JS_FN("stroke", (js_method<vector_layer_stroke, &vector_layer_class>), 4, 0),
+  JS_FN("clear", (js_method<vector_layer_clear, &vector_layer_class>), 0, 0),
+  JS_FN("color", (js_method<vector_layer_packed_color, &vector_layer_class>), 1, 0),
+  JS_FN("circle_fill", (js_method<vector_layer_circle_fill, &vector_layer_class>), 3, 0),
   JS_FN("push_color", (js_method<vector_layer_push_color, &vector_layer_class>), 0, 0),
   JS_FN("pop_color", (js_method<vector_layer_pop_color, &vector_layer_class>), 0, 0),
   JS_FS_END
@@ -409,16 +421,80 @@ JS(vector_layer_fill) {
   return true;
 }
 JS(vector_layer_stroke) {
-  func("%s",__FUNCTION__);
-  GET_LAYER(CairoLayer);  
-
-  if(argc>0) {
-    lay->set_color(cx, argc, argv, 0);
+  GET_LAYER(CairoLayer);
+  if (argc && argv[0].isObject()) {
+    freej_path_js::Stroke stroke;
+    if (argc > 2)
+      JS_ERROR("expected path and optional stroke options");
+    if (!freej_path_js::read_stroke(cx, argc, argv, stroke))
+      return false;
+    if (!lay->stroke_path(*stroke.path, stroke.end, stroke.offset, stroke.ink))
+      JS_ERROR("could not stroke path");
+    return true;
   }
 
+  if (argc > 4)
+    JS_ERROR("expected at most four color channels");
+  if (argc && !lay->set_color(cx, argc, argv, 0))
+    return false;
   lay->stroke();
   return true;
 }
+
+namespace {
+
+bool optional_ink(JSContext *cx, unsigned argc, const JS::HandleValueArray &argv,
+                  unsigned index, std::optional<uint32_t> &ink) {
+  if (argc <= index || argv[index].isUndefined())
+    return true;
+  if (!argv[index].isNumber())
+    JS_ERROR("expected a packed numeric color");
+  ink = JS::ToUint32(argv[index].toNumber());
+  return true;
+}
+
+JS(vector_layer_clear) {
+  GET_LAYER(CairoLayer);
+  std::optional<uint32_t> ink;
+  if (argc > 1)
+    JS_ERROR("clear accepts one optional packed color");
+  if (!optional_ink(cx, argc, argv, 0, ink))
+    return false;
+  if (!lay->clear(ink))
+    JS_ERROR("could not clear layer");
+  return true;
+}
+
+JS(vector_layer_packed_color) {
+  GET_LAYER(CairoLayer);
+  if (argc == 3 || argc == 4)
+    return lay->set_color(cx, argc, argv, 0);
+  if (argc != 1 || !argv[0].isNumber())
+    JS_ERROR("expected a packed color or RGB(A) channels");
+  const auto rgba = JS::ToUint32(argv[0].toNumber());
+  lay->color->set_rgba(rgba >> 24, (rgba >> 16) & 0xff, (rgba >> 8) & 0xff, rgba & 0xff);
+  return true;
+}
+
+JS(vector_layer_circle_fill) {
+  GET_LAYER(CairoLayer);
+  double x, y, radius;
+  std::optional<uint32_t> ink;
+  if (argc < 3 || argc > 4)
+    JS_ERROR("expected x, y, radius and optional packed color");
+  if (!js_get_double(cx, argv[0], x) || !js_get_double(cx, argv[1], y) ||
+      !js_get_double(cx, argv[2], radius) || !optional_ink(cx, argc, argv, 3, ink))
+    return false;
+  if (x < GeoPath::min_coordinate || x > GeoPath::max_coordinate ||
+      y < GeoPath::min_coordinate || y > GeoPath::max_coordinate ||
+      radius < 0 || radius > GeoPath::max_coordinate)
+    JS_ERROR("circle coordinates and radius are out of range");
+  if (!lay->circle_fill(x, y, radius, ink))
+    JS_ERROR("could not fill circle");
+  return true;
+}
+
+} // namespace
 
 JS(vector_layer_push_color) {
   func("%s",__FUNCTION__);

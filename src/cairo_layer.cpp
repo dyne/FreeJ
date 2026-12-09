@@ -28,6 +28,8 @@
 
 #include <jsparser_data.h>
 #include <factory.h>
+#include <cstring>
+#include <numbers>
 
 // our objects are allowed to be created trough the factory engine
 FACTORY_REGISTER_INSTANTIATOR(Layer, CairoLayer, VectorLayer, cairo);
@@ -55,7 +57,6 @@ CairoLayer::CairoLayer()
 
   surf = NULL;
   cairo = NULL;
-  pixels = NULL;
   color = NULL;
   saved_color = NULL;
 
@@ -66,35 +67,37 @@ CairoLayer::CairoLayer()
 
 CairoLayer::~CairoLayer() {
   stop();
-  
-  if(cairo)  cairo_destroy(cairo);
-  if(surf)   cairo_surface_destroy(surf);
-  if(pixels) free(pixels);
-  if(color) free(color);
+  delete color;
+  delete saved_color;
+  if (cairo) cairo_destroy(cairo);
+  if (surf) cairo_surface_destroy(surf);
 }
 
 bool CairoLayer::_init() {
-  // create the surface
-  stride = cairo_format_stride_for_width
-    (CAIRO_FORMAT_ARGB32, geo.w);
-  pixels = malloc (stride * geo.h);
-  surf = cairo_image_surface_create_for_data
-    ((unsigned char*)pixels, CAIRO_FORMAT_ARGB32, geo.w, geo.h, stride);
-  // create the drawing context
+  std::lock_guard lock(drawing_mutex_);
+  snapshot_.resize(geo.pixelsize);
+  surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, geo.w, geo.h);
   cairo = cairo_create(surf);
-  // This  function references  target,  so you  can immediately  call
-  // cairo_surface_destroy()  on it if  you don't  need to  maintain a
-  // separate reference to it.
+  if (cairo_status(cairo) != CAIRO_STATUS_SUCCESS)
+    return false;
 
-  color = new CairoColor( cairo );
-
+  color = new CairoColor(cairo);
   opened = true;
-  return(true);
-
+  return true;
 }
 
 void *CairoLayer::feed() {
-  return(pixels);
+  std::lock_guard lock(drawing_mutex_);
+  if (!surf || !opened)
+    return nullptr;
+  cairo_surface_flush(surf);
+  const auto *pixels = cairo_image_surface_get_data(surf);
+  const auto stride = cairo_image_surface_get_stride(surf);
+  // The worker may apply filters to this snapshot after releasing the canvas lock.
+  const auto row_bytes = std::size_t(geo.w) * sizeof(uint32_t);
+  for (int y = 0; y < geo.h; ++y)
+    std::memcpy(snapshot_.data() + std::size_t(y) * geo.w, pixels + std::size_t(y) * stride, row_bytes);
+  return snapshot_.data();
 }
 
 bool CairoLayer::open(const char *file) {
@@ -138,8 +141,101 @@ void CairoLayer::arc(double xc, double yc, double radius, double angle1, double 
 void CairoLayer::rect(double x1, double y1, double x2, double y2) {
   cairo_rectangle(cairo, x1, y1, x2, y2);
 }
-void CairoLayer::fill() { cairo_fill(cairo); }
-void CairoLayer::stroke() { cairo_stroke(cairo); }
+namespace {
+
+void use_packed_color(cairo_t *cr, std::optional<uint32_t> ink) {
+  if (!ink)
+    return;
+  const auto channel = [rgba = *ink](unsigned shift) { return ((rgba >> shift) & 0xff) / 255.0; };
+  cairo_set_source_rgba(cr, channel(24), channel(16), channel(8), channel(0));
+}
+
+// Cairo's save/restore does not include its current path.
+class SeparatePath {
+public:
+  explicit SeparatePath(cairo_t *cr) : cr_(cr), path_(cairo_copy_path(cr)) {
+    if (valid()) {
+      cairo_save(cr_);
+      cairo_new_path(cr_);
+    }
+  }
+  ~SeparatePath() {
+    if (valid()) {
+      cairo_restore(cr_);
+      cairo_new_path(cr_);
+      cairo_append_path(cr_, path_);
+    }
+    cairo_path_destroy(path_);
+  }
+  bool valid() const { return path_->status == CAIRO_STATUS_SUCCESS; }
+private:
+  cairo_t *cr_;
+  cairo_path_t *path_;
+};
+
+} // namespace
+
+void CairoLayer::fill() {
+  std::lock_guard lock(drawing_mutex_);
+  cairo_fill(cairo);
+}
+void CairoLayer::stroke() {
+  std::lock_guard lock(drawing_mutex_);
+  cairo_stroke(cairo);
+}
+
+bool CairoLayer::stroke_path(const GeoPath &path, double progress, GeoPath::Point offset,
+                              std::optional<uint32_t> ink) {
+  if (!(progress >= 0.0 && progress <= 1.0))
+    return false;
+  const auto &segments = path.segments();
+  if (progress == 0.0 || segments.empty())
+    return true;
+  const auto sample = path.sample(progress);
+  if (!path.prefix_fits(sample, offset))
+    return false;
+
+  std::lock_guard lock(drawing_mutex_);
+  SeparatePath isolated(cairo);
+  if (!isolated.valid())
+    return false;
+  use_packed_color(cairo, ink);
+  for (std::size_t i = 0; i <= sample.segment; ++i) {
+    const auto &segment = segments[i];
+    if (segment.starts_contour)
+      cairo_move_to(cairo, segment.from.x + offset.x, segment.from.y + offset.y);
+    if (segment.closes_contour && (i < sample.segment || progress >= segment.end_distance / path.length()))
+      cairo_close_path(cairo);
+    else {
+      const auto to = i == sample.segment ? sample.point : segment.to;
+      cairo_line_to(cairo, to.x + offset.x, to.y + offset.y);
+    }
+  }
+  cairo_stroke(cairo);
+  return cairo_status(cairo) == CAIRO_STATUS_SUCCESS;
+}
+
+bool CairoLayer::clear(std::optional<uint32_t> ink) {
+  std::lock_guard lock(drawing_mutex_);
+  cairo_save(cairo);
+  cairo_reset_clip(cairo);
+  use_packed_color(cairo, ink);
+  cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+  cairo_paint(cairo);
+  cairo_restore(cairo);
+  return cairo_status(cairo) == CAIRO_STATUS_SUCCESS;
+}
+
+bool CairoLayer::circle_fill(double x, double y, double radius, std::optional<uint32_t> ink) {
+  std::lock_guard lock(drawing_mutex_);
+  SeparatePath isolated(cairo);
+  if (!isolated.valid())
+    return false;
+  use_packed_color(cairo, ink);
+  cairo_arc(cairo, x, y, radius, 0.0, 2.0 * std::numbers::pi);
+  cairo_fill(cairo);
+  return cairo_status(cairo) == CAIRO_STATUS_SUCCESS;
+}
 void CairoLayer::set_line_width(double wid) { cairo_set_line_width(cairo, wid); }
 int CairoLayer::get_line_width() { return cairo_get_line_width(cairo); }
 
@@ -156,6 +252,7 @@ void CairoLayer::quad_curve_to(double x1, double y1, double x2, double y2) {
 }
 
 void CairoLayer::fill_rect(double x1, double y1, double x2, double y2) {
+  std::lock_guard lock(drawing_mutex_);
   cairo_save(cairo);
   cairo_rectangle(cairo, x1, y1, x2, y2);
   cairo_fill(cairo);
