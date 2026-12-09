@@ -1,4 +1,5 @@
 #include "media.h"
+#include "preview_index.h"
 #include "review_inputs.h"
 #include "play_profile.h"
 #include "play_progress.h"
@@ -62,13 +63,13 @@ Input open(const std::filesystem::path &path,const std::function<bool()> *cancel
     throw Error("invalid_request","/file","expected a readable local regular file");
   AVFormatContext *raw=avformat_alloc_context();
   if (!raw) throw std::bad_alloc();
-  if (cancelled) {
-    raw->interrupt_callback.callback=[](void *opaque) noexcept -> int {
-      try { const auto &stop=*static_cast<const std::function<bool()> *>(opaque); return stop && stop(); }
-      catch (...) { return 1; }
-    };
-    raw->interrupt_callback.opaque=const_cast<std::function<bool()> *>(cancelled);
-  }
+  raw->interrupt_callback.callback=[](void *opaque) noexcept -> int {
+    try {
+      const auto *stop=static_cast<const std::function<bool()> *>(opaque);
+      return preview_interrupted() || (stop && *stop && (*stop)());
+    } catch (...) { return 1; }
+  };
+  raw->interrupt_callback.opaque=const_cast<std::function<bool()> *>(cancelled);
   AVDictionary *options=nullptr;
   av_dict_set(&options,"protocol_whitelist","file",0);
   if (path.parent_path()=="/proc/self/fd") {
@@ -102,6 +103,7 @@ std::string hash(const std::filesystem::path &path) {
   std::uint64_t processed=0;
   std::array<unsigned char,65536> bytes;
   while (in) {
+    check_preview_interrupt();
     in.read(reinterpret_cast<char *>(bytes.data()),bytes.size());
     av_sha_update(sha.get(),bytes.data(),in.gcount());
     if (profile) profile->hash_bytes+=in.gcount();
@@ -148,7 +150,7 @@ struct Decoder {
   // Receive before reading another packet, including delayed frames after drain.
   bool next() {
     for (;;) {
-      if (cancelled && cancelled()) fail("decode media",AVERROR_EXIT);
+      if (preview_interrupted() || (cancelled && cancelled())) fail("decode media",AVERROR_EXIT);
       int status=avcodec_receive_frame(codec.get(),frame.get());
       if (status>=0) return true;
       if (status==AVERROR_EOF) return false;
@@ -258,7 +260,8 @@ MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,MediaV
   std::shared_ptr<ReviewInput> watched;
   if (verification!=MediaVerification::direct) watched=std::make_shared<ReviewInput>(path);
   auto input=open(watched ? watched->opened_path() : path);
-  if (verification==MediaVerification::preview) info.digest=watched->preview_digest(info.path,input->duration);
+  if (verification==MediaVerification::preview || verification==MediaVerification::progressive)
+    info.digest=watched->preview_digest(info.path,input->duration);
   else info.digest=watched ? watched->digest() : hash(path);
   info.review_input=std::move(watched);
   const auto tag=[&](const char *key) -> Json {
@@ -301,50 +304,189 @@ MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,MediaV
   return info;
 }
 
+struct VideoIndexScan::State {
+  Decoder decoder;
+  std::optional<FrameStamp> pending;
+  bool ended=false;
+  State(const std::filesystem::path &path,int stream,const std::function<bool()> &cancelled)
+      :decoder(path,stream,cancelled) {}
+
+  std::optional<FrameStamp> next_stamp() {
+    if (!decoder.next()) return std::nullopt;
+    const auto &frame=*decoder.frame;
+    const auto &stream=*decoder.stream;
+    if (stream.codecpar->codec_type!=AVMEDIA_TYPE_VIDEO)
+      throw Error("media_error","/video_stream","selected stream is not video");
+    if (frame.pts==AV_NOPTS_VALUE)
+      throw Error("unavailable_capability","/video_stream","exact editing requires original presentation timestamps");
+    FrameStamp stamp;
+    stamp.pts=frame.pts;
+    stamp.duration=frame.duration;
+    stamp.key_frame=frame.flags&AV_FRAME_FLAG_KEY;
+    stamp.time_base=Rational(stream.time_base.num,stream.time_base.den);
+    stamp.begin=Rational(stamp.pts)*stamp.time_base;
+    return stamp;
+  }
+};
+
+VideoIndexScan::VideoIndexScan(const std::filesystem::path &path,int stream,const std::function<bool()> &cancelled)
+    :state_(std::make_unique<State>(path,stream,cancelled)) {}
+VideoIndexScan::~VideoIndexScan()=default;
+void VideoIndexScan::seek(std::int64_t pts) {
+  state_->decoder.seek(pts);
+  state_->pending.reset();
+  state_->ended=false;
+}
+bool VideoIndexScan::next(FrameStamp &stamp) {
+  auto &s=*state_;
+  if (s.ended) return false;
+  if (!s.pending) s.pending=s.next_stamp();
+  if (!s.pending) { s.ended=true; return false; }
+  // Keep the previous frame until the decoder has provided its exact end.
+  auto next=s.next_stamp();
+  stamp=*s.pending;
+  s.pending=next;
+  if (next) stamp.end=next->begin;
+  else {
+    s.ended=true;
+    const auto &stream=*s.decoder.stream;
+    if (stamp.duration>0) stamp.end=stamp.begin+Rational(stamp.duration)*stamp.time_base;
+    else if (stream.duration!=AV_NOPTS_VALUE && stream.start_time!=AV_NOPTS_VALUE)
+      stamp.end=(Rational(stream.start_time)+Rational(stream.duration))*stamp.time_base;
+  }
+  if (!(stamp.begin<stamp.end))
+    throw Error("unavailable_capability","/video_stream",next ?
+        "presentation timestamps must strictly increase" : "last displayed frame has no known positive duration");
+  return true;
+}
+
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index) {
   return scan_video(path,index,0);
 }
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,std::size_t limit) {
   PlayProgress::Phase progress("building video index",path,index);
-  // nb_frames and duration*frame_rate are container estimates, particularly for
-  // VFR. Only the decode loop establishes this index's actual frame count.
   progress.work("frames",std::nullopt);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->index_ms : nullptr);
   std::vector<FrameStamp> frames;
-  Rational stream_end;
-  decode(path,index,std::nullopt,[&](const AVFrame &frame,const AVStream &stream) {
+  std::size_t previous_key=0,last_key=0;
+  VideoIndexScan scan(path,index,{});
+  FrameStamp stamp;
+  while (scan.next(stamp)) {
     if (limit && frames.size()>=limit)
       throw Error("media_error","/video/duration","decoded frame count exceeds the verification limit");
-    if (stream.codecpar->codec_type!=AVMEDIA_TYPE_VIDEO)
-      throw Error("invalid_request","/video_stream","selected stream is not video");
-    if (frame.pts==AV_NOPTS_VALUE)
-      throw Error("unavailable_capability","/video_stream","exact editing requires original presentation timestamps");
-    FrameStamp stamp;
-    stamp.index=frames.size(); stamp.pts=frame.pts; stamp.duration=frame.duration;
-    stamp.key_frame=frame.flags&AV_FRAME_FLAG_KEY;
-    stamp.time_base=Rational(stream.time_base.num,stream.time_base.den);
-    stamp.begin=Rational(stamp.pts)*stamp.time_base;
-    if (!frames.empty() && !(frames.back().begin<stamp.begin))
-      throw Error("unavailable_capability","/video_stream","presentation timestamps must strictly increase");
+    stamp.index=frames.size();
+    if (stamp.key_frame) { previous_key=last_key; last_key=frames.size(); }
+    stamp.seek_pts=frames.empty() ? stamp.pts : frames[previous_key].pts;
     frames.push_back(stamp);
     if (profile) ++profile->index_frames;
     progress.update(frames.size(),static_cast<double>(stamp.begin.num)/stamp.begin.den);
-    if (stream.duration!=AV_NOPTS_VALUE && stream.start_time!=AV_NOPTS_VALUE)
-      stream_end=(Rational(stream.start_time)+Rational(stream.duration))*stamp.time_base;
-    return false;
-  });
-  std::size_t previous_key=0,last_key=0;
-  for (std::size_t i=0;i<frames.size();++i) {
-    auto &f=frames[i];
-    if (f.key_frame) { previous_key=last_key; last_key=i; }
-    f.seek_pts=frames[previous_key].pts;
-    if (i+1<frames.size()) f.end=frames[i+1].begin;
-    else if (f.duration>0) f.end=f.begin+Rational(f.duration)*f.time_base;
-    else f.end=stream_end;
-    if (!(f.begin<f.end)) throw Error("unavailable_capability","/video_stream","last displayed frame has no known positive duration");
   }
   return frames;
+}
+
+namespace {
+bool mp4_table_boxes(std::ifstream &input,std::uint64_t begin,std::uint64_t end,unsigned depth,
+    std::size_t &boxes,bool &movie,const std::function<bool()> &cancelled) {
+  if (depth>6) return false;
+  for (auto offset=begin;offset<end;) {
+    if (++boxes>100000 || end-offset<8) return false;
+    if (cancelled && cancelled()) fail("index video",AVERROR_EXIT);
+    std::array<std::uint8_t,16> header{};
+    input.seekg(static_cast<std::streamoff>(offset));
+    if (!input.read(reinterpret_cast<char *>(header.data()),8)) return false;
+    auto size=std::uint64_t(AV_RB32(header.data()));
+    const std::string_view type(reinterpret_cast<const char *>(header.data()+4),4);
+    auto header_size=8u;
+    if (size==1) {
+      if (end-offset<16 || !input.read(reinterpret_cast<char *>(header.data()+8),8)) return false;
+      size=AV_RB64(header.data()+8);
+      header_size=16;
+    } else if (size==0) size=end-offset;
+    if (size<header_size || size>end-offset) return false;
+
+    // The demuxer's seek entries carry decode timestamps. Composition
+    // offsets, fragmented tables and timeline edits can change display
+    // timestamps independently of codec reordering.
+    if (type=="ctts" || type=="cslg" || type=="moof" || type=="mvex") return false;
+    if (type=="elst") {
+      std::array<std::uint8_t,28> edit{};
+      const auto length=size-header_size;
+      if ((length!=20 && length!=28) || !input.read(reinterpret_cast<char *>(edit.data()),length)) return false;
+      if (AV_RB32(edit.data())!=(length==28 ? 0x01000000u : 0u) || AV_RB32(edit.data()+4)!=1) return false;
+      const auto origin=length==28 ? AV_RB64(edit.data()+16) : AV_RB32(edit.data()+12);
+      if (origin || AV_RB32(edit.data()+length-4)!=0x00010000u) return false;
+    }
+    if (type=="moov") {
+      if (depth || movie) return false;
+      movie=true;
+    }
+    if (type=="moov" || type=="trak" || type=="mdia" || type=="minf" || type=="stbl" || type=="edts") {
+      if (!mp4_table_boxes(input,offset+header_size,offset+size,depth+1,boxes,movie,cancelled)) return false;
+    }
+    offset+=size;
+  }
+  return true;
+}
+
+bool mp4_has_direct_timestamps(const std::filesystem::path &path,const std::function<bool()> &cancelled) {
+  std::ifstream input(path,std::ios::binary|std::ios::ate);
+  const auto size=input.tellg();
+  std::size_t boxes=0;
+  bool movie=false;
+  return size>0 && mp4_table_boxes(input,0,static_cast<std::uint64_t>(size),0,boxes,movie,cancelled) && movie;
+}
+}
+
+std::vector<FrameStamp> mp4_video_index(const std::filesystem::path &path,int index,
+    const std::function<bool()> &cancelled) {
+  try {
+    auto input=open(path,&cancelled);
+    if (!std::string_view(input->iformat->name).starts_with("mov,") || index<0 ||
+        unsigned(index)>=input->nb_streams) return {};
+    auto *stream=input->streams[index];
+    const auto &codec=*stream->codecpar;
+    // Restrict table use to codecs and streams with one display sample per
+    // indexed packet, no reorder, and independently decodable frames.
+    const bool intra_codec=codec.codec_id==AV_CODEC_ID_H264 && codec.field_order==AV_FIELD_PROGRESSIVE;
+    const auto count=avformat_index_get_entries_count(stream);
+    if (!intra_codec || codec.video_delay || count<3 || count>2000000 ||
+        stream->nb_frames!=count || stream->start_time==AV_NOPTS_VALUE ||
+        stream->duration<=0 || stream->duration%count) return {};
+    const Rational base(stream->time_base.num,stream->time_base.den);
+    const auto rate=stream->avg_frame_rate;
+    const auto duration=stream->duration/count;
+    if (rate.num<=0 || rate.den<=0 || Rational(duration)*base!=Rational(rate.den,rate.num)) return {};
+    if (!mp4_has_direct_timestamps(path,cancelled)) return {};
+
+    std::vector<FrameStamp> frames;
+    frames.reserve(count);
+    for (int i=0;i<count;++i) {
+      if (i%1024==0 && cancelled && cancelled()) fail("index video",AVERROR_EXIT);
+      const auto *entry=avformat_index_get_entry(stream,i);
+      if (!entry || entry->flags!=AVINDEX_KEYFRAME || entry->size<=0 || entry->pos<0 ||
+          Wide(stream->start_time)+Wide(i)*duration!=entry->timestamp) return {};
+      const auto pts=entry->timestamp;
+      const auto begin=Rational(pts)*base;
+      frames.push_back({i,pts,duration,base,begin,begin+Rational(duration)*base,true,
+          i ? frames.back().pts : pts});
+    }
+
+    // Check decoded presentation and duration at separated table positions.
+    // If even one disagrees, the exact decoder scan provides the index.
+    for (const int sample:{0,count/2,count-1}) {
+      VideoIndexScan scan(path,index,cancelled);
+      if (sample) scan.seek(frames[sample].pts);
+      FrameStamp stamp;
+      const auto &expected=frames[sample];
+      if (!scan.next(stamp) || stamp.pts!=expected.pts || stamp.duration!=expected.duration ||
+          stamp.time_base!=base || stamp.end!=expected.end || !stamp.key_frame) return {};
+    }
+    return frames;
+  } catch (const Error &error) {
+    if (error.code=="interrupted") throw;
+    return {};
+  }
 }
 
 std::string digest_bytes(const std::uint8_t *bytes,std::size_t count) {
@@ -546,6 +688,7 @@ struct AudioStreamReader::State {
   std::int64_t decoded_samples=0;
   std::int64_t sample_limit;
   AudioIndex *build;
+  std::optional<std::int64_t> indexed_pts;
   std::optional<std::pair<Rational,Rational>> range;
   State(const std::filesystem::path &path,int stream,std::int64_t limit,AudioIndex *index,
         std::optional<std::pair<Rational,Rational>> selected,const std::function<void()> &checkpoint)
@@ -556,11 +699,13 @@ struct AudioStreamReader::State {
     opening.finish();
     decoder.cancelled={}; // The constructor's borrowed preparation ends here.
   }
-  bool read(AudioBlock &block) {
+  bool read(AudioBlock &block,std::optional<std::size_t> index_limit={}) {
     PlayProgress::Phase progress("preparing source audio",path,stream);
     progress.work("decoded samples",std::nullopt); progress.baseline(decoded_samples);
     auto *profile=PlayProfile::active;
-    while (decoder.next()) {
+    for (;;) {
+    if (index_limit && build->frames.size()==*index_limit) return true;
+    if (!decoder.next()) return false;
     const auto &frame=*decoder.frame;
     const auto &info=*decoder.stream;
     if (frame.nb_samples<0 || frame.nb_samples>std::numeric_limits<std::int64_t>::max()-decoded_samples)
@@ -597,7 +742,8 @@ struct AudioStreamReader::State {
           AV_CODEC_ID_PCM_S32BE,AV_CODEC_ID_PCM_F32LE,AV_CODEC_ID_PCM_F32BE,AV_CODEC_ID_PCM_F64LE,AV_CODEC_ID_PCM_F64BE};
       build->independent=std::find(std::begin(independent),std::end(independent),codec)!=std::end(independent) &&
           !av_frame_get_side_data(&frame,AV_FRAME_DATA_SKIP_SAMPLES) &&
-          (build->frames.empty() || build->frames.back().pts<frame.pts);
+          (!indexed_pts || *indexed_pts<frame.pts);
+      indexed_pts=frame.pts;
     }
     int skip=0,discard=0;
     if (const auto *side=av_frame_get_side_data(&frame,AV_FRAME_DATA_SKIP_SAMPLES)) {
@@ -629,7 +775,6 @@ struct AudioStreamReader::State {
                          converted.begin()+std::size_t(end)*block.channels);
     return true;
     }
-    return false;
   }
 };
 AudioStreamReader::AudioStreamReader(const std::filesystem::path &path,int stream,std::int64_t limit,
@@ -647,6 +792,26 @@ bool AudioStreamReader::next(AudioBlock &block,const std::function<void()> &chec
   struct Clear { std::function<bool()> &callback; ~Clear() { callback={}; } } clear{cancelled};
   try { return state_->read(block); }
   catch (...) { if (checkpoint) checkpoint(); throw; }
+}
+bool AudioStreamReader::scan_index(std::size_t count,const std::function<void()> &checkpoint) {
+  auto &s=*state_;
+  auto &cancelled=s.decoder.cancelled;
+  cancelled=[&] { if (checkpoint) checkpoint(); return false; };
+  struct Clear { std::function<bool()> &callback; ~Clear() { callback={}; } } clear{cancelled};
+  AudioBlock unused;
+  try { return s.read(unused,s.build->frames.size()+count); }
+  catch (...) { if (checkpoint) checkpoint(); throw; }
+}
+bool AudioStreamReader::seek_index(std::int64_t pts,int rate,const std::function<void()> &checkpoint) {
+  auto &decoder=state_->decoder;
+  const auto base=decoder.stream->time_base;
+  // With coarse ticks, the rounded audio sample grid depends on the earlier
+  // decoded history. Re-establish it by replaying from origin in that case.
+  if (Rational(1,rate)<Rational(base.num,base.den)) return false;
+  decoder.cancelled=[&] { if (checkpoint) checkpoint(); return false; };
+  struct Clear { std::function<bool()> &callback; ~Clear() { callback={}; } } clear{decoder.cancelled};
+  decoder.seek(pts);
+  return true;
 }
 const AudioData &AudioStreamReader::summary() const { return state_->audio; }
 

@@ -6,6 +6,7 @@
 #include "video_index.h"
 #include "review_inputs.h"
 #include "play_progress.h"
+#include "preview_index.h"
 #include <filter_instance.h>
 #include <frei0r_freej.h>
 #include <layout_fit.h>
@@ -131,8 +132,10 @@ void load_mixers(Project &p,std::set<std::string> &ids) {
         if(!join || (c.id!=m.outgoing && c.id!=m.incoming))
           if(m.begin<c.at || c.at+duration(c)<m.end) bad(f+"/inputs","composite inputs must cover the complete interval");
         const auto first=c.source_time(m.begin),end=c.source_time(m.end);
+        auto ready=c.preview_video ? c.preview_video->through(end) : std::unique_lock<std::timed_mutex>();
+        const auto &frames=c.preview_video ? c.preview_video->frames() : c.video_frames();
         auto covered=first;
-        for(const auto &stamp:c.video_frames()) {
+        for(const auto &stamp:frames) {
           if(!(covered<end)) break;
           if(!(covered<stamp.end)) continue;
           if(covered<stamp.begin) break;
@@ -269,9 +272,8 @@ Rational clip_alpha(const SequenceClip &c,Rational at,bool handle) {
   }
   return envelope*Rational(std::llround(clip_control(c,"opacity",at,1)*1000000000),1000000000);
 }
-std::int64_t frame_at(const SequenceClip &c,Rational output) {
+std::int64_t frame_at(const SequenceClip &c,Rational output,const std::vector<FrameStamp> &frames) {
   auto source=c.source_time(output);
-  const auto &frames=c.video_frames();
   auto it=std::upper_bound(frames.begin(),frames.end(),source,
       [](Rational t,const FrameStamp &f){return t<f.begin;});
   if (it==frames.begin() || !(source<(it-1)->end)) bad("/frame","source has a displayed picture gap");
@@ -636,12 +638,15 @@ private:
         return;
       }
       if (check) check();
-      auto index=frame_at(c,at);
+      auto ready=c.preview_video ? c.preview_video->through(c.source_time(at)) : std::unique_lock<std::timed_mutex>();
+      const auto &frames=c.preview_video ? c.preview_video->frames() : c.video_frames();
+      auto index=frame_at(c,at,frames);
       if (index!=indices_[n]) {
         if (!readers_[n]) readers_[n]=std::make_unique<PictureReader>(c.source.input_path(),c.stream);
-        pictures_[n]=readers_[n]->read(c.video_frames(),index,[&]{if(check) check();return false;},delivery_color_);
+        pictures_[n]=readers_[n]->read(frames,index,[&]{if(check) check();return false;},delivery_color_);
         indices_[n]=index;
       }
+      if (ready.owns_lock()) ready.unlock();
       const auto &pic=pictures_[n];
       if (c.crop_x+c.crop_width>pic.width || c.crop_y+c.crop_height>pic.height)
         throw Error("media_error","/canvas","source geometry changed");
@@ -775,6 +780,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
   const auto &d=p.document;
+  const bool progressive=verification==MediaVerification::progressive;
   if (d.has("caption_glossary")) p.caption_glossary=load_caption_glossary(d.at("caption_glossary"));
   std::set<std::string> ids;
   auto id=[&](const Json &v,const std::string &field) {
@@ -840,6 +846,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   }
   const auto &cc=array(d.at("clips"),"/clips");
   std::map<std::pair<std::string,int>,VideoIndex> picture_indexes;
+  std::map<std::pair<std::string,int>,std::shared_ptr<PreviewAudioIndex>> audio_indexes;
   for (std::size_t n=0;n<cc.size();++n) {
     auto f="/clips/"+std::to_string(n); const auto &v=cc[n];
     fields(v,f,{"id","asset","track","stream","at","range","fade_in","fade_out","transform"},{"effects"});
@@ -856,7 +863,10 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     if (c.at<Rational() || c.fade_in<Rational() || c.fade_out<Rational()) bad(f,"negative placement or fade");
     const auto &range=v.at("range"); fields(range,f+"/range",{"unit","start","end"}); auto unit=str(range.at("unit"),f+"/range/unit");
     if (c.kind=="video") {
-      if (p.watching_inputs) c.frames=p.video_indexes.load(c.source,c.stream,retained_indexes);
+      if (p.watching_inputs) {
+        c.frames=p.video_indexes.load(c.source,c.stream,retained_indexes,!progressive);
+        if (!c.frames) c.preview_video=p.video_indexes.prepare(c.source,c.stream,retained_indexes);
+      }
       else {
         const auto [index,inserted]=picture_indexes.try_emplace({c.asset,c.stream});
         if (inserted) index->second=std::make_shared<const std::vector<FrameStamp>>(scan_video(c.source.input_path(),c.stream));
@@ -865,8 +875,11 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     }
     if (unit=="frames" && c.kind=="video") {
       auto begin=num(range.at("start"),f+"/range/start"),end=num(range.at("end"),f+"/range/end");
-      if (end<=begin || std::uint64_t(end)>c.video_frames().size()) bad(f+"/range","invalid displayed frame handles");
-      c.begin=c.video_frames()[begin].begin; c.end=c.video_frames()[end-1].end;
+      if (end<=begin) bad(f+"/range","invalid displayed frame handles");
+      auto ready=c.preview_video ? c.preview_video->through_frame(end-1) : std::unique_lock<std::timed_mutex>();
+      const auto &frames=c.preview_video ? c.preview_video->frames() : c.video_frames();
+      if (std::uint64_t(end)>frames.size()) bad(f+"/range","invalid displayed frame handles");
+      c.begin=frames[begin].begin; c.end=frames[end-1].end;
     } else if (unit=="time") {
       c.begin=time(range.at("start"),f+"/range/start"); c.end=time(range.at("end"),f+"/range/end");
     } else bad(f+"/range/unit","audio requires time; video accepts frames or time");
@@ -875,12 +888,20 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     if (c.kind=="audio") {
       if (v.at("transform").has("box")) bad(f+"/transform/box","named box requires a video clip");
       if (!v.at("transform").null()) bad(f+"/transform","audio transform must be null");
-      auto data=validate_audio(c.source.input_path(),c.stream,c.begin,c.end,c.audio_index);
-      if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
-      c.available_begin=data.origin; c.available_end=data.end;
+      if (progressive) {
+        auto &index=audio_indexes[{c.source.digest,c.stream}];
+        if (!index) index=std::make_shared<PreviewAudioIndex>(c.source,c.stream);
+        c.preview_audio=index;
+        index->expect(c.begin,c.end);
+      } else {
+        auto data=validate_audio(c.source.input_path(),c.stream,c.begin,c.end,c.audio_index);
+        if (!data.has_samples || c.begin<data.origin || data.end<c.end) bad(f+"/range","audio trim exceeds decoded source handles");
+        c.available_begin=data.origin; c.available_end=data.end;
+      }
       p.audio_channels=channels;
     } else {
-      if (c.video_frames().empty() || c.begin<c.video_frames().front().begin || c.video_frames().back().end<c.end) bad(f+"/range","video trim exceeds displayed source handles");
+      if (c.preview_video) c.preview_video->expect(c.begin,c.end);
+      else if (c.video_frames().empty() || c.begin<c.video_frames().front().begin || c.video_frames().back().end<c.end) bad(f+"/range","video trim exceeds displayed source handles");
       auto transfer=str(stream.at("color").at("transfer"),f);
       auto pixel=str(stream.at("pixel_format"),f);
       const auto *description=av_pix_fmt_desc_get(av_get_pix_fmt(pixel.c_str()));
@@ -1006,7 +1027,7 @@ Json sequence_explain(const Project &p,std::int64_t index) {
     if (c.kind=="video" && c.active_at(r.begin)) {
       const auto &placement=layout.placement(c);
       video.emplace_back(Json::Object{{"source",identity(c)},
-        {"frame",c.video_frames()[frame_at(c,r.begin)].json()},{"source_time",c.source_time(r.begin).json()},
+        {"frame",c.video_frames()[frame_at(c,r.begin,c.video_frames())].json()},{"source_time",c.source_time(r.begin).json()},
         {"destination",destination_report(layout,placement)},
         {"sampling",placement.lanczos.value_or(c.lanczos) ? "lanczos" : "nearest"},
         {"alpha",(weight(c,r.begin)*Rational(std::llround(clip_control(c,"opacity",r.begin,1)*1000000000),1000000000)).json()},

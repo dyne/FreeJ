@@ -25,6 +25,17 @@ struct FrameStamp {
   std::int64_t seek_pts=0;
   Json json() const;
 };
+class VideoIndexScan {
+public:
+  VideoIndexScan(const std::filesystem::path &path,int stream,const std::function<bool()> &cancelled);
+  ~VideoIndexScan();
+  // Each emitted interval has a known end, including at a checkpoint boundary.
+  bool next(FrameStamp &stamp);
+  void seek(std::int64_t pts);
+private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 struct VideoPicture {
   std::vector<std::uint8_t> rgb;
   Json measurement_metadata;
@@ -65,6 +76,8 @@ public:
                     std::int64_t sample_limit,AudioIndex *index,const std::function<void()> &checkpoint={});
   ~AudioStreamReader();
   bool next(AudioBlock &block,const std::function<void()> &checkpoint={});
+  bool scan_index(std::size_t count,const std::function<void()> &checkpoint);
+  bool seek_index(std::int64_t pts,int sample_rate,const std::function<void()> &checkpoint);
   const AudioData &summary() const;
 private:
   struct State;
@@ -99,12 +112,14 @@ struct MediaInfo {
   std::shared_ptr<const class ReviewInput> review_input;
   const std::filesystem::path &input_path() const;
 };
-enum class MediaVerification { direct, watched, preview };
+enum class MediaVerification { direct, watched, preview, progressive };
 MediaInfo inspect(const std::filesystem::path &path);
 MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,
     MediaVerification verification=MediaVerification::direct);
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream);
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int stream,std::size_t limit);
+std::vector<FrameStamp> mp4_video_index(const std::filesystem::path &path,int index,
+    const std::function<bool()> &cancelled);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,
                           const std::vector<FrameStamp> &frames,std::int64_t index,bool linear=false);
 VideoPicture read_picture(const std::filesystem::path &path,int stream,

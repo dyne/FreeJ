@@ -57,6 +57,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME edit-play-startup-continuity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_play_startup_continuity.py"
             "$<TARGET_FILE:freej>" ${startup_barrier})
         set_tests_properties(edit-play-startup-continuity PROPERTIES TIMEOUT 60)
+        add_test(NAME edit-preview-background-index COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_preview_background_index.py"
+            "$<TARGET_FILE:freej>" ${startup_barrier} "$<TARGET_FILE:editor-video-index-load-driver>")
+        set_tests_properties(edit-preview-background-index PROPERTIES TIMEOUT 90)
         add_test(NAME edit-preparation-dummy-screen COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_preparation_dummy_screen.py"
             "$<TARGET_FILE:freej>" ${startup_barrier})
         set_tests_properties(edit-preparation-dummy-screen PROPERTIES TIMEOUT 100)

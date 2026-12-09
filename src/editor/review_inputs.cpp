@@ -109,7 +109,10 @@ std::string ReviewInput::digest() const {
   verify();
   std::string result;
   try { result=digest_file(opened_path()); }
-  catch (const Error &) { state_->uncertain(); }
+  catch (const Error &error) {
+    if (error.code=="interrupted") throw;
+    state_->uncertain();
+  }
   verify();
   return result;
 }

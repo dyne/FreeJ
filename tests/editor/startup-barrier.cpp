@@ -215,6 +215,14 @@ extern "C" int avcodec_receive_frame(AVCodecContext *codec,AVFrame *frame) {
   }
   const auto *selected=std::getenv("FREEJ_TEST_WORK_KIND");
   const auto *profile=freej_edit::PlayProfile::active;
+  if (result==0 && !probe_depth && !profile && codec->codec_type==AVMEDIA_TYPE_AUDIO &&
+      std::getenv("FREEJ_TEST_INDEX_CHECKPOINT_RELEASE")) {
+    static unsigned indexed=0;
+    if (++indexed==96) {
+      preparation_notice('I');
+      screen_release("FREEJ_TEST_INDEX_CHECKPOINT_RELEASE");
+    }
+  }
   static unsigned held=0;
   if (result==0 && selected && profile && held<2) {
     const bool video=std::strcmp(selected,"video")==0 && codec->codec_type==AVMEDIA_TYPE_VIDEO;

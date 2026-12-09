@@ -2,6 +2,8 @@
 #include "review_inputs.h"
 #include "play_profile.h"
 #include "play_progress.h"
+#include "preview_index.h"
+#include "local_write.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -22,6 +24,9 @@ extern "C" {
 namespace freej_edit {
 namespace {
 constexpr std::array<std::uint8_t,8> magic={'F','J','V','I','D','X','\r','\n'};
+constexpr std::array<std::uint8_t,8> checkpoint_magic={'F','J','V','P','F','X','\r','\n'};
+constexpr std::array<std::uint8_t,8> audio_magic={'F','J','A','I','D','X','\r','\n'};
+constexpr std::array<std::uint8_t,8> audio_checkpoint_magic={'F','J','A','P','F','X','\r','\n'};
 constexpr std::uint64_t version=1;
 constexpr std::size_t header_bytes=160,frame_bytes=88,checksum_bytes=64;
 constexpr std::size_t max_frames=2000000;
@@ -57,7 +62,7 @@ Rational rational(std::span<const std::uint8_t> bytes,std::size_t &offset) {
   if (value.num!=num || value.den!=den) throw Error("invalid_request","","noncanonical cached clock");
   return value;
 }
-bool frames_valid(const std::vector<FrameStamp> &frames) {
+bool frames_valid(const std::vector<FrameStamp> &frames,bool complete) {
   if (frames.empty() || frames.size()>max_frames) return false;
   std::size_t previous_key=0,last_key=0;
   const auto canonical=[](Rational r) {
@@ -73,7 +78,7 @@ bool frames_valid(const std::vector<FrameStamp> &frames) {
     if (i && (!(frames[i-1].begin<f.begin) || !(frames[i-1].end==f.begin))) return false;
     if (f.key_frame) { previous_key=last_key; last_key=i; }
     if (f.seek_pts!=frames[previous_key].pts) return false;
-    if (i+1==frames.size() && f.duration>0 && !(f.end==f.begin+Rational(f.duration)*f.time_base)) return false;
+    if (complete && i+1==frames.size() && f.duration>0 && !(f.end==f.begin+Rational(f.duration)*f.time_base)) return false;
   }
   return true;
 }
@@ -85,18 +90,13 @@ struct CacheFile {
     if (!pending.empty()) ::unlink(pending.c_str());
   }
 };
-void verify_source(const MediaInfo &source) {
-  source.review_input->verify_digest(source.digest);
-}
 // Stage a whole entry before its final source verification. Cache failures are
 // disposable, but source verification always runs and its errors escape.
-bool publish(const std::optional<std::filesystem::path> &entry,const VideoIndexKey &key,
-    const std::vector<FrameStamp> &frames,const MediaInfo &source) {
+bool publish(const std::optional<std::filesystem::path> &entry,const std::vector<std::uint8_t> &bytes,
+    const MediaInfo &source,bool full_verification) {
   CacheFile file;
   const bool ready=[&] {
-    if (!entry) return false;
-    const auto bytes=encode_video_index(key,frames);
-    if (bytes.empty()) return false;
+    if (!entry || bytes.empty()) return false;
     std::error_code error;
     std::filesystem::create_directories(entry->parent_path(),error);
     if (error) return false;
@@ -116,7 +116,8 @@ bool publish(const std::optional<std::filesystem::path> &entry,const VideoIndexK
     const auto fd=file.fd; file.fd=-1;
     return ::close(fd)==0;
   }();
-  verify_source(source);
+  if (full_verification) source.review_input->verify_digest(source.digest);
+  else source.review_input->verify();
   if (!ready) return false;
   const bool published=::rename(file.pending.c_str(),entry->c_str())==0;
   if (published) file.pending.clear();
@@ -162,11 +163,12 @@ std::optional<std::filesystem::path> video_index_cache_path(const VideoIndexKey 
   if (!root) return std::nullopt;
   return *root/(key.source_digest+"-"+std::to_string(key.stream)+"-"+video_index_compatibility()+".fjvi");
 }
-std::vector<std::uint8_t> encode_video_index(const VideoIndexKey &key,const std::vector<FrameStamp> &frames) {
+std::vector<std::uint8_t> encode_video_index(const VideoIndexKey &key,const std::vector<FrameStamp> &frames,bool complete) {
   try {
-    if (!key_valid(key) || !frames_valid(frames)) return {};
+    if (!key_valid(key) || !frames_valid(frames,complete)) return {};
+    const auto &signature=complete ? magic : checkpoint_magic;
     std::vector<std::uint8_t> out; out.reserve(header_bytes+frames.size()*frame_bytes+checksum_bytes);
-    out.insert(out.end(),magic.begin(),magic.end()); integer(out,version);
+    out.insert(out.end(),signature.begin(),signature.end()); integer(out,version);
     text(out,video_index_compatibility()); text(out,key.source_digest);
     integer(out,std::uint64_t(key.stream)); integer(out,frames.size());
     for (const auto &f:frames) {
@@ -179,10 +181,11 @@ std::vector<std::uint8_t> encode_video_index(const VideoIndexKey &key,const std:
   } catch (const Error &) { return {}; }
   catch (const std::bad_alloc &) { return {}; }
 }
-std::optional<std::vector<FrameStamp>> decode_video_index(std::span<const std::uint8_t> bytes,const VideoIndexKey &key) {
+std::optional<std::vector<FrameStamp>> decode_video_index(std::span<const std::uint8_t> bytes,const VideoIndexKey &key,bool complete) {
   try {
+    const auto &signature=complete ? magic : checkpoint_magic;
     if (!key_valid(key) || bytes.size()<header_bytes+checksum_bytes || bytes.size()>max_bytes ||
-        !std::equal(magic.begin(),magic.end(),bytes.begin())) return std::nullopt;
+        !std::equal(signature.begin(),signature.end(),bytes.begin())) return std::nullopt;
     std::size_t offset=magic.size();
     if (integer(bytes,offset)!=version || text(bytes,offset)!=video_index_compatibility() ||
         text(bytes,offset)!=key.source_digest || integer(bytes,offset)!=std::uint64_t(key.stream)) return std::nullopt;
@@ -200,12 +203,12 @@ std::optional<std::vector<FrameStamp>> decode_video_index(std::span<const std::u
       const auto key_flag=integer(bytes,offset); if (key_flag>1) return std::nullopt;
       f.key_frame=key_flag!=0; f.seek_pts=signed_integer(bytes,offset); frames.push_back(f);
     }
-    if (!frames_valid(frames)) return std::nullopt;
+    if (!frames_valid(frames,complete)) return std::nullopt;
     return frames;
   } catch (const Error &) { return std::nullopt; }
   catch (const std::bad_alloc &) { return std::nullopt; }
 }
-std::optional<std::vector<FrameStamp>> read_video_index(const std::filesystem::path &entry,const VideoIndexKey &key) {
+static std::optional<std::vector<std::uint8_t>> read_cache_bytes(const std::filesystem::path &entry) {
   try {
     // O_NONBLOCK prevents a FIFO open from waiting for a writer. Inspect the
     // opened object, not a racy pathname stat, before allocating or reading.
@@ -225,10 +228,129 @@ std::optional<std::vector<FrameStamp>> read_video_index(const std::filesystem::p
     ssize_t tail;
     do { tail=::read(file.fd,&extra,1); } while (tail<0 && errno==EINTR);
     if (tail!=0) return std::nullopt;
-    return decode_video_index(bytes,key);
+    return bytes;
   } catch (const std::bad_alloc &) { return std::nullopt; }
 }
-std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
+std::optional<std::vector<FrameStamp>> read_video_index(const std::filesystem::path &entry,const VideoIndexKey &key,bool complete) {
+  if (auto bytes=read_cache_bytes(entry)) return decode_video_index(*bytes,key,complete);
+  return std::nullopt;
+}
+
+static std::optional<std::filesystem::path> checkpoint_path(const VideoIndexKey &key,bool audio,bool complete) {
+  auto entry=video_index_cache_path(key);
+  if (entry && audio) entry->replace_extension(complete ? ".fjai" : ".fjap");
+  else if (entry && !complete) entry->replace_extension(".fjvp");
+  return entry;
+}
+
+static std::unique_ptr<LocalWriteLock> lock_checkpoint(const std::filesystem::path &entry) {
+  std::error_code error;
+  std::filesystem::create_directories(entry.parent_path(),error);
+  if (error) return {};
+  try { return std::make_unique<LocalWriteLock>(entry,"/cache","/cache","preview checkpoint"); }
+  catch (const Error &) { return {}; }
+}
+
+std::optional<std::vector<FrameStamp>> read_video_checkpoint(const MediaInfo &source,int stream) {
+  const VideoIndexKey key{source.digest,stream};
+  const auto entry=checkpoint_path(key,false,false);
+  if (entry) return read_video_index(*entry,key,false);
+  return std::nullopt;
+}
+
+bool store_preview_video_index(const MediaInfo &source,int stream,const std::vector<FrameStamp> &frames,bool complete) {
+  const VideoIndexKey key{source.digest,stream};
+  const auto checkpoint=checkpoint_path(key,false,false);
+  const auto entry=checkpoint_path(key,false,complete);
+  if (!checkpoint || frames.empty()) return false;
+  auto lock=lock_checkpoint(*checkpoint);
+  if (!lock) return false;
+  if (!complete) {
+    if (const auto previous=read_video_checkpoint(source,stream);previous && previous->size()>=frames.size()) return false;
+    const auto full=checkpoint_path(key,false,true);
+    if (full && read_video_index(*full,key)) return false;
+  }
+  const bool stored=publish(entry,encode_video_index(key,frames,complete),source,false);
+  if (stored && complete) {
+    std::error_code ignored;
+    std::filesystem::remove(*checkpoint,ignored);
+  }
+  return stored;
+}
+
+std::optional<AudioIndex> read_preview_audio_index(const MediaInfo &source,int stream,bool complete) {
+  const VideoIndexKey key{source.digest,stream};
+  const auto entry=checkpoint_path(key,true,complete);
+  if (!entry) return std::nullopt;
+  const auto file=read_cache_bytes(*entry);
+  constexpr std::size_t audio_header=header_bytes+8,audio_frame=56;
+  if (!file || file->size()<audio_header+checksum_bytes) return std::nullopt;
+  const std::span<const std::uint8_t> bytes=*file;
+  const auto &signature=complete ? audio_magic : audio_checkpoint_magic;
+  if (!std::equal(signature.begin(),signature.end(),bytes.begin())) return std::nullopt;
+  try {
+    std::size_t offset=signature.size();
+    if (integer(bytes,offset)!=version || text(bytes,offset)!=video_index_compatibility() ||
+        text(bytes,offset)!=key.source_digest || integer(bytes,offset)!=std::uint64_t(stream)) return std::nullopt;
+    const auto count=integer(bytes,offset),independent=integer(bytes,offset);
+    if (!count || count>max_frames || independent>1 ||
+        bytes.size()!=audio_header+count*audio_frame+checksum_bytes) return std::nullopt;
+    auto checksum_offset=bytes.size()-checksum_bytes;
+    const auto checksum=digest_bytes(bytes.data(),checksum_offset);
+    if (checksum!=text(bytes,checksum_offset)) return std::nullopt;
+    AudioIndex index;
+    index.independent=independent;
+    index.frames.reserve(count);
+    Rational end;
+    for (std::size_t i=0;i<count;++i) {
+      const auto pts=signed_integer(bytes,offset);
+      const auto begin=rational(bytes,offset);
+      const auto samples=integer(bytes,offset),rate=integer(bytes,offset),skip=integer(bytes,offset),discard=integer(bytes,offset);
+      if (pts==std::numeric_limits<std::int64_t>::min() || samples>std::numeric_limits<int>::max() ||
+          !rate || rate>std::numeric_limits<int>::max() || skip>samples || discard>samples-skip ||
+          (index.independent && (skip || discard || (i && pts<=index.frames.back().pts))) ||
+          (i && begin<end)) return std::nullopt;
+      if (!index.minimum_sample_rate || rate<std::uint64_t(index.minimum_sample_rate)) index.minimum_sample_rate=int(rate);
+      end=begin+Rational(samples,rate);
+      index.frames.push_back({pts,begin,int(samples),int(rate),int(skip),int(discard)});
+    }
+    return index;
+  } catch (const Error &) { return std::nullopt; }
+  catch (const std::bad_alloc &) { return std::nullopt; }
+}
+
+bool store_preview_audio_index(const MediaInfo &source,int stream,const AudioIndex &index,bool complete) {
+  const VideoIndexKey key{source.digest,stream};
+  const auto checkpoint=checkpoint_path(key,true,false);
+  const auto entry=checkpoint_path(key,true,complete);
+  if (!checkpoint || index.frames.empty() || index.frames.size()>max_frames) return false;
+  auto lock=lock_checkpoint(*checkpoint);
+  if (!lock) return false;
+  if (!complete) {
+    if (const auto previous=read_preview_audio_index(source,stream,false);
+        previous && previous->frames.size()>=index.frames.size()) return false;
+    if (read_preview_audio_index(source,stream,true)) return false;
+  }
+  const auto &signature=complete ? audio_magic : audio_checkpoint_magic;
+  std::vector<std::uint8_t> out(signature.begin(),signature.end());
+  out.reserve(header_bytes+8+index.frames.size()*56+checksum_bytes);
+  integer(out,version);
+  text(out,video_index_compatibility()); text(out,key.source_digest);
+  integer(out,std::uint64_t(stream)); integer(out,index.frames.size()); integer(out,index.independent);
+  for (const auto &frame:index.frames) {
+    integer(out,std::bit_cast<std::uint64_t>(frame.pts)); rational(out,frame.begin);
+    integer(out,frame.samples); integer(out,frame.rate); integer(out,frame.skip); integer(out,frame.discard);
+  }
+  const auto checksum=digest_bytes(out.data(),out.size()); text(out,checksum);
+  const bool stored=publish(entry,out,source,false);
+  if (stored && complete) {
+    std::error_code ignored;
+    std::filesystem::remove(*checkpoint,ignored);
+  }
+  return stored;
+}
+
+static std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream,bool build) {
   if (!source.review_input) return scan_video(source.input_path(),stream);
   source.review_input->verify();
   const VideoIndexKey key{source.digest,stream};
@@ -248,10 +370,11 @@ std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
         (!entry ? "cache location unavailable" : error ? "cache inaccessible" : exists ? "entry invalid or unreadable" : "entry absent"));
   }
   lookup.finish();
+  if (!build) return {};
   if (profile) { ++profile->index_cache_misses; ++profile->index_builds; }
   auto frames=scan_video(source.input_path(),stream);
   PlayProgress::Phase publication("publishing video index",source.path);
-  const auto published=publish(entry,key,frames,source);
+  const auto published=publish(entry,entry ? encode_video_index(key,frames) : std::vector<std::uint8_t>{},source,true);
   if (auto *progress=PlayProgress::active) progress->event(published ? "video index cache stored | disk | "+progress->name(source.path) :
       "video index cache not stored | disk | "+progress->name(source.path)+" | store unavailable or publication failed");
   if (profile) {
@@ -260,7 +383,11 @@ std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
   }
   return frames;
 }
-VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoIndexes *retained) {
+std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream) {
+  return load_video_index(source,stream,true);
+}
+
+VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoIndexes *retained,bool build) {
   if (!source.review_input)
     return std::make_shared<const std::vector<FrameStamp>>(scan_video(source.input_path(),stream));
   source.review_input->verify();
@@ -275,17 +402,42 @@ VideoIndex VideoIndexes::load(const MediaInfo &source,int stream,const VideoInde
     if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | current load");
     return found->second;
   }
+  if (!build && preparing_.contains(key)) return {};
   VideoIndex index;
-  if (retained) if (const auto found=retained->entries_.find(key);found!=retained->entries_.end()) {
+  if (retained) {
+    if (const auto found=retained->entries_.find(key);found!=retained->entries_.end()) index=found->second;
+    else if (const auto preparing=retained->preparing_.find(key);preparing!=retained->preparing_.end())
+      index=preparing->second->completed();
+  }
+  if (index) {
     PlayProgress::Phase lookup("looking up video index in memory cache",source.path);
     source.review_input->verify_index_hit(source.digest);
-    index=found->second;
     if (auto *profile=PlayProfile::active) ++profile->index_memory_hits;
     if (auto *progress=PlayProgress::active) progress->event("video index cache hit | memory | "+progress->name(source.path)+" | retained reload");
   }
-  if (!index) index=std::make_shared<const std::vector<FrameStamp>>(load_video_index(source,stream));
+  if (!index) {
+    auto frames=load_video_index(source,stream,build);
+    if (!build && frames.empty()) return {};
+    index=std::make_shared<const std::vector<FrameStamp>>(std::move(frames));
+  }
   verified_inputs_.insert(source.review_input.get());
   entries_.emplace(key,index);
+  return index;
+}
+
+std::shared_ptr<PreviewVideoIndex> VideoIndexes::prepare(const MediaInfo &source,int stream,const VideoIndexes *retained) {
+  const Key key{source.digest,stream,video_index_compatibility()};
+  auto &index=preparing_[key];
+  if (!index) {
+    std::vector<FrameStamp> frames;
+    if (retained) if (const auto found=retained->preparing_.find(key);found!=retained->preparing_.end())
+      frames=found->second->checkpoint();
+    if (auto *profile=PlayProfile::active) {
+      if (frames.empty()) ++profile->index_builds;
+      else ++profile->index_memory_hits;
+    }
+    index=std::make_shared<PreviewVideoIndex>(source,stream,std::move(frames));
+  }
   return index;
 }
 }

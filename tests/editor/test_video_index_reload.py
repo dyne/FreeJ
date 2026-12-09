@@ -260,7 +260,9 @@ def main():
                             key(display, window, ord("r"))
                             await_title(display, player, "Reload failed:", "Loaded revision 5")
                             failed = row("reload_index_result ", 5)
-                            assert failed["committed"] == 0 and failed["active_indexes"] == 1 and failed["scan_frames"] == 30
+                            # Screen preview needs only the new candidate's trim boundary before rejecting its effect.
+                            assert failed["committed"] == 0 and failed["active_indexes"] == 1
+                            assert failed["scan_frames"] == (25 if verb == "preview" else 30)
                             key(display, window, 0xff53)
                             await_title(display, player, "Sequence 00:00:00.040", "Paused")
                             key(display, window, 0xff51)

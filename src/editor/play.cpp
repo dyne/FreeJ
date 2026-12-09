@@ -1,6 +1,7 @@
 #include "play.h"
 #include "play_profile.h"
 #include "play_progress.h"
+#include "preview_index.h"
 #include "mix.h"
 #include "render.h"
 #include "review_notes.h"
@@ -486,9 +487,9 @@ struct Devices {
 
 class Player {
 public:
-  Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
+  Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings,MediaVerification verification)
     :p_(std::make_unique<Project>(std::move(p))),devices_(devices),
-      mix_(devices.audio ? std::make_unique<AudioWindow>(*p_) : nullptr),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {
+      mix_(devices.audio ? std::make_unique<AudioWindow>(*p_) : nullptr),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings),verification_(verification) {
       if (auto *profile=PlayProfile::active) profile->retained_indexes=p_->video_indexes.size();
     }
 
@@ -498,6 +499,7 @@ public:
       profile->ready=Clock::now();
     }
     locate(start,false);
+    indexes_.start(*p_);
     for (;;) {
       SDL_Event event;
       if (SDL_WaitEventTimeout(&event,paused_ ? 100 : 2)) {
@@ -568,6 +570,8 @@ public:
           }
         } while (SDL_PollEvent(&event));
       }
+      check_preview_interrupt();
+      indexes_.check();
       if (!paused_) advance();
     }
   }
@@ -597,7 +601,7 @@ private:
       };
       auto project=std::make_unique<Project>(load_project(p_->project_path,
           devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,
-          MediaVerification::preview,&p_->video_indexes,prepare_audio));
+          verification_,&p_->video_indexes,prepare_audio));
       if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
       auto selected=project->default_layout;
       const auto &id=p_->layouts[layout_].id;
@@ -665,10 +669,12 @@ private:
       }
       if (auto *profile=PlayProfile::active) profile->reload_pending=true;
       display();
+      indexes_.start(*p_);
       anchored_=Clock::now();
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume reload audio");
       PlayDiagnostics::print("%s | Sequence %s",reload_status_.c_str(),timecode(current_->request.begin).c_str());
     } catch (const Error &error) {
+      if (error.code=="interrupted") throw;
       if (auto *progress=PlayProgress::active) progress->failed();
       if (committed) throw;
       anchored_+=Clock::now()-began;
@@ -966,6 +972,8 @@ private:
   std::int64_t origin_=0,submitted_=0;
   Clock::time_point anchored_;
   std::string reload_status_;
+  MediaVerification verification_;
+  PreviewIndexWorker indexes_;
 };
 }
 
@@ -1003,77 +1011,85 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
     throw Error("invalid_request","/arguments","proposal playback cannot return to saved review notes");
   if ((note_id && (start || stop)) || (frame_override && !note_id))
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
-  PlayProfile profile(timings,entered);
-  PlayProgress progress(proposal ? "preparing proposal" : "loading project");
-  AudioOutput output;
-  const PrepareAudioOutput prepare_audio=[&](int channels,int rate) { output.stream=output.open(channels,rate); };
-  auto p=[&] {
-    PlayProgress::Phase loading(proposal ? "preparing proposal" : "loading project");
-    PlayTimer timer(timings ? &profile.load_ms : nullptr);
-    if (proposal) {
-      const auto predicted=patch_project(argv[2],*proposal,true);
-      // Proposal construction validates the patch and its base before exposing
-      // a candidate format; negotiate as soon as that validated candidate exists.
-      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),
-          ProjectLoadMode::read_only,MediaVerification::preview,nullptr,prepare_audio);
+  std::optional<PreviewInterrupt> interrupt;
+  if (screen_preview) interrupt.emplace();
+  const auto verification=screen_preview && !proposal ? MediaVerification::progressive : MediaVerification::preview;
+  try {
+    PlayProfile profile(timings,entered);
+    PlayProgress progress(proposal ? "preparing proposal" : "loading project");
+    AudioOutput output;
+    const PrepareAudioOutput prepare_audio=[&](int channels,int rate) { output.stream=output.open(channels,rate); };
+    auto p=[&] {
+      PlayProgress::Phase loading(proposal ? "preparing proposal" : "loading project");
+      PlayTimer timer(timings ? &profile.load_ms : nullptr);
+      if (proposal) {
+        const auto predicted=patch_project(argv[2],*proposal,true);
+        // Proposal construction validates the patch and its base before exposing
+        // a candidate format; negotiate as soon as that validated candidate exists.
+        return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),
+            ProjectLoadMode::read_only,MediaVerification::preview,nullptr,prepare_audio);
+      }
+      return load_project(argv[2],ProjectLoadMode::regular,verification,nullptr,prepare_audio);
+    }();
+    auto loaded=Clock::now();
+    if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
+    auto selected=p.resolve_layout(note_id ? std::nullopt:layout_id);
+    auto frame=[&](Rational t) {
+      if (!(t<p.finish)) throw Error("invalid_request","/time","review time outside sequence");
+      auto pos=t*p.cadence;
+      return pos.num/pos.den;
+    };
+    std::int64_t begin=0;
+    std::optional<std::int64_t> pause;
+    std::optional<ReturnedNote> returned;
+    if (note_id) {
+      const auto note=read_review_note(p.project_path,*note_id);
+      const auto revision=review_revision(p);
+      auto target=locate_review_note(p,note,revision,layout_id,frame_override);
+      if (!target.frame) {
+        std::cout<<editor_report_text(Json::Object{{"ok",false},{"note",note},{"current_revision",revision},
+            {"error",std::move(target.issue)}},json);
+        return 2;
+      }
+      selected=target.layout;
+      begin=*target.frame;
+      pause=begin;
+      const auto &original=note.at("position");
+      const auto &label=original.at("layout").null() ? original.at("sequence") : original.at("layout");
+      const auto &source=original.at("source_time");
+      returned=ReturnedNote{selected,begin,*note_id+" | "+target.status+" | Revision "+revision.at("number").dump(),
+          "Original "+std::get<std::string>(label.value)+" | Sequence "+timecode(review_note_time(original.at("sequence_time")))+
+              " | rev "+original.at("revision").at("number").dump(),
+          "Source "+(source.null() ? "--" : timecode(review_note_time(source))),
+          std::get<std::string>(note.at("text").value)};
+    } else {
+      begin=frame(start.value_or(Rational()));
+      if (stop) {
+        if (*stop<start.value_or(Rational())) throw Error("invalid_request","/pause-at","pause precedes start");
+        pause=frame(*stop);
+      }
     }
-    return load_project(argv[2],ProjectLoadMode::regular,MediaVerification::preview,nullptr,prepare_audio);
-  }();
-  auto loaded=Clock::now();
-  if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");
-  auto selected=p.resolve_layout(note_id ? std::nullopt:layout_id);
-  auto frame=[&](Rational t) {
-    if (!(t<p.finish)) throw Error("invalid_request","/time","review time outside sequence");
-    auto pos=t*p.cadence;
-    return pos.num/pos.den;
-  };
-  std::int64_t begin=0;
-  std::optional<std::int64_t> pause;
-  std::optional<ReturnedNote> returned;
-  if (note_id) {
-    const auto note=read_review_note(p.project_path,*note_id);
-    const auto revision=review_revision(p);
-    auto target=locate_review_note(p,note,revision,layout_id,frame_override);
-    if (!target.frame) {
-      std::cout<<editor_report_text(Json::Object{{"ok",false},{"note",note},{"current_revision",revision},
-          {"error",std::move(target.issue)}},json);
-      return 2;
+    PlayProgress::Phase opening("opening output");
+    PlayTimer device_timer(timings ? &profile.device_open_ms : nullptr);
+    auto flags=SDL_INIT_VIDEO;
+    check(SDL_InitSubSystem(flags),"initialize preview devices");
+    struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
+    if (timings) PlayDiagnostics::print("play_device video_driver=%s audio_driver=%s",
+        SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
+        SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
+    Devices devices(p,p.layouts[selected],proposal.has_value(),output);
+    if (interrupt) interrupt->watch_window();
+    device_timer.finish();
+    opening.finish();
+    if (returned) {
+      devices.note_font.emplace(p.layouts[selected]);
+      devices.returned_note=std::move(returned);
     }
-    selected=target.layout;
-    begin=*target.frame;
-    pause=begin;
-    const auto &original=note.at("position");
-    const auto &label=original.at("layout").null() ? original.at("sequence") : original.at("layout");
-    const auto &source=original.at("source_time");
-    returned=ReturnedNote{selected,begin,*note_id+" | "+target.status+" | Revision "+revision.at("number").dump(),
-        "Original "+std::get<std::string>(label.value)+" | Sequence "+timecode(review_note_time(original.at("sequence_time")))+
-            " | rev "+original.at("revision").at("number").dump(),
-        "Source "+(source.null() ? "--" : timecode(review_note_time(source))),
-        std::get<std::string>(note.at("text").value)};
-  } else {
-    begin=frame(start.value_or(Rational()));
-    if (stop) {
-      if (*stop<start.value_or(Rational())) throw Error("invalid_request","/pause-at","pause precedes start");
-      pause=frame(*stop);
-    }
+    PlayProgress::Phase picture("preparing first picture");
+    Player(std::move(p),devices,selected,pause,timings,verification).run(begin,loaded);
+  } catch (const Error &error) {
+    if (!interrupt || error.code!="interrupted") throw;
   }
-  PlayProgress::Phase opening("opening output");
-  PlayTimer device_timer(timings ? &profile.device_open_ms : nullptr);
-  auto flags=SDL_INIT_VIDEO;
-  check(SDL_InitSubSystem(flags),"initialize preview devices");
-  struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
-  if (timings) PlayDiagnostics::print("play_device video_driver=%s audio_driver=%s",
-      SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
-      SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
-  Devices devices(p,p.layouts[selected],proposal.has_value(),output);
-  device_timer.finish();
-  opening.finish();
-  if (returned) {
-    devices.note_font.emplace(p.layouts[selected]);
-    devices.returned_note=std::move(returned);
-  }
-  PlayProgress::Phase picture("preparing first picture");
-  Player(std::move(p),devices,selected,pause,timings).run(begin,loaded);
-  return 0;
+  return interrupt ? interrupt->exit_status() : 0;
 }
 }

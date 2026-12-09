@@ -38,6 +38,8 @@ struct SequenceScene {
   std::vector<std::filesystem::path> inputs;
   ReviewInputs review_inputs;
 };
+class PreviewVideoIndex;
+class PreviewAudioIndex;
 struct SequenceClip {
   std::string id, asset, track, kind, fit;
   MediaInfo source;
@@ -46,6 +48,8 @@ struct SequenceClip {
   Rational available_begin, available_end;
   VideoIndex frames;
   AudioIndex audio_index;
+  std::shared_ptr<PreviewVideoIndex> preview_video;
+  std::shared_ptr<PreviewAudioIndex> preview_audio;
   std::map<std::string,Automation> controls;
   std::vector<Effect> effects;
   bool lanczos=false;
