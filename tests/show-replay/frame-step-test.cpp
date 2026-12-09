@@ -179,7 +179,26 @@ void memory_frames(const FixtureDirectory &fixture) {
   for (size_t i = 0; i < trace.size(); i += 3)
     require(trace[i] == "input" && trace[i + 1] == "present" && trace[i + 2] == "time",
             "controller, presentation or clock order changed");
+
+  // Ordinary composition must resume from blank pixels after a Picture exit.
+  auto owner = std::make_shared<int>(0);
+  const std::vector<uint32_t> picture(width * height, 0xffaa55ff);
+  require(screen->picture_frame(picture, width, height, owner.get(), owner), "queue Picture sample");
+  screen->blit_layers();
+  require(std::equal(picture.begin(), picture.end(), surface), "present Picture sample");
+  screen->clear_picture_frame(owner.get());
+  screen->blit_layers();
+  for (size_t i = 0; i < cropped.size(); ++i)
+    require(surface[i] == (cropped[i] == background ? 0u : cropped[i]),
+            "disposing Picture must restore the ordinary partial layer stack");
+
   screen->rem_layer(image);
+  require(screen->picture_frame(picture, width, height, owner.get(), owner), "queue retiring Picture sample");
+  screen->blit_layers();
+  owner.reset();
+  screen->blit_layers();
+  require(std::all_of(surface, surface + width * height, [](uint32_t pixel) { return pixel == 0; }),
+          "unloading Picture must restore an empty screen");
 }
 
 #ifdef FREEJ_FREI0R_BUNDLED

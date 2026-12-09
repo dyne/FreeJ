@@ -45,13 +45,13 @@ shared frei0r adapter receives top-first BGRA bytes with straight alpha.
 `sample(clock)` returns `{width,height,pixels}` for inspection, with packed BGRA
 words on the supported little-endian release target. Use `render` for live
 output. Clocks are nonnegative finite seconds or `{frame,cadence:{num,den}}`.
-Parameters can be typed constants, live functions receiving `(seconds,clock)`, or saved controls
+Parameters can be typed constants, live functions receiving `(seconds,clock)` when sampled, or saved controls
 `{value,interpolation,keys:[{at:{num,den},value}]}`. Numeric keys support `hold`,
 `linear` and `ease-in-out`; other types require `hold`. A transition's progress
 has the same forms and must evaluate into `[0,1]`. `node.progress(value)` replaces
 a transition fader. Generic `node.set(params)` replaces the parameter map.
-Frame-clock key interpolation keeps rational time until the final ratio, matching
-saved automation at fractional cadences and nonzero origins. `Picture.valueAt`
+Keys are ordered by exact rational time. Frame clocks also select keys exactly
+and keep rational time until the final interpolation ratio. `Picture.valueAt`
 evaluates a saved control with the same clock contract. Numeric seconds retain
 ordinary floating-time interpolation.
 
@@ -70,6 +70,8 @@ limitations; a frozen clock alone does not reset plugin history. `dispose()` is
 idempotent, releases the native instance and clears its last output screen.
 Disposing an older output cannot clear a newer output's sample. Unloading its show
 also retires that show's screen sample at the next presentation tick.
+When a Picture sample retires, that tick recomposes the ordinary layers from a
+blank surface, including regions without a layer.
 Dispose output nodes before their inputs. Re-entry creates fresh nodes; disposed
 or detached sources fail explicitly. Reset or unload the show to stop its source
 workers and controllers through the normal show lifecycle.

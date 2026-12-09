@@ -71,7 +71,29 @@ var keys = {value: 0, interpolation: "linear", keys: [{at: {num: 0, den: 1}, val
 var keyed = Picture.transition(a, b, {style: "wipe-left", progress: keys});
 insist(JSON.stringify(keyed.sample(1)) === JSON.stringify(evidence.samples[2].frame), "keyframe midpoint");
 keyed.reset(); insist(JSON.stringify(keyed.sample(1)) === JSON.stringify(evidence.samples[2].frame), "reset reentry"); keyed.dispose();
+var faderCalls = 0;
+var frameFader = Picture.transition(a, b, {style: "wipe-left", progress: function (seconds, clock) {
+    ++faderCalls;
+    insist(seconds === .5, "fader seconds");
+    return clock.frame / clock.cadence.num;
+}});
+insist(faderCalls === 0, "construction does not sample the fader");
+var midpointClock = {frame: 1, cadence: {num: 2, den: 1}};
+insist(JSON.stringify(frameFader.sample(midpointClock)) === JSON.stringify(evidence.samples[2].frame) && faderCalls === 1,
+       "fader receives the requested frame clock");
+frameFader.dispose();
+var frameGrade = Picture.filter(c, "builtin:brightness", {p1: function (seconds, clock) { return clock.frame / 2; }});
 var alpha = Picture.filter(c, "builtin:brightness", {p1: .5}); evidence.alpha = alpha.sample(0); alpha.dispose();
+insist(JSON.stringify(frameGrade.sample(midpointClock)) === JSON.stringify(evidence.alpha), "filter receives the frame clock");
+frameGrade.dispose();
+var closeA = {num: 9007199254740989, den: 9007199254740990};
+var closeB = {num: 9007199254740990, den: 9007199254740991};
+insist(closeA.num / closeA.den === closeB.num / closeB.den, "fixture keys round to the same seconds");
+["hold", "linear", "ease-in-out"].forEach(function (interpolation) {
+    var close = {value: 0, interpolation: interpolation, keys: [{at: closeA, value: 1}, {at: closeB, value: 2}]};
+    insist(Picture.valueAt(close, {frame: closeA.num, cadence: {num: closeA.den, den: 1}}) === 1, "exact earlier key");
+    insist(Picture.valueAt(close, {frame: closeB.num, cadence: {num: closeB.den, den: 1}}) === 2, "exact later key");
+});
 var defaults = Picture.filter(a, "builtin:brightness", {p1: .75}); defaults.sample(0);
 defaults.set({}); insist(JSON.stringify(defaults.sample(0)) === JSON.stringify(evidence.samples[0].frame), "omitted controls restore defaults"); defaults.dispose();
 var rgb = Picture.mix("builtin:RGB", [a, b, c], {}); evidence.rgb = rgb.sample(0); rgb.dispose();
