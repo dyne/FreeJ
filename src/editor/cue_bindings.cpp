@@ -114,6 +114,30 @@ void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
     SDL_Rect destination{0,0,layout.width,layout.height};
     contain_layout_rect(destination,cue.width,cue.height);
     for (auto layer:b.layers) {
+#ifdef WITH_CAIRO
+      if (cue.kind == CueKind::vector) {
+        std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> canvas(
+            cairo_image_surface_create_for_data(static_cast<unsigned char *>(surface->pixels),
+                CAIRO_FORMAT_ARGB32, cue.width, cue.height, surface->pitch), cairo_surface_destroy);
+        VectorPainter painter(canvas.get());
+        if (!cue.paint_vector(*index, layer, painter, check))
+          throw Error("media_error","/geometry_cues","could not rasterize vector cue");
+        cairo_surface_flush(canvas.get());
+        for (int y=0;y<cue.height;++y) {
+          if (check && y%64==0) check();
+          auto *row=static_cast<unsigned char *>(surface->pixels)+std::size_t(y)*surface->pitch;
+          vector_pixels_straight(reinterpret_cast<uint32_t *>(row),cue.width);
+        }
+        Surface output(SDL_CreateSurfaceFrom(layout.width,layout.height,SDL_PIXELFORMAT_ARGB8888,
+            frame.pixels.data(),layout.width*int(sizeof(uint32_t))),SDL_DestroySurface);
+        const bool same_size=destination.w==cue.width && destination.h==cue.height;
+        if (!output || !SDL_SetSurfaceBlendMode(surface.get(),SDL_BLENDMODE_BLEND) ||
+            !(same_size ? SDL_BlitSurface(surface.get(),nullptr,output.get(),&destination) :
+                SDL_BlitSurfaceScaled(surface.get(),nullptr,output.get(),&destination,SDL_SCALEMODE_NEAREST)))
+          throw Error("media_error","/geometry_cues","could not composite vector cue");
+        continue;
+      }
+#endif
       if (!cue.drawing(*index,layer).paint(surface.get()))
         throw Error("media_error","/geometry_cues","could not rasterize geometry cue");
       for (int y=0;y<destination.h;++y) {

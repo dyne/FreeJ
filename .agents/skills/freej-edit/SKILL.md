@@ -63,6 +63,8 @@ sequence by hand, use the [three-second interview project](references/timeline.m
   drawing APIs before choosing a fallback. See the
   [hatch study](references/drawing.md#run-the-installed-hatch-study)
   and [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show).
+  [Vector overlay](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay):
+  atomically draw, save, and replay transparent Cairo cues over footage.
 
 ## Review and deliver
 

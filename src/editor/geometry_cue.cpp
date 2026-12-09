@@ -58,7 +58,8 @@ std::size_t GeometryCue::layers() const {
 }
 
 GeoDrawing GeometryCue::drawing(std::size_t frame, std::size_t layer) const {
-  if (frame >= frames() || layer >= layers()) invalid("frame or layer is outside the cue");
+  if (kind != CueKind::geometry || frame >= frames() || layer >= layers())
+    invalid("expected a geometry cue and valid frame and layer indices");
   const auto &commands = std::get<Json::Array>(
       std::get<Json::Array>(cue_frames(*this)[frame].at("layers").value)[layer].value);
   GeoDrawing result;
@@ -88,13 +89,67 @@ GeoDrawing GeometryCue::drawing(std::size_t frame, std::size_t layer) const {
   return result;
 }
 
+#ifdef WITH_CAIRO
+namespace {
+
+std::vector<VectorCommand> vector_program(const Json::Array &list) {
+  std::vector<VectorCommand> commands;
+  commands.reserve(list.size());
+  for (const auto &command : list) {
+    const auto &c = array(command, 1, 7);
+    const auto op = string(c[0]);
+    const auto specs = vector_ops();
+    const auto found = std::find_if(specs.begin(), specs.end(), [&](const auto &spec) { return spec.name == op; });
+    const auto count = c.size() - 1;
+    if (found == specs.end() || count < found->min_args || count > found->max_args)
+      invalid("unknown vector command or wrong argument count: " + op);
+    VectorCommand result{found->op};
+    result.count = count;
+    for (std::size_t i = 0; i < count; ++i) {
+      if (const auto *name = std::get_if<std::string>(&c[i + 1].value)) {
+        const auto style = vector_style_value(result.op, *name);
+        if (!style || i != 0) invalid("unknown fill rule or line cap");
+        result.args[i] = *style;
+      } else {
+        result.args[i] = number(c[i + 1], INT32_MIN, UINT32_MAX);
+      }
+    }
+    commands.push_back(result);
+  }
+  return commands;
+}
+
+} // namespace
+
+bool GeometryCue::paint_vector(std::size_t frame, std::size_t layer, VectorPainter &painter,
+                               const std::function<void()> &check) const {
+  if (kind != CueKind::vector || frame >= frames() || layer >= layers())
+    invalid("expected a vector cue and valid frame and layer indices");
+  const auto &program = vector_frames.at(frame * layers() + layer);
+  for (std::size_t i = 0; i < program.size(); ++i) {
+    if (check && i % 64 == 0) check();
+    if (!painter.apply(program[i])) return false;
+  }
+  return painter.complete();
+}
+#endif
+
 GeometryCue parse_geometry_cue(const std::string &text) {
   if (text.size() > GeometryCue::max_bytes) invalid("cue exceeds 4 MiB");
   GeometryCue cue;
   cue.document = Json::parse(text);
   const auto &doc = cue.document;
-  object(doc, {"format", "version", "canvas", "alpha", "cadence", "seed", "paths", "layers", "frames"});
-  if (string(doc.at("format")) != "freej-geometry-cue") invalid("unknown cue format");
+  if (!doc.has("format")) invalid("expected cue format");
+  const auto format = string(doc.at("format"));
+  if (format == "freej-geometry-cue") {
+    object(doc, {"format", "version", "canvas", "alpha", "cadence", "seed", "paths", "layers", "frames"});
+  } else if (format == "freej-vector-cue") {
+    object(doc, {"format", "version", "canvas", "alpha", "cadence", "seed", "layers", "frames"});
+#ifndef WITH_CAIRO
+    throw Error("unavailable_capability", "/cue", "vector cues require Cairo");
+#endif
+    cue.kind = CueKind::vector;
+  } else invalid("unknown cue format");
   if (integer(doc.at("version"), 1, INT64_MAX) != 1) invalid("unsupported cue version");
   if (string(doc.at("alpha")) != "straight-rgba8") invalid("expected straight-rgba8 alpha");
   object(doc.at("canvas"), {"width", "height"});
@@ -110,7 +165,7 @@ GeometryCue parse_geometry_cue(const std::string &text) {
   for (const auto &layer : array(doc.at("layers"), 1, 8))
     if (!names.insert(string(layer)).second) invalid("layer names must be unique");
   std::size_t segments = 0;
-  for (const auto &definition : array(doc.at("paths"), 0, 256)) {
+  if (cue.kind == CueKind::geometry) for (const auto &definition : array(doc.at("paths"), 0, 256)) {
     GeoPath path;
     for (const auto &command : array(definition, 1, 65536)) {
       const auto &c = array(command, 1, 7);
@@ -141,10 +196,21 @@ GeometryCue parse_geometry_cue(const std::string &text) {
     const auto &layers = array(frame.at("layers"), cue.layers(), cue.layers());
     for (std::size_t l = 0; l < layers.size(); ++l) {
       const auto &list = array(layers[l], 1, 65536);
-      const auto &first = array(list.front(), 2, 2);
+      const auto &first = array(list.front(), cue.kind == CueKind::geometry ? 2 : 1, 2);
       if (string(first[0]) != "clear") invalid("every frame/layer must start with clear");
       commands += list.size();
       if (commands > 65536) invalid("cue exceeds 65536 drawing commands");
+#ifdef WITH_CAIRO
+      if (cue.kind == CueKind::vector) {
+        cue.vector_frames.push_back(vector_program(list));
+        std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> test(
+            cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1), cairo_surface_destroy);
+        VectorPainter painter(test.get());
+        if (!cue.paint_vector(f, l, painter))
+          invalid("invalid vector command, transform, or unbalanced save/restore");
+        continue;
+      }
+#endif
       marks += cue.drawing(f, l).mark_count();
       if (marks > 4194304) invalid("cue exceeds 4194304 raster marks");
     }
@@ -182,8 +248,9 @@ std::filesystem::path geometry_cue_path(const std::string &relative) {
   return absolute;
 }
 
-std::string export_geometry_cue(const std::filesystem::path &path, const std::string &text) {
+std::string export_geometry_cue(const std::filesystem::path &path, const std::string &text, CueKind expected) {
   auto cue = parse_geometry_cue(text); // Validate every frame before touching output.
+  if (cue.kind != expected) invalid("cue format must match the layer type");
   const auto bytes = cue.document.dump() + "\n";
   if (bytes.size() > GeometryCue::max_bytes) invalid("canonical cue exceeds 4 MiB");
   LocalWriteLock lock(path, "/cue", "/cue", "geometry cue");

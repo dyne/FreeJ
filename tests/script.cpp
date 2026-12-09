@@ -797,6 +797,65 @@ void vector_path_scene() {
             "Cairo draws the curved prefix up to the same measured point");
     std::puts("PASS VectorLayer path reuse, measured reveal, contours, tip marker and legacy stroke");
 }
+
+JS(expect_vector_worker_frame) {
+    auto *context = js_get_owner(cx);
+    auto *layer = context && context->screen ? context->screen->layers.begin() : nullptr;
+    if (!layer || argc != 1 || !argv[0].isNumber()) JS_ERROR("expected a vector worker and color");
+    auto current = freej_engine::FrameAccess::layer(*layer);
+    const auto minimum = (current ? current->generation : 0) + 2;
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!current || current->generation < minimum) {
+        if (std::chrono::steady_clock::now() >= stop) JS_ERROR("vector worker did not publish");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        current = freej_engine::FrameAccess::layer(*layer);
+    }
+    const auto ink = JS::ToUint32(argv[0].toNumber());
+    if (!std::all_of(current->pixels.begin(), current->pixels.end(), [ink](auto p) { return p == ink; }))
+        JS_ERROR("vector worker observed a partial or incorrect canvas");
+    return true;
+}
+
+void vector_atomic_scene() {
+    Context context;
+    attach_screen(context);
+    context.js->with_owner([&] {
+        auto *cx = context.js->global_context;
+        JsRealmScope realm(*context.js->global_runtime);
+        JS::RootedObject global(cx, context.js->global_object);
+        require(JS_DefineFunction(cx, global, "expectVectorWorkerFrame",
+                                  js_method<expect_vector_worker_frame>, 1, 0), "install vector worker oracle");
+    });
+    evaluate(context, R"JS(
+        const vector = new VectorLayer(32, 24);
+        if (!add_layer(vector)) throw Error("attach vector canvas");
+        vector.clear(0xff0000ff);
+        vector.start();
+        expectVectorWorkerFrame(0xffff0000);
+        vector.draw(g => {
+            g.clear();
+            expectVectorWorkerFrame(0xffff0000);
+            g.color(0x00ff00ff);
+            g.fillRect(0, 0, 32, 24);
+            expectVectorWorkerFrame(0xffff0000);
+        });
+        expectVectorWorkerFrame(0xff00ff00);
+        const reason = new Error("cancel batch");
+        try {
+            vector.draw(g => {
+                g.clear();
+                expectVectorWorkerFrame(0xff00ff00);
+                throw reason;
+            });
+            throw Error("expected draw failure");
+        } catch (error) {
+            if (error !== reason) throw error;
+        }
+        expectVectorWorkerFrame(0xff00ff00);
+    )JS", "vector drawing publication while its worker reads the canvas");
+    std::puts("PASS vector worker publishes the old pixels until the whole batch succeeds");
+}
+
 #endif
 
 void drawing_scene() {
@@ -2187,6 +2246,10 @@ int main(int argc, char **argv) {
 #ifdef WITH_CAIRO
         if (argc == 2 && std::string(argv[1]) == "vector-path") {
             vector_path_scene();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "vector-atomic") {
+            vector_atomic_scene();
             return EXIT_SUCCESS;
         }
 #endif

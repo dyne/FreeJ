@@ -25,6 +25,7 @@
 #ifdef WITH_CAIRO
 #include <cairo_layer.h>
 #include "geo_path_js.h"
+#include "vector_draw_js.h"
 
 
 DECLARE_CLASS("VectorLayer", vector_layer_class);
@@ -33,6 +34,19 @@ namespace {
 JS(vector_layer_clear);
 JS(vector_layer_packed_color);
 JS(vector_layer_circle_fill);
+
+template<BindingMethod method>
+JS(guarded_write) {
+  GET_LAYER(CairoLayer);
+  return vector_canvas_write_allowed(cx, *lay) && method(cx, obj, argc, argv, rval);
+}
+
+template<BindingProperty property>
+JSP(guarded_property) {
+  GET_LAYER(CairoLayer);
+  return vector_canvas_write_allowed(cx, *lay) && property(cx, obj, vp);
+}
+
 }
 
 
@@ -42,38 +56,41 @@ JS(vector_layer_circle_fill);
 
 JSFunctionSpec vector_layer_methods[] = {
   ENTRY_METHODS(vector_layer_class),
-  JS_FN("set_color", (js_method<vector_layer_color, &vector_layer_class>), 4, 0),
-  JS_FN("translate", (js_method<vector_layer_translate, &vector_layer_class>), 2, 0),
-  JS_FN("scale", (js_method<vector_layer_scale, &vector_layer_class>), 2, 0),
-  JS_FN("rotate", (js_method<vector_layer_rotate, &vector_layer_class>), 1, 0),
-  JS_FN("save", (js_method<vector_layer_save, &vector_layer_class>), 0, 0),
-  JS_FN("restore", (js_method<vector_layer_restore, &vector_layer_class>), 0, 0),
-  JS_FN("lineTo", (js_method<vector_layer_lineto, &vector_layer_class>), 2, 0),
-  JS_FN("beginPath", (js_method<vector_layer_beginpath, &vector_layer_class>), 0, 0),
-  JS_FN("moveTo", (js_method<vector_layer_moveto, &vector_layer_class>), 2, 0),
-  JS_FN("quadraticCurveTo", (js_method<vector_layer_quadcurveto, &vector_layer_class>), 4, 0),
-  JS_FN("bezierCurveTo", (js_method<vector_layer_beziercurveto, &vector_layer_class>), 6, 0),
-  JS_FN("arc", (js_method<vector_layer_arc, &vector_layer_class>), 5, 0),
-  JS_FN("rect", (js_method<vector_layer_rect, &vector_layer_class>), 4, 0),
-  JS_FN("closePath", (js_method<vector_layer_closepath, &vector_layer_class>), 0, 0),
-  JS_FN("fill", (js_method<vector_layer_fill, &vector_layer_class>), 4, 0),
-  JS_FN("fillRect", (js_method<vector_layer_fillrect, &vector_layer_class>), 4, 0),
+  JS_FN("set_color", (js_method<guarded_write<vector_layer_color>, &vector_layer_class>), 4, 0),
+  JS_FN("translate", (js_method<guarded_write<vector_layer_translate>, &vector_layer_class>), 2, 0),
+  JS_FN("scale", (js_method<guarded_write<vector_layer_scale>, &vector_layer_class>), 2, 0),
+  JS_FN("rotate", (js_method<guarded_write<vector_layer_rotate>, &vector_layer_class>), 1, 0),
+  JS_FN("save", (js_method<guarded_write<vector_layer_save>, &vector_layer_class>), 0, 0),
+  JS_FN("restore", (js_method<guarded_write<vector_layer_restore>, &vector_layer_class>), 0, 0),
+  JS_FN("lineTo", (js_method<guarded_write<vector_layer_lineto>, &vector_layer_class>), 2, 0),
+  JS_FN("beginPath", (js_method<guarded_write<vector_layer_beginpath>, &vector_layer_class>), 0, 0),
+  JS_FN("moveTo", (js_method<guarded_write<vector_layer_moveto>, &vector_layer_class>), 2, 0),
+  JS_FN("quadraticCurveTo", (js_method<guarded_write<vector_layer_quadcurveto>, &vector_layer_class>), 4, 0),
+  JS_FN("bezierCurveTo", (js_method<guarded_write<vector_layer_beziercurveto>, &vector_layer_class>), 6, 0),
+  JS_FN("arc", (js_method<guarded_write<vector_layer_arc>, &vector_layer_class>), 5, 0),
+  JS_FN("rect", (js_method<guarded_write<vector_layer_rect>, &vector_layer_class>), 4, 0),
+  JS_FN("closePath", (js_method<guarded_write<vector_layer_closepath>, &vector_layer_class>), 0, 0),
+  JS_FN("fill", (js_method<guarded_write<vector_layer_fill>, &vector_layer_class>), 4, 0),
+  JS_FN("fillRect", (js_method<guarded_write<vector_layer_fillrect>, &vector_layer_class>), 4, 0),
   JS_FN("path", (js_method<freej_path_js::create, &vector_layer_class>), 0, 0),
-  JS_FN("stroke", (js_method<vector_layer_stroke, &vector_layer_class>), 4, 0),
-  JS_FN("clear", (js_method<vector_layer_clear, &vector_layer_class>), 0, 0),
-  JS_FN("color", (js_method<vector_layer_packed_color, &vector_layer_class>), 1, 0),
-  JS_FN("circle_fill", (js_method<vector_layer_circle_fill, &vector_layer_class>), 3, 0),
-  JS_FN("push_color", (js_method<vector_layer_push_color, &vector_layer_class>), 0, 0),
-  JS_FN("pop_color", (js_method<vector_layer_pop_color, &vector_layer_class>), 0, 0),
+  JS_FN("draw", (js_method<vector_layer_draw, &vector_layer_class>), 1, 0),
+  JS_FN("exportCue", (js_method<vector_layer_export_cue, &vector_layer_class>), 2, 0),
+  JS_FN("cueFrame", (js_method<vector_layer_cue_frame, &vector_layer_class>), 4, 0),
+  JS_FN("stroke", (js_method<guarded_write<vector_layer_stroke>, &vector_layer_class>), 4, 0),
+  JS_FN("clear", (js_method<guarded_write<vector_layer_clear>, &vector_layer_class>), 0, 0),
+  JS_FN("color", (js_method<guarded_write<vector_layer_packed_color>, &vector_layer_class>), 1, 0),
+  JS_FN("circle_fill", (js_method<guarded_write<vector_layer_circle_fill>, &vector_layer_class>), 3, 0),
+  JS_FN("push_color", (js_method<guarded_write<vector_layer_push_color>, &vector_layer_class>), 0, 0),
+  JS_FN("pop_color", (js_method<guarded_write<vector_layer_pop_color>, &vector_layer_class>), 0, 0),
   JS_FS_END
 };
 
 
 JSPropertySpec vector_layer_properties[] = {
-  JS_PSGS("fillStyle", (js_property<&vector_layer_class, vector_layer_fillstyle_g>), (js_property<&vector_layer_class, vector_layer_fillstyle_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
-  JS_PSGS("strokeStyle", (js_property<&vector_layer_class, vector_layer_strokestyle_g>), (js_property<&vector_layer_class, vector_layer_strokestyle_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
-  JS_PSGS("lineCap", (js_property<&vector_layer_class, vector_layer_linecap_g>), (js_property<&vector_layer_class, vector_layer_linecap_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
-  JS_PSGS("lineWidth", (js_property<&vector_layer_class, vector_layer_linewidth_g>), (js_property<&vector_layer_class, vector_layer_linewidth_s, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("fillStyle", (js_property<&vector_layer_class, vector_layer_fillstyle_g>), (js_property<&vector_layer_class, guarded_property<vector_layer_fillstyle_s>, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("strokeStyle", (js_property<&vector_layer_class, vector_layer_strokestyle_g>), (js_property<&vector_layer_class, guarded_property<vector_layer_strokestyle_s>, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("lineCap", (js_property<&vector_layer_class, vector_layer_linecap_g>), (js_property<&vector_layer_class, guarded_property<vector_layer_linecap_s>, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
+  JS_PSGS("lineWidth", (js_property<&vector_layer_class, vector_layer_linewidth_g>), (js_property<&vector_layer_class, guarded_property<vector_layer_linewidth_s>, true>), JSPROP_ENUMERATE | JSPROP_PERMANENT),
   JS_PS_END
 };
 

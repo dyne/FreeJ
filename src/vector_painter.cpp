@@ -1,0 +1,318 @@
+#include "vector_painter.h"
+#ifdef WITH_CAIRO
+
+#include <cmath>
+#include <numbers>
+
+namespace {
+
+constexpr VectorOpSpec operations[] = {
+  {VectorOp::clear, "clear", 0, 1},
+  {VectorOp::color, "color", 1, 4},
+  {VectorOp::begin_path, "beginPath", 0, 0},
+  {VectorOp::move, "moveTo", 2, 2},
+  {VectorOp::line, "lineTo", 2, 2},
+  {VectorOp::quadratic, "quadraticCurveTo", 4, 4},
+  {VectorOp::cubic, "bezierCurveTo", 6, 6},
+  {VectorOp::close_path, "closePath", 0, 0},
+  {VectorOp::rect, "rect", 4, 4},
+  {VectorOp::arc, "arc", 5, 5},
+  {VectorOp::fill, "fill", 0, 4},
+  {VectorOp::stroke, "stroke", 0, 4},
+  {VectorOp::fill_rect, "fillRect", 4, 4},
+  {VectorOp::circle_fill, "circle_fill", 3, 4},
+  {VectorOp::translate, "translate", 2, 2},
+  {VectorOp::scale, "scale", 2, 2},
+  {VectorOp::rotate, "rotate", 1, 1},
+  {VectorOp::save, "save", 0, 0},
+  {VectorOp::restore, "restore", 0, 0},
+  {VectorOp::fill_rule, "setFillRule", 1, 1},
+  {VectorOp::line_width, "setLineWidth", 1, 1},
+  {VectorOp::line_cap, "setLineCap", 1, 1},
+  {VectorOp::push_color, "push_color", 0, 0},
+  {VectorOp::pop_color, "pop_color", 0, 0},
+};
+
+bool in_range(double value, double minimum, double maximum) {
+  return value >= minimum && value <= maximum;
+}
+
+bool packed(double value) {
+  return in_range(value, 0, UINT32_MAX) && std::trunc(value) == value;
+}
+
+void use_ink(cairo_t *cr, uint32_t rgba) {
+  const auto channel = [rgba](unsigned shift) { return ((rgba >> shift) & 0xff) / 255.0; };
+  cairo_set_source_rgba(cr, channel(24), channel(16), channel(8), channel(0));
+}
+
+// Cairo's save and restore do not include the current path.
+class SeparatePath {
+public:
+  explicit SeparatePath(cairo_t *cr) : cr_(cr), path_(cairo_copy_path(cr)) {
+    if (valid()) {
+      cairo_save(cr_);
+      cairo_new_path(cr_);
+    }
+  }
+  ~SeparatePath() {
+    if (valid()) {
+      cairo_restore(cr_);
+      cairo_new_path(cr_);
+      cairo_append_path(cr_, path_);
+    }
+    cairo_path_destroy(path_);
+  }
+  bool valid() const { return path_->status == CAIRO_STATUS_SUCCESS; }
+private:
+  cairo_t *cr_;
+  cairo_path_t *path_;
+};
+
+bool set_color(cairo_t *cr, const VectorCommand &command) {
+  const auto &a = command.args;
+  const auto n = command.count;
+  if (!n)
+    return true;
+  if (n == 1 && command.op == VectorOp::color) {
+    if (!packed(a[0])) return false;
+    use_ink(cr, static_cast<uint32_t>(a[0]));
+    return true;
+  }
+  for (unsigned i = 0; i < n; ++i)
+    if (!in_range(a[i], 0, 255)) return false;
+  const auto alpha = (n == 2 ? a[1] : n == 4 ? a[3] : 255) / 255.0;
+  cairo_set_source_rgba(cr, a[0] / 255.0, a[n < 3 ? 0 : 1] / 255.0,
+                       a[n < 3 ? 0 : 2] / 255.0, alpha);
+  return true;
+}
+
+bool valid_matrix(cairo_t *cr) {
+  cairo_matrix_t m;
+  cairo_get_matrix(cr, &m);
+  for (double n : {m.xx, m.xy, m.yx, m.yy, m.x0, m.y0})
+    if (!in_range(n, -1e6, 1e6)) return false;
+  return true;
+}
+
+} // namespace
+
+std::span<const VectorOpSpec> vector_ops() { return operations; }
+const VectorOpSpec &vector_spec(VectorOp op) { return operations[static_cast<unsigned>(op)]; }
+
+std::optional<double> vector_style_value(VectorOp op, std::string_view name) {
+  if (op == VectorOp::fill_rule) {
+    if (name == "nonzero") return CAIRO_FILL_RULE_WINDING;
+    if (name == "evenodd") return CAIRO_FILL_RULE_EVEN_ODD;
+  } else if (op == VectorOp::line_cap) {
+    if (name == "butt") return CAIRO_LINE_CAP_BUTT;
+    if (name == "round") return CAIRO_LINE_CAP_ROUND;
+    if (name == "square") return CAIRO_LINE_CAP_SQUARE;
+  }
+  return {};
+}
+
+
+VectorPainter::VectorPainter(cairo_surface_t *surface, cairo_t *style)
+  : cr_(cairo_create(surface), cairo_destroy) {
+  if (!style || !ok()) return;
+  auto *cr = context();
+  cairo_matrix_t matrix;
+  cairo_get_matrix(style, &matrix);
+  cairo_set_matrix(cr, &matrix);
+  cairo_set_source(cr, cairo_get_source(style));
+  cairo_set_line_width(cr, cairo_get_line_width(style));
+  cairo_set_line_cap(cr, cairo_get_line_cap(style));
+  cairo_set_line_join(cr, cairo_get_line_join(style));
+  cairo_set_miter_limit(cr, cairo_get_miter_limit(style));
+  cairo_set_fill_rule(cr, cairo_get_fill_rule(style));
+  cairo_set_antialias(cr, cairo_get_antialias(style));
+  cairo_set_operator(cr, cairo_get_operator(style));
+}
+
+bool VectorPainter::ok() const {
+  return cairo_status(context()) == CAIRO_STATUS_SUCCESS &&
+         cairo_surface_status(cairo_get_target(context())) == CAIRO_STATUS_SUCCESS;
+}
+
+bool VectorPainter::charge(std::size_t cost) {
+  constexpr std::size_t limit = 1u << 20;
+  if (cost > limit - work_) return false;
+  work_ += cost;
+  return true;
+}
+
+bool VectorPainter::stroke_path(const GeoPath &path, double progress, GeoPath::Point offset,
+                                std::optional<uint32_t> ink) {
+  return charge(path_work_ + path.segments().size()) &&
+      vector_stroke_path(context(), path, progress, offset, ink);
+}
+
+
+bool VectorPainter::apply(const VectorCommand &command) {
+  auto *cr = context();
+  const auto &a = command.args;
+  const auto count = command.count;
+  const auto &spec = vector_spec(command.op);
+  if (!ok() || count < spec.min_args || count > spec.max_args)
+    return false;
+  const auto coordinate_count = command.op == VectorOp::circle_fill ? 3 :
+      command.op == VectorOp::arc ? 3 : count;
+  switch (command.op) {
+    case VectorOp::move: case VectorOp::line: case VectorOp::quadratic: case VectorOp::cubic:
+    case VectorOp::rect: case VectorOp::arc: case VectorOp::fill_rect: case VectorOp::circle_fill:
+    case VectorOp::translate: case VectorOp::scale: case VectorOp::rotate:
+      for (unsigned i = 0; i < coordinate_count; ++i)
+        if (!in_range(a[i], GeoPath::min_coordinate, GeoPath::max_coordinate)) return false;
+      break;
+    default: break;
+  }
+  // Operations that temporarily replace the current path copy its Cairo commands.
+  switch (command.op) {
+    case VectorOp::move: case VectorOp::line: case VectorOp::quadratic: case VectorOp::cubic:
+    case VectorOp::close_path: case VectorOp::rect: case VectorOp::arc:
+      path_work_ += command.op == VectorOp::arc ? 8 : 1;
+      if (!charge(1)) return false;
+      break;
+    case VectorOp::fill_rect: case VectorOp::circle_fill:
+      if (!charge(path_work_ + 1)) return false;
+      break;
+    case VectorOp::fill: case VectorOp::stroke: case VectorOp::begin_path:
+      if (!charge(path_work_)) return false;
+      path_work_ = 0;
+      break;
+    default: break;
+  }
+  switch (command.op) {
+    case VectorOp::clear:
+      return (!count || packed(a[0])) && vector_clear(cr, count ? uint32_t(a[0]) : 0);
+    case VectorOp::color:
+      return count != 2 && set_color(cr, command) && ok();
+    case VectorOp::begin_path: cairo_new_path(cr); break;
+    case VectorOp::move: cairo_move_to(cr, a[0], a[1]); break;
+    case VectorOp::line: cairo_line_to(cr, a[0], a[1]); break;
+    case VectorOp::quadratic: {
+      if (!cairo_has_current_point(cr)) return false;
+      double x, y;
+      cairo_get_current_point(cr, &x, &y);
+      cairo_curve_to(cr, x + (a[0] - x) * 2 / 3, y + (a[1] - y) * 2 / 3,
+                     a[2] + (a[0] - a[2]) * 2 / 3, a[3] + (a[1] - a[3]) * 2 / 3, a[2], a[3]);
+      break;
+    }
+    case VectorOp::cubic:
+      if (!cairo_has_current_point(cr)) return false;
+      cairo_curve_to(cr, a[0], a[1], a[2], a[3], a[4], a[5]); break;
+    case VectorOp::close_path: cairo_close_path(cr); break;
+    case VectorOp::rect: cairo_rectangle(cr, a[0], a[1], a[2], a[3]); break;
+    case VectorOp::arc:
+      if (a[2] < 0 || !in_range(a[3], -1024, 1024) || !in_range(a[4], -1024, 1024) ||
+          std::abs(a[4] - a[3]) > 2.0 * std::numbers::pi) return false;
+      cairo_arc(cr, a[0], a[1], a[2], a[3], a[4]); break;
+    case VectorOp::fill:
+      if (!set_color(cr, command)) return false;
+      cairo_fill(cr); break;
+    case VectorOp::stroke:
+      if (!set_color(cr, command)) return false;
+      cairo_stroke(cr); break;
+    case VectorOp::fill_rect: {
+      SeparatePath path(cr);
+      if (!path.valid()) return false;
+      cairo_rectangle(cr, a[0], a[1], a[2], a[3]);
+      cairo_fill(cr); break;
+    }
+    case VectorOp::circle_fill:
+      if (a[2] < 0 || (count == 4 && !packed(a[3]))) return false;
+      return vector_circle_fill(cr, a[0], a[1], a[2], count == 4 ? std::optional(uint32_t(a[3])) : std::nullopt);
+    case VectorOp::translate: cairo_translate(cr, a[0], a[1]); return ok() && valid_matrix(cr);
+    case VectorOp::scale:
+      if (a[0] == 0 || a[1] == 0) return false;
+      cairo_scale(cr, a[0], a[1]); return ok() && valid_matrix(cr);
+    case VectorOp::rotate: cairo_rotate(cr, a[0]); return ok() && valid_matrix(cr);
+    case VectorOp::save:
+      if (depth_ == 64) return false;
+      ++depth_; cairo_save(cr); break;
+    case VectorOp::restore:
+      if (!depth_) return false;
+      --depth_; cairo_restore(cr); break;
+    case VectorOp::fill_rule:
+      if (a[0] != double(CAIRO_FILL_RULE_WINDING) && a[0] != double(CAIRO_FILL_RULE_EVEN_ODD)) return false;
+      cairo_set_fill_rule(cr, static_cast<cairo_fill_rule_t>(a[0])); break;
+    case VectorOp::line_width:
+      if (!in_range(a[0], 0, 32767)) return false;
+      cairo_set_line_width(cr, a[0]); break;
+    case VectorOp::line_cap:
+      if (a[0] != double(CAIRO_LINE_CAP_BUTT) && a[0] != double(CAIRO_LINE_CAP_ROUND) &&
+          a[0] != double(CAIRO_LINE_CAP_SQUARE)) return false;
+      cairo_set_line_cap(cr, static_cast<cairo_line_cap_t>(a[0])); break;
+    case VectorOp::push_color:
+      saved_ink_.reset(cairo_pattern_reference(cairo_get_source(cr))); break;
+    case VectorOp::pop_color:
+      if (!saved_ink_) return false;
+      cairo_set_source(cr, saved_ink_.get());
+      saved_ink_.reset(); break;
+  }
+  return ok();
+}
+
+bool vector_stroke_path(cairo_t *cr, const GeoPath &path, double progress, GeoPath::Point offset,
+                        std::optional<uint32_t> ink) {
+  if (!(progress >= 0.0 && progress <= 1.0))
+    return false;
+  const auto &segments = path.segments();
+  if (progress == 0.0 || segments.empty())
+    return true;
+  const auto sample = path.sample(progress);
+  if (!path.prefix_fits(sample, offset))
+    return false;
+  SeparatePath isolated(cr);
+  if (!isolated.valid())
+    return false;
+  if (ink) use_ink(cr, *ink);
+  for (std::size_t i = 0; i <= sample.segment; ++i) {
+    const auto &segment = segments[i];
+    if (segment.starts_contour)
+      cairo_move_to(cr, segment.from.x + offset.x, segment.from.y + offset.y);
+    if (segment.closes_contour && (i < sample.segment || progress >= segment.end_distance / path.length()))
+      cairo_close_path(cr);
+    else {
+      const auto to = i == sample.segment ? sample.point : segment.to;
+      cairo_line_to(cr, to.x + offset.x, to.y + offset.y);
+    }
+  }
+  cairo_stroke(cr);
+  return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+}
+
+bool vector_clear(cairo_t *cr, std::optional<uint32_t> ink) {
+  cairo_save(cr);
+  cairo_reset_clip(cr);
+  cairo_set_operator(cr, ink && (*ink & 255) == 0 ? CAIRO_OPERATOR_CLEAR : CAIRO_OPERATOR_SOURCE);
+  if (ink) use_ink(cr, *ink);
+  cairo_paint(cr);
+  cairo_restore(cr);
+  return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+}
+
+bool vector_circle_fill(cairo_t *cr, double x, double y, double radius, std::optional<uint32_t> ink) {
+  SeparatePath isolated(cr);
+  if (!isolated.valid())
+    return false;
+  if (ink) use_ink(cr, *ink);
+  cairo_arc(cr, x, y, radius, 0.0, 2.0 * std::numbers::pi);
+  cairo_fill(cr);
+  return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+}
+
+void vector_pixels_straight(uint32_t *pixels, std::size_t count) {
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto pixel = pixels[i];
+    const unsigned alpha = pixel >> 24;
+    if (alpha == 0 || alpha == 255) continue;
+    uint32_t straight = alpha << 24;
+    for (unsigned shift : {0, 8, 16})
+      straight |= ((((pixel >> shift) & 255) * 255 + alpha / 2) / alpha) << shift;
+    pixels[i] = straight;
+  }
+}
+
+#endif

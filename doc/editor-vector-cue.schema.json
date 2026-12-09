@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freej.dyne.org/schema/editor-vector-cue.schema.json",
+  "title": "FreeJ Cairo vector cue v1",
+  "description": "Independent Cairo command lists per frame and layer. Runtime validation also bounds canvas area, cadence, transforms, path work and total commands and requires the frame/layer counts to match the layer names.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "freej-vector-cue"
+    },
+    "version": {
+      "const": 1
+    },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "alpha": {
+      "const": "straight-rgba8"
+    },
+    "cadence": {
+      "type": "object",
+      "properties": {
+        "num": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240000
+        },
+        "den": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "num",
+        "den"
+      ],
+      "additionalProperties": false
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "controls": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1000000000.0,
+              "maximum": 1000000000.0
+            }
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/command"
+              },
+              "minItems": 1,
+              "maxItems": 65536,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/clear"
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8
+          }
+        },
+        "required": [
+          "controls",
+          "layers"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 4096
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "canvas",
+    "alpha",
+    "cadence",
+    "seed",
+    "layers",
+    "frames"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "coord": {
+      "type": "number",
+      "minimum": -32768,
+      "maximum": 32767
+    },
+    "radius": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 32767
+    },
+    "rgba": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "channel": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "clear": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "clear"
+        },
+        {
+          "$ref": "#/$defs/rgba"
+        }
+      ],
+      "minItems": 1,
+      "items": false
+    },
+    "command": {
+      "anyOf": [
+        {"type": "array", "prefixItems": [{"const": "clear"}, {"$ref": "#/$defs/rgba"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "color"}, {"$ref": "#/$defs/rgba"}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "color"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}], "minItems": 4, "items": false},
+        {"type": "array", "prefixItems": [{"const": "fill"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "stroke"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}, {"$ref": "#/$defs/channel"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "beginPath"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "closePath"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "save"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "restore"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "push_color"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "pop_color"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "moveTo"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 3, "items": false},
+        {"type": "array", "prefixItems": [{"const": "lineTo"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 3, "items": false},
+        {"type": "array", "prefixItems": [{"const": "quadraticCurveTo"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 5, "items": false},
+        {"type": "array", "prefixItems": [{"const": "bezierCurveTo"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 7, "items": false},
+        {"type": "array", "prefixItems": [{"const": "rect"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 5, "items": false},
+        {"type": "array", "prefixItems": [{"const": "fillRect"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 5, "items": false},
+        {"type": "array", "prefixItems": [{"const": "translate"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 3, "items": false},
+        {"type": "array", "prefixItems": [{"const": "scale"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 3, "items": false},
+        {"type": "array", "prefixItems": [{"const": "rotate"}, {"$ref": "#/$defs/coord"}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "arc"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}, {"type": "number", "minimum": -1024, "maximum": 1024}, {"type": "number", "minimum": -1024, "maximum": 1024}], "minItems": 6, "items": false},
+        {"type": "array", "prefixItems": [{"const": "circle_fill"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}, {"$ref": "#/$defs/rgba"}], "minItems": 4, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setFillRule"}, {"enum": ["nonzero", "evenodd", 0, 1]}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setLineWidth"}, {"$ref": "#/$defs/radius"}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setLineCap"}, {"enum": ["butt", "round", "square", 0, 1, 2]}], "minItems": 2, "items": false}
+      ]
+    }
+  }
+}
