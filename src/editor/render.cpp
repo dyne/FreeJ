@@ -1,4 +1,5 @@
 #include "render.h"
+#include "cue_bindings.h"
 #include "play_progress.h"
 #include "../engine/composition_tick.h"
 #include <algorithm>
@@ -141,7 +142,7 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
   if (std::filesystem::exists(status)) {
     if (!std::filesystem::is_regular_file(status))
       throw Error("invalid_request","/output","existing destination must be a regular file, without a symlink");
-    if (std::filesystem::equivalent(final,p.source.path,ec) ||
+    if ((!p.source.path.empty() && std::filesystem::equivalent(final,p.source.path,ec)) ||
         std::filesystem::equivalent(final,p.project_path,ec))
       throw Error("invalid_request","/output","output must not replace the source asset or saved project");
     for (const auto &clip:p.clips) if (std::filesystem::equivalent(final,clip.source.path,ec))
@@ -541,10 +542,11 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
   }
   else {
     // Clip previews can use a temporary in-memory proposal document.
-    if (digest_file(p.source.path)!=p.source.digest)
+    if (!p.source.path.empty() && digest_file(p.source.path)!=p.source.digest)
       throw Error("media_error","/assets/0/path","source changed during extraction; destination preserved");
     for (const auto &clip:p.clips) if (digest_file(clip.source.path)!=clip.source.digest)
       throw Error("media_error","/assets","sequence source changed during extraction; destination preserved");
+    check_geometry_cue_inputs(p);
   }
   cancellation(cancelled);
   Json result=Json::Object{{"ok",true},{"version",p.sequence ? 2 : 1},{"output",final.string()},
@@ -554,7 +556,7 @@ static Json encode_range(const Project &p,const std::filesystem::path &output,st
       {"frames",end-first},{"samples",has_audio ? Json(last.end_sample-initial.first_sample) : Json(0)},
       {"first_frame",first},{"end_frame",end},{"first_sample",initial.first_sample},{"end_sample",last.end_sample},
       {"duration",(last.end-initial.begin).json()},{"timestamp_quantum",Rational(1,1000).json()},
-      {"source_sha256",p.source.digest},{"view",p.picture_view()}};
+      {"source_sha256",p.source.path.empty() ? Json() : Json(p.source.digest)},{"view",p.picture_view()}};
   if (p.sequence) std::get<Json::Object>(result.value)["sources"]=sequence_report(p).at("resolved").at("sources");
   if (bind_identity) {
     auto &fields=std::get<Json::Object>(result.value);

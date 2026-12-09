@@ -52,9 +52,10 @@ Rational time(const Json &v,const std::string &path) {
   fields(v,path,{"num","den"});
   return {num(v.at("num"),path+"/num",-INT64_MAX),num(v.at("den"),path+"/den",1)};
 }
-const Json::Array &array(const Json &v,const std::string &path) {
+const Json::Array &array(const Json &v,const std::string &path,bool allow_empty=false) {
   const auto *a=std::get_if<Json::Array>(&v.value);
-  if (!a || a->empty() || a->size()>4096) bad(path,"expected 1..4096 entries");
+  if (!a || (!allow_empty && a->empty()) || a->size()>4096)
+    bad(path,allow_empty ? "expected 0..4096 entries" : "expected 1..4096 entries");
   return *a;
 }
 double real(Rational t) { return double(t.num)/t.den; }
@@ -394,7 +395,7 @@ SequenceLayout load_layout(const Project &p,const Json &doc,const std::string &f
   return layout;
 }
 
-void load_named_layouts(Project &p) {
+void load_named_layouts(Project &p,bool infer_duration) {
   const auto &doc=p.document;
   const auto default_id=str(doc.at("default_layout"),"/default_layout");
   const auto *list=std::get_if<Json::Array>(&doc.at("layouts").value);
@@ -434,7 +435,7 @@ void load_named_layouts(Project &p) {
       }
     }
     load_titles(p,layout,entry.has("title_placements") ? &entry.at("title_placements") : nullptr,
-        field+"/title_placements",title_pixels);
+        field+"/title_placements",title_pixels,infer_duration);
     load_layout_subtitles(p,layout,entry,field);
     p.layouts.push_back(std::move(layout));
   }
@@ -698,8 +699,8 @@ private:
   freej_engine::FrameLease picture(const freej_engine::CompositionRequest &r,const std::function<void()> &check) {
     auto out=std::make_shared<freej_engine::Frame>();
     out->layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
-    const bool has_art=layout_.scene && std::any_of(p_.clips.begin(),p_.clips.end(),
-        [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;});
+    const bool has_art=layout_.scene && (p_.video_stream<0 || std::any_of(p_.clips.begin(),p_.clips.end(),
+        [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;}));
     if (has_art) out->pixels=layout_.scene->artwork;
     else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
     std::map<std::size_t,std::size_t> consumed,anchors;
@@ -795,7 +796,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
 Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,MediaVerification verification,
     const VideoIndexes *retained_indexes,const PrepareAudioOutput &prepare_audio) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
-      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues","transitions","composites","master_effects"});
+      {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues","transitions","composites","master_effects","duration"});
   if (str(doc.at("format"),"/format")!="freej-edit") bad("/format","expected freej-edit");
   num(doc.at("revision"),"/revision",1);
   Project p; p.sequence=true; p.document=std::move(doc); p.project_path=std::filesystem::canonical(path);
@@ -849,7 +850,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   }
   std::map<std::string,MediaInfo> assets;
   std::map<std::string,std::pair<std::string,std::size_t>> tracks;
-  const auto &aa=array(d.at("assets"),"/assets");
+  const auto &aa=array(d.at("assets"),"/assets",true);
   for (std::size_t n=0;n<aa.size();++n) {
     auto f="/assets/"+std::to_string(n); fields(aa[n],f,{"id","path"}); auto name=id(aa[n].at("id"),f+"/id");
     auto relative=std::filesystem::path(str(aa[n].at("path"),f+"/path"));
@@ -858,13 +859,13 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     catch (Error &e) {e.field=f+"/path"; throw;}
   }
   load_subtitles(p,assets,ids);
-  const auto &tt=array(d.at("tracks"),"/tracks");
+  const auto &tt=array(d.at("tracks"),"/tracks",true);
   for (std::size_t n=0;n<tt.size();++n) {
     auto f="/tracks/"+std::to_string(n); fields(tt[n],f,{"id","kind"},{"mix","effects"}); auto name=id(tt[n].at("id"),f+"/id");
     auto kind=str(tt[n].at("kind"),f+"/kind"); if (kind!="video" && kind!="audio") bad(f+"/kind","expected video or audio");
     tracks.emplace(name,std::make_pair(kind,n));
   }
-  const auto &cc=array(d.at("clips"),"/clips");
+  const auto &cc=array(d.at("clips"),"/clips",true);
   std::map<std::pair<std::string,int>,VideoIndex> picture_indexes;
   std::map<std::pair<std::string,int>,std::shared_ptr<PreviewAudioIndex>> audio_indexes;
   for (std::size_t n=0;n<cc.size();++n) {
@@ -959,20 +960,28 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   std::stable_sort(p.clips.begin(),p.clips.end(),[&](const auto &a,const auto &b){return tracks.at(a.track).second<tracks.at(b.track).second;});
   // Keep the legacy metadata anchor for encoder color tags; no implicit audio link.
   auto video=std::find_if(p.clips.begin(),p.clips.end(),[](const auto &c){return c.kind=="video";});
-  if (p.clips.empty()) bad("/clips","a sequence requires at least one clip");
   if (video != p.clips.end()) {
     p.source = video->source;
     p.video_stream = video->stream;
-  } else {
+  } else if (!p.clips.empty()) {
     p.source = p.clips.front().source;
   }
   load_mix(p);
-  if (named) load_named_layouts(p);
+  const bool infer_duration=p.clips.empty() && !d.has("duration");
+  if (d.has("duration")) {
+    const auto duration=time(d.at("duration"),"/duration");
+    if (!(Rational()<duration) || duration<p.finish) bad("/duration","expected a positive duration covering all clips");
+    p.finish=duration;
+  }
+  if (named) load_named_layouts(p,infer_duration);
   else {
     std::size_t title_pixels=0;
-    load_titles(p,p.layouts.front(),nullptr,"",title_pixels);
+    load_titles(p,p.layouts.front(),nullptr,"",title_pixels,infer_duration);
     load_layout_subtitles(p,p.layouts.front(),d,"");
   }
+  load_geometry_cues(p,ids,infer_duration);
+  if (!(Rational()<p.finish))
+    bad("/duration","expected a timed clip, title, geometry cue or explicit positive duration");
   if (d.has("picture_fade_out")) {
     p.picture_fade_out=time(d.at("picture_fade_out"),"/picture_fade_out");
     if (p.picture_fade_out<Rational() || p.finish<p.picture_fade_out)
@@ -980,7 +989,6 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   }
   p.width=p.layout().width;
   p.height=p.layout().height;
-  load_geometry_cues(p,ids);
   load_mixers(p,ids);
   load_effects(p);
   load_reactions(p,mode);

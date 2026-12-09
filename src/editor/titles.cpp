@@ -68,7 +68,7 @@ const char *canvas_format(const SequenceLayout &layout) {
 }
 Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int height,
     std::size_t &total_pixels,const std::map<std::string,std::pair<int,int>> &positions,
-    const SubtitleCue *subtitle=nullptr,const SubtitleStyle *subtitle_style=nullptr) {
+    bool infer_duration=false,const SubtitleCue *subtitle=nullptr,const SubtitleStyle *subtitle_style=nullptr) {
     std::string anchor;
     if (v.has("anchor")) {
       anchor = str(v.at("anchor"), f+"/anchor");
@@ -82,7 +82,8 @@ Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int
       c.end=subtitle->end;
     } else {
       c.begin=time(v.at("begin"),f+"/begin");c.end=time(v.at("end"),f+"/end");
-      if(!(c.begin<c.end) || p.finish-p.begin<c.end) bad(f+"/end","expected nonempty cue inside project duration");
+      if(!(c.begin<c.end) || (!infer_duration && p.finish-p.begin<c.end))
+        bad(f+"/end","expected nonempty cue inside project duration");
     }
     std::vector<std::uint8_t> title_font;
     if (subtitle_style) {
@@ -201,8 +202,8 @@ Title rasterize_title(const Project &p,Json v,const std::string &f,int width,int
 }
 }
 
-void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,const std::string &placement_field,
-    std::size_t &total_pixels) {
+void load_titles(Project &p,SequenceLayout &layout,const Json *placements,const std::string &placement_field,
+    std::size_t &total_pixels,bool infer_duration) {
   const Json empty_design = Json::Object{};
   const Json &design = p.document.has("design") ? p.document.at("design") : empty_design;
   validate_design(design);
@@ -237,7 +238,8 @@ void load_titles(const Project &p,SequenceLayout &layout,const Json *placements,
     const auto &cue=(*list)[n];
     auto v=resolve_title(design,cue,canvas_format(layout),f);
     if (v.has("id") && !ids.insert(str(v.at("id"),f+"/id")).second) bad(f+"/id","IDs must be globally unique");
-    auto title=rasterize_title(p,std::move(v),f,layout.width,layout.height,total_pixels,positions);
+    auto title=rasterize_title(p,std::move(v),f,layout.width,layout.height,total_pixels,positions,infer_duration);
+    if (infer_duration) p.finish=std::max(p.finish,title.end);
     if (cue.has("role")) std::get<Json::Object>(title.metadata.value)["role"]=cue.at("role");
     layout.titles.push_back(std::move(title));
   }
@@ -257,7 +259,7 @@ Title rasterize_subtitle(const Project &p,const SubtitleStyle &style,const Subti
   resolved["begin"]=cue.begin.json();
   resolved["end"]=cue.end.json();
   resolved["text"]=(edit!=attachment.caption_overrides.end() && edit->second.text) ? *edit->second.text : cue.text;
-  return rasterize_title(p,std::move(entry),style.field,style.width,style.height,pixels,{},&cue,&style);
+  return rasterize_title(p,std::move(entry),style.field,style.width,style.height,pixels,{},false,&cue,&style);
 }
 }
 

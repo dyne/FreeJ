@@ -192,6 +192,21 @@ else()
     target_link_libraries(editor-publication-barrier PRIVATE ${CMAKE_DL_LIBS})
     set(publication_test "$<TARGET_FILE:editor-publication-barrier>" preload)
 endif()
+add_test(NAME edit-media-free-sequence COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_media_free_sequence.py" "$<TARGET_FILE:freej>")
+set_tests_properties(edit-media-free-sequence PROPERTIES TIMEOUT 60)
+if(FREEJ_WITH_CAIRO)
+    add_test(NAME edit-media-free-vector COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_media_free_sequence.py"
+        "$<TARGET_FILE:freej>" "$<TARGET_FILE:freej-script-test>" vector)
+    set_tests_properties(edit-media-free-vector PROPERTIES TIMEOUT 60)
+endif()
+if(FREEJ_FREI0R_BUNDLED)
+    add_test(NAME edit-media-free-generator COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_media_free_sequence.py"
+        "$<TARGET_FILE:freej>" "$<TARGET_FILE:freej-script-test>" frei0r)
+    set_tests_properties(edit-media-free-generator PROPERTIES TIMEOUT 60)
+endif()
 add_test(NAME edit-reference-export COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_reference_export.py" "${PROJECT_BINARY_DIR}"
     ${publication_test} "$<TARGET_FILE:editor-cue-driver>" "$<TARGET_FILE:freej-script-test>")

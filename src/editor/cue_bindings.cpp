@@ -34,7 +34,7 @@ std::optional<std::int64_t> GeometryCueBinding::frame_at(Rational time) const {
   return frame;
 }
 
-void load_geometry_cues(Project &p, std::set<std::string> &ids) {
+void load_geometry_cues(Project &p, std::set<std::string> &ids,bool infer_duration) {
   if (!p.document.has("geometry_cues")) return;
   const auto *entries=std::get_if<Json::Array>(&p.document.at("geometry_cues").value);
   if (!entries || entries->size()>16) bad("expected at most 16 geometry cue bindings");
@@ -62,7 +62,8 @@ void load_geometry_cues(Project &p, std::set<std::string> &ids) {
     b.end=integer(entry.at("range").at("end"),b.first+1,b.cue->frames());
     const auto &rate=b.cue->document.at("cadence");
     b.cadence=Rational(std::get<std::int64_t>(rate.at("num").value),std::get<std::int64_t>(rate.at("den").value));
-    if (p.finish<b.at+Rational(b.end-b.first)*Rational(b.cadence.den,b.cadence.num))
+    const auto finish=b.at+Rational(b.end-b.first)*Rational(b.cadence.den,b.cadence.num);
+    if (!infer_duration && p.finish<finish)
       bad("cue interval must fit inside the sequence duration");
     if (text(entry.at("fit"))!="fit") bad("supported cue placement is fit");
     const auto *layers=std::get_if<Json::Array>(&entry.at("layers").value);
@@ -72,6 +73,7 @@ void load_geometry_cues(Project &p, std::set<std::string> &ids) {
       if (!b.layers.empty() && std::size_t(n)<=b.layers.back()) bad("select unique cue layers in saved order");
       b.layers.push_back(n);
     }
+    if (infer_duration && p.finish<finish) p.finish=finish;
     p.geometry_cues.push_back(std::move(b));
   }
 }
