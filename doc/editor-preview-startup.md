@@ -192,3 +192,163 @@ python3 tests/editor/benchmark_play_startup.py BUILD/src/freej \
 For a future cache-enabled binary, use the retained fixture root and omit
 `--expect-scans`; keep the same backend, build profile, start/layout, source
 hashes and OS controls. Inspect actual cache outcomes before classifying hits.
+
+## Controlled before/after comparison
+
+The 2026-12-09 comparison repeats both routes on the same host and exact MP4
+bytes listed above. The reference is a fresh build of the instrumented L1
+commit `8e8f21979b2035aeb0fb345549556690194fb3b7`; the candidate contains L2–L5
+through `9c8b0a4bf06f63cba162619a7ba1d603f540c2ef`. The earlier baseline CSV,
+original executable and retained measurements were preserved. A fresh reference
+was built because the original executable dynamically loads `libfreej`, whose
+original measured hash was not retained. The new reference came from an exact
+Git archive of L1, with independently recorded executable and library hashes.
+
+Both builds use the same prepared GNU SDKs, GCC 12, compatibility profile,
+C++20, CPU acceleration disabled, and `-O2 -DNDEBUG` followed by Release's
+`-O3 -DNDEBUG`; the compiler/profile/flags were compared directly. This measures
+the complete L2–L5 startup change, including progress and device handling, rather
+than estimating an isolated index-only effect.
+
+| Build | Executable SHA-256 | `libfreej.so.1.0.0` SHA-256 |
+| --- | --- | --- |
+| L1 reference | `de1312ccf18a4709de50d537b94f1e32a41d6b7b27a2a4b5ff5c2836a22e5749` | `56d125f8efa3ffb5238be74542646630a89f226b5233d04eb2d75516866d14e4` |
+| L2–L5 candidate | `f92c0741332a15102f6c447e556f26c5cb830405b52b346d8003b05bdfeb30e7` | `aa1e8c6dd193f452059d5eb49813d5177b54dc19842ecd83fa7a344103f38887` |
+
+The filesystem was rechecked: ext4 on `/dev/md3`, RAID1 over `nvme0n1p4` and
+`nvme1n1p4`, both reporting rotational=0. Xvfb remains 640×480×24, the canvas
+192×108, SDL X11/software rendering and SDL disk output to `/dev/null`. The
+player starts paused at zero. Each matrix has a separate Mesa cache, so its
+first-open setup outlier remains visible. Runs were sequential in the order
+reference-preview, candidate-preview, candidate-play, reference-play. CPU
+frequency, host contention, controller/device caches, physical audio and display
+scanout were not controlled; host load averages and UTC run intervals are
+retained in the metadata.
+
+The new runs add the same real title to both builds and change only that title
+and revision on reload. The independent first-picture oracle excludes its
+lower-picture region. This title work makes the new reference slightly slower
+than the historical no-title baseline; only the newly paired rows are used for
+the before/after percentages. All 192 main observations had maximum RGB channel
+error zero against the independent FFmpeg first-picture oracle.
+
+Three repetitions per media/OS/route cell each perform a fresh process in an
+empty FreeJ root, title reload, quit, a second fresh process using that root,
+and another title reload. Before every operation the harness reapplies per-file
+DONTNEED or preread. Every DONTNEED observation measured zero resident source
+bytes; every preread observation measured 65,536 short or 9,097,216 long bytes
+with `fincore`. There was no global cache flush. OS residency and FreeJ cache
+state remain independent columns. Residency measurements cover the source MP4;
+index-file, library, font and driver residency were not independently controlled.
+
+The reference always scans (60 short or 9,000 long frames), including reloads;
+its FreeJ root stays empty. Candidate process 1 proves one scan/build, process 2
+proves one disk hit, and every reload proves one memory hit. Disk and memory
+hits scan zero frames. These are assertions on actual timing counters, not
+inferences from a populated directory. Thus process 2 also measures a fresh
+disk hit after a title edit. Candidate source identity still reads the complete
+media twice on every operation: 124,552 short or 18,189,556 long hash bytes,
+versus 62,276 or 9,094,778 in L1.
+
+The table gives median milliseconds (minimum–maximum), **L1 → candidate**,
+with three repetitions per cell. Process 1 is scan → scan; process 2 is scan →
+disk. Both reload columns are scan → memory.
+
+| Input / OS / process | Preview open | Preview reload | Play open | Play reload |
+| --- | ---: | ---: | ---: | ---: |
+| short / DONTNEED / 1 | 83.0 (82.7–144.9) → 95.6 (90.5–177.3) | 19.1 (18.2–19.5) → 12.1 (11.6–12.4) | 82.6 (81.3–140.1) → 89.2 (87.9–148.2) | 19.1 (18.6–20.2) → 11.7 (10.8–11.8) |
+| short / DONTNEED / 2 | 81.3 (81.1–82.2) → 81.0 (80.2–81.1) | 18.2 (18.2–18.9) → 11.2 (11.0–11.3) | 81.6 (81.2–81.7) → 81.4 (79.4–81.5) | 19.2 (18.9–19.6) → 11.4 (11.2–11.8) |
+| short / preread / 1 | 81.9 (80.0–82.3) → 91.0 (87.6–97.4) | 18.9 (18.3–19.1) → 11.3 (11.1–11.5) | 80.9 (80.1–81.6) → 89.2 (88.6–89.6) | 18.7 (18.6–19.1) → 11.3 (11.2–11.3) |
+| short / preread / 2 | 81.8 (81.6–82.4) → 79.2 (78.6–79.9) | 18.6 (17.9–19.1) → 11.7 (10.8–12.2) | 81.0 (79.7–81.5) → 80.9 (78.9–81.2) | 19.4 (18.4–19.6) → 11.1 (11.0–11.3) |
+| long / DONTNEED / 1 | 531.9 (531.8–533.5) → 581.7 (579.3–589.9) | 471.2 (471.1–474.3) → 182.3 (181.3–182.8) | 529.1 (527.4–533.7) → 577.5 (575.7–584.0) | 475.7 (472.0–475.8) → 183.9 (182.6–185.3) |
+| long / DONTNEED / 2 | 536.6 (534.1–537.8) → 254.9 (254.5–257.3) | 472.2 (469.7–473.2) → 182.7 (182.7–186.2) | 529.4 (528.7–539.2) → 255.6 (255.1–258.8) | 473.2 (469.9–478.0) → 183.1 (182.3–185.0) |
+| long / preread / 1 | 533.2 (532.4–536.0) → 581.3 (576.6–588.2) | 470.2 (465.8–481.9) → 181.5 (179.6–181.5) | 527.4 (525.3–527.6) → 582.0 (571.0–584.4) | 470.4 (465.1–474.2) → 181.2 (180.9–181.6) |
+| long / preread / 2 | 530.9 (529.6–532.0) → 253.4 (252.9–253.6) | 470.9 (468.0–472.3) → 181.9 (180.5–182.1) | 527.9 (526.7–534.4) → 252.8 (251.3–254.6) | 472.3 (469.3–474.0) → 187.8 (180.4–188.9) |
+
+Long disk-hit opens improved 52–53%, and long memory reloads 60–62%, across
+these matched cells. Their before/after ranges do not overlap. Short disk opens
+are mostly unchanged at this resolution; short memory reloads save about 7–8 ms.
+Cold FreeJ opens regress: long medians rise about 48–55 ms (9–10%), and short
+medians about 7–13 ms. This is a reuse improvement with a first-open cost.
+
+## Remaining work and cold-open investigation
+
+The following nested stage medians use the long, preread, process-2 cells.
+Reloads retain the existing device format, so no reload device-open duration is
+reported. `index_ms` measures scanning; cache parse/validation/publication work
+is elsewhere in project-load time. A zero scanner duration is not zero cache
+lookup cost. Probe is nested in other stages, and decode is inside evaluation;
+do not sum this table as exclusive elapsed time.
+
+| Route / build / operation | Present total | Probe | Full hash | Scan | Source audio | Device open | First decode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Preview / L1 / open | 530.9 | 9.9 | 18.0 | 300.3 | 133.8 | 62.2 | 2.8 |
+| Preview / candidate / disk open | 253.4 | 7.9 | 35.9 | 0 | 134.8 | 62.4 | 2.8 |
+| Preview / L1 / reload | 470.9 | 9.6 | 17.8 | 302.4 | 136.3 | — | 1.8 |
+| Preview / candidate / memory reload | 181.9 | 5.9 | 35.7 | 0 | 135.5 | — | 1.7 |
+| Play / L1 / open | 527.9 | 9.6 | 18.0 | 298.7 | 132.7 | 62.1 | 2.9 |
+| Play / candidate / disk open | 252.8 | 8.1 | 36.2 | 0 | 134.7 | 62.0 | 2.8 |
+| Play / L1 / reload | 472.3 | 9.5 | 18.9 | 303.6 | 136.5 | — | 1.8 |
+| Play / candidate / memory reload | 187.8 | 6.0 | 36.4 | 0 | 140.9 | — | 1.8 |
+
+The extra full source verification explains about 18–20 ms of long startup
+cost. A separate diagnostic repeated the candidate preview matrix with a
+test-only observer around the real cache-file `fsync`; it did not skip or alter
+the call. All 48 diagnostic picture/tier observations passed. Six publication
+calls per media measured medians of 6.089 ms short (6.006–13.212) and 21.571 ms
+long (20.777–33.738). This establishes a publication cost in addition to the
+extra hash; both account for much of the cold regression. Serialization,
+integrity checks and other startup changes were not separately timed, so the
+remaining difference is not assigned to a specific operation. Diagnostic rows
+are separate from the 192 main comparison rows.
+
+Source audio still costs roughly 134–141 ms: about 53% of long disk-hit startup
+and 75% of these memory reloads. Full hashing remains about 36 ms. The current
+`load_sequence` calls `validate_audio` for each audio clip; `decode_audio` reads
+through the source, builds `AudioIndex`, and validates converted samples in the
+selected range. It does this again after title-only reloads.
+
+A follow-up could evaluate immutable source metadata keyed by verified content,
+absolute audio stream and decoder/validation compatibility: exact PTS and
+de-rounded begin/sample grid, samples/rate, per-block skip/discard, minimum
+sample rate, independence, decoded bounds and codec-discard summary. It would
+also need to preserve layout/clock checks, finite-PCM validation for each
+selected trim, source-change handling and complete-entry integrity. AAC is not
+an independently seekable frame codec in the current `AudioRangeReader`; cached
+metadata alone must not be treated as permission to bypass priming/replay or
+change the PCM oracle. No audio cache or audio behavior change is implemented.
+
+The [comparison CSV](editor-preview-startup-comparison.csv) retains all 192 raw
+rows, commands, environments, full hashes, hit tiers, counters, UTC times,
+residency evidence and independent picture hashes. The
+[comparison JSON](editor-preview-startup-comparison.json) retains fixture
+generation/probe commands, build/loader identities, all grouped stage medians,
+ranges and median absolute deviations, plus the separate `fsync` observations.
+Empty CSV cells mean absent/inapplicable fields. The original
+[historical baseline CSV](editor-preview-startup-baseline.csv) is unchanged.
+
+Reproduce the new matrix in a configured SDK environment with new output roots:
+
+```sh
+# Build REFERENCE from exact L1 commit 8e8f219, CANDIDATE from the implementation,
+# with the same playback-enabled compatibility SDK/compiler/Release flags.
+python3 tests/editor/benchmark_play_startup.py REFERENCE/src/freej \
+  --output EVIDENCE/performance-before-preview --fixture-root RETAINED_L1_PREVIEW \
+  --title-edits --expect-scans --repeats 3 --verb preview
+python3 tests/editor/benchmark_play_startup.py CANDIDATE/src/freej \
+  --output EVIDENCE/performance-after-preview --fixture-root RETAINED_L1_PREVIEW \
+  --title-edits --expect-index-reuse --repeats 3 --verb preview
+python3 tests/editor/benchmark_play_startup.py CANDIDATE/src/freej \
+  --output EVIDENCE/performance-after-play --fixture-root RETAINED_L1_PREVIEW \
+  --title-edits --expect-index-reuse --repeats 3 --verb play
+python3 tests/editor/benchmark_play_startup.py REFERENCE/src/freej \
+  --output EVIDENCE/performance-before-play --fixture-root RETAINED_L1_PREVIEW \
+  --title-edits --expect-scans --repeats 3 --verb play
+```
+
+If the retained media are unavailable, omit `--fixture-root` on the first run
+and use that output as the subsequent fixture root; compare its hashes with
+those above before treating it as the same-media reproduction. Archive each
+`rows.json`, `identity.json`, `input.json`, stderr/stdout and screenshots before
+summarizing. Use the deterministic tier/picture assertions in CI; wall-clock
+thresholds are observations under these conditions, not universal guarantees.

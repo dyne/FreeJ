@@ -17,6 +17,7 @@ from geometry_fixture import create, q
 from test_probe import run
 from test_play import await_title, capture_window, key, playback_environment, x11, xlib
 from test_audio_output import events
+from test_play_startup import counters as timing_rows
 
 WIDTH, HEIGHT, RATE, FPS = 320, 180, 48000, 25
 FRAME_BYTES = WIDTH * HEIGHT * 3
@@ -80,15 +81,15 @@ def position(title):
     return round(((h*3600+m*60+s)*1000+ms)*FPS/1000)
 
 
-def exercise(cli, barrier, route, work, source_project, original, reference, display, name, entry, mode):
-    label = f'{entry}-{mode}'
+def exercise(cli, barrier, route, work, source_project, original, reference, display, name, entry, mode, tier):
+    label = f'{entry}-{mode}-{tier}'
     case = work / label; case.mkdir()
     project = source_project.parent / (label+'.json')
     document = copy.deepcopy(original); project.write_text(json.dumps(document))
     pcm = case / ('absent/output.raw' if mode == 'silent' else 'output.raw')
     env = playback_environment(name, pcm)
     env.update(SDL_AUDIO_CHANNELS='2', SDL_AUDIO_FORMAT='F32LE', SDL_AUDIO_FREQUENCY=str(RATE),
-        XDG_CACHE_HOME=str(case / 'cache'), FREEJ_TEST_SCREEN_TRACE=str(case / 'events.ndjson'),
+        XDG_CACHE_HOME=str(work / f'{entry}-{mode}-cache'), FREEJ_TEST_SCREEN_TRACE=str(case / 'events.ndjson'),
         FREEJ_TEST_TRANSPORT_TRACE='1')
     if route == 'preload': env['LD_PRELOAD'] = str(barrier)
     executable = cli if route == 'preload' else barrier
@@ -172,6 +173,17 @@ def exercise(cli, barrier, route, work, source_project, original, reference, dis
             key(display,window,ord('q')); assert process.wait(timeout=10)==0
         assert (case/'stdout').read_text()==''
         text=(case/'stderr').read_text()
+        startup=timing_rows(text,'first_picture_ms=')
+        assert len(startup)==1, text
+        initial=startup[0]
+        assert initial['startup_index_memory_hits']==0 and initial['startup_index_disk_hits']==int(tier=='disk'),initial
+        assert initial['startup_index_frames']==(150 if tier=='scan' else 0),initial
+        assert initial['startup_index_builds']==int(tier=='scan'),initial
+        reloads=timing_rows(text,'reload_index_result ')
+        assert [row['committed'] for row in reloads]==[1,0,1],reloads
+        for row in reloads:
+            if row['committed']:
+                assert row['memory_hits']==1 and row['disk_hits']==row['scan_frames']==0,row
         counters={k:float(v) for k,v in re.findall(r'(\w+)=([\d.]+)', next(l for l in text.splitlines() if l.startswith('play_profile ')))}
         if mode=='silent':
             assert counters['device_mix_samples']==counters['device_queue_samples']==counters['device_clock_reads']==0, counters
@@ -202,7 +214,8 @@ def exercise(cli, barrier, route, work, source_project, original, reference, dis
                 recovery_pcm_samples=len(recovery),recovery_pcm_rms=recovery_rms,
                 difference_seconds=(marker_sample-onset)/RATE,tolerance_seconds=.12,
                 initial_pcm_sha256=hashlib.sha256(samples[onset:onset+1024].tobytes()).hexdigest())
-        observed=dict(label=label,command=list(map(str,command)),snapshots=snapshots,profile=counters,
+        observed=dict(label=label,tier=tier,startup=initial,reload_tiers=reloads,
+            command=list(map(str,command)),snapshots=snapshots,profile=counters,
             sync=sync,exit=process.returncode,warning_count=text.count('FreeJ warning:'),surviving_children=0,
             events=events(case/'events.ndjson'),source='real SDL disk output/failure; render hook observes only')
         (case/'observation.json').write_text(json.dumps(observed,indent=2)+'\n')
@@ -227,14 +240,15 @@ def main():
             try:
                 for entry in ('play','preview'):
                     for mode in ('silent','disk'):
-                        observations.append(exercise(cli,barrier,route,work,project,document,reference,display,name,entry,mode))
+                        for tier in ('scan','disk'):
+                            observations.append(exercise(cli,barrier,route,work,project,document,reference,display,name,entry,mode,tier))
             finally: display.x.XCloseDisplay(display.ptr)
         fixed=('initial','step','back','seek-reanchor','end')
         for tag in fixed:
             hashes=[next(s['sha256'] for s in row['snapshots'] if s['tag']==tag) for row in observations]
             assert len(set(hashes))==1,(tag,hashes)
         (work/'observations.json').write_text(json.dumps(observations,indent=2)+'\n')
-        print('PASS 4 real-backend transport cases; matched source/audio-reactive/cue pixels; all processes settled',flush=True)
+        print('PASS 8 real-backend transport cases; scan/disk opens and memory reloads; matched source/audio-reactive/cue pixels; all processes settled',flush=True)
         success=True
     finally:
         if parent: shutil.copytree(work,Path(parent)/('audio-transport-evidence' if success else 'audio-transport-failure-evidence'))
