@@ -596,7 +596,8 @@ private:
         output.stream=output.open(channels,rate);
       };
       auto project=std::make_unique<Project>(load_project(p_->project_path,
-          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,true,&p_->video_indexes,prepare_audio));
+          devices_.proposal ? ProjectLoadMode::read_only : ProjectLoadMode::regular,
+          MediaVerification::preview,&p_->video_indexes,prepare_audio));
       if (!project->sequence) throw Error("invalid_request","/project","reload requires a version-2 sequence");
       auto selected=project->default_layout;
       const auto &id=p_->layouts[layout_].id;
@@ -1013,9 +1014,10 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
       const auto predicted=patch_project(argv[2],*proposal,true);
       // Proposal construction validates the patch and its base before exposing
       // a candidate format; negotiate as soon as that validated candidate exists.
-      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),ProjectLoadMode::read_only,true,nullptr,prepare_audio);
+      return load_sequence(predicted.at("project"),std::filesystem::canonical(argv[2]),
+          ProjectLoadMode::read_only,MediaVerification::preview,nullptr,prepare_audio);
     }
-    return load_project(argv[2],ProjectLoadMode::regular,true,nullptr,prepare_audio);
+    return load_project(argv[2],ProjectLoadMode::regular,MediaVerification::preview,nullptr,prepare_audio);
   }();
   auto loaded=Clock::now();
   if (!p.sequence) throw Error("invalid_request","/project","play requires a version-2 sequence");

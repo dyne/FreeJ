@@ -179,10 +179,12 @@ enum class ProjectLoadMode { regular, read_only };
 // probing/indexing assets. This never replaces complete project validation.
 using PrepareAudioOutput=std::function<void(int channels,int sample_rate)>;
 Project load_project(const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
-    bool watch_inputs=false,const VideoIndexes *retained_indexes=nullptr,const PrepareAudioOutput &prepare_audio={});
+    MediaVerification verification=MediaVerification::direct,const VideoIndexes *retained_indexes=nullptr,
+    const PrepareAudioOutput &prepare_audio={});
 Json read_project_document(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
-    bool watch_inputs=false,const VideoIndexes *retained_indexes=nullptr,const PrepareAudioOutput &prepare_audio={});
+    MediaVerification verification=MediaVerification::direct,const VideoIndexes *retained_indexes=nullptr,
+    const PrepareAudioOutput &prepare_audio={});
 void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
     std::size_t &total_pixels);
 Json title_report(const SequenceLayout &layout);

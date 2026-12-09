@@ -39,7 +39,7 @@ int main(int argc,char **argv) {
   try {
     const std::string mode=argv[1];
     if (mode=="session") {
-      auto project=std::make_unique<Project>(load_project(argv[2],ProjectLoadMode::read_only,true));
+      auto project=std::make_unique<Project>(load_project(argv[2],ProjectLoadMode::read_only,MediaVerification::watched));
       std::vector<std::weak_ptr<const std::vector<FrameStamp>>> seen;
       auto before=Json::Object{};
       const auto initial_stats=stats(profile);
@@ -72,13 +72,14 @@ int main(int argc,char **argv) {
         if (action.starts_with("seek ")) snapshot(std::stoll(action.substr(5)));
         else if (action=="reload") {
           try {
-            auto candidate=std::make_unique<Project>(load_project(argv[2],ProjectLoadMode::read_only,true,&project->video_indexes));
+            auto candidate=std::make_unique<Project>(load_project(argv[2],ProjectLoadMode::read_only,MediaVerification::watched,&project->video_indexes));
             project.swap(candidate); candidate.reset(); snapshot(0);
           } catch (const Error &error) { snapshot(0,error.code); }
         } else return 2;
       }
     } else if (mode=="project" || mode=="offline") {
-      auto project=load_project(argv[2],ProjectLoadMode::read_only,mode=="project");
+      const auto verification=mode=="project" ? MediaVerification::watched : MediaVerification::direct;
+      auto project=load_project(argv[2],ProjectLoadMode::read_only,verification);
       if (project.clips.empty()) throw std::runtime_error("missing sequence clips");
       const auto &clip=project.clips.front();
       auto source=review_picture_source(project,project.layouts.front());
@@ -93,11 +94,12 @@ int main(int argc,char **argv) {
       std::cout<<Json(Json::Object{{"ok",true},{"source_digest",clip.source.digest},{"entry",entry ? entry->string() : ""},
           {"frames",stamps(clip.video_frames())},{"pictures",pictures},{"stats",stats(profile)}}).dump()<<std::endl;
     } else {
-      auto source=inspect(argv[2],nullptr,true);
+      auto source=inspect(argv[2],nullptr,
+          mode=="preview-source" ? MediaVerification::preview : MediaVerification::watched);
       if (mode=="pinned") {
         std::cout<<Json(Json::Object{{"opened_digest",source.digest}}).dump()<<std::endl;
         char release; if (!std::cin.get(release) || release!='G') return 2;
-      } else if (mode!="source") return 2;
+      } else if (mode!="source" && mode!="preview-source") return 2;
       auto frames=load_video_index(source,source.first_video);
       report(source,source.first_video,frames,profile);
     }

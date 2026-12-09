@@ -252,12 +252,15 @@ const std::filesystem::path &MediaInfo::input_path() const {
   return review_input ? review_input->opened_path() : path;
 }
 
-MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,bool watch) {
+MediaInfo inspect(const std::filesystem::path &path,Json *format_metadata,MediaVerification verification) {
   MediaInfo info;
   info.path=std::filesystem::canonical(path);
-  if (watch) info.review_input=std::make_shared<ReviewInput>(path);
-  auto input=open(watch ? info.input_path() : path);
-  info.digest=info.review_input ? info.review_input->digest() : hash(path);
+  std::shared_ptr<ReviewInput> watched;
+  if (verification!=MediaVerification::direct) watched=std::make_shared<ReviewInput>(path);
+  auto input=open(watched ? watched->opened_path() : path);
+  if (verification==MediaVerification::preview) info.digest=watched->preview_digest(info.path,input->duration);
+  else info.digest=watched ? watched->digest() : hash(path);
+  info.review_input=std::move(watched);
   const auto tag=[&](const char *key) -> Json {
     const auto *entry=av_dict_get(input->metadata,key,nullptr,0);
     return entry ? Json(entry->value) : Json();

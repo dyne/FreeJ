@@ -9,8 +9,8 @@
 
 namespace freej_edit {
 struct VideoIndexKey {
-  // The caller must establish this full source digest from the opened input.
-  // Path metadata and a cache checksum do not establish source identity.
+  // Full SHA-256. Interactive preview may recover a prior full digest via
+  // the opened source's metadata and sampled fingerprint.
   std::string source_digest;
   int stream=-1; // Absolute container stream index, never video ordinal.
 };
@@ -22,8 +22,8 @@ std::optional<std::filesystem::path> video_index_cache_path(const VideoIndexKey 
 std::vector<std::uint8_t> encode_video_index(const VideoIndexKey &key,const std::vector<FrameStamp> &frames);
 std::optional<std::vector<FrameStamp>> decode_video_index(std::span<const std::uint8_t> bytes,const VideoIndexKey &key);
 std::optional<std::vector<FrameStamp>> read_video_index(const std::filesystem::path &entry,const VideoIndexKey &key);
-// For watched interactive/review sources only. A complete digest is checked
-// again after lookup/build and before publication; source errors propagate.
+// For watched interactive/review sources only. Recheck the opened source
+// after lookup and fully hash it again before publishing a newly built index.
 std::vector<FrameStamp> load_video_index(const MediaInfo &source,int stream);
 using VideoIndex=std::shared_ptr<const std::vector<FrameStamp>>;
 // One active or staged project's immutable indexes. Loading a candidate reads

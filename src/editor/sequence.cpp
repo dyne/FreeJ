@@ -767,7 +767,7 @@ const VideoPlacement &SequenceLayout::placement(const SequenceClip &clip) const 
   return found==placements.end() ? full_canvas : found->second;
 }
 
-Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs,
+Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode mode,MediaVerification verification,
     const VideoIndexes *retained_indexes,const PrepareAudioOutput &prepare_audio) {
   fields(doc,"",{"format","version","id","revision","assets","tracks","clips","cadence","audio"},
       {"canvas","layout_scene","layouts","default_layout","design","titles","subtitle_attachments","subtitle_style","caption_glossary","effects","audio_reactions","analysis_cache","picture_fade_out","geometry_cues","transitions","composites","master_effects"});
@@ -784,7 +784,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
   const bool named=d.has("layouts");
   // Playback snapshots also need pinned inputs for unnamed layouts, so a
   // failed reload can continue reading an atomically replaced local asset.
-  p.watching_inputs=watch_inputs;
+  p.watching_inputs=verification!=MediaVerification::direct;
   if (named) {
     if (d.has("canvas")) bad("/canvas","use the canvas inside each named layout");
     if (d.has("layout_scene")) bad("/layout_scene","use layout_scene inside a named layout");
@@ -828,7 +828,7 @@ Project load_sequence(Json doc,const std::filesystem::path &path,ProjectLoadMode
     auto f="/assets/"+std::to_string(n); fields(aa[n],f,{"id","path"}); auto name=id(aa[n].at("id"),f+"/id");
     auto relative=std::filesystem::path(str(aa[n].at("path"),f+"/path"));
     if (relative.is_absolute()) bad(f+"/path","expected project-relative path");
-    try { assets.emplace(name,inspect(p.project_path.parent_path()/relative,nullptr,p.watching_inputs)); }
+    try { assets.emplace(name,inspect(p.project_path.parent_path()/relative,nullptr,verification)); }
     catch (Error &e) {e.field=f+"/path"; throw;}
   }
   load_subtitles(p,assets,ids);
