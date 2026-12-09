@@ -17,6 +17,11 @@ def inputs():
     return json.loads(LOCK.read_text())
 
 
+def portable_sdk_identity(sdk):
+    # Compiler paths are runner-local. Compare the tool names and exact bytes.
+    return sdk | {'compilers': {Path(path).name: digest for path, digest in sdk['compilers'].items()}}
+
+
 def sdk_identity(cc=None, cxx=None):
     expected = inputs()['sdk']
     for key, field in [('MUSL_VERSION', 'version'), ('MUSL_SHA256', 'sha256')]:

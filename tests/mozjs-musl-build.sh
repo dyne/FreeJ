@@ -54,7 +54,8 @@ make -j"$jobs"
 rust_target=$(python3 -c 'import json; print(json.load(open("config.status.json"))["substs"]["RUST_TARGET"])')
 [[ $rust_target == x86_64-unknown-linux-musl ]]
 engine=mozjs-engine.a
-archive=libmozjs-161.a
+library=$(python3 "$recipe/mozjs_sdk.py" library)
+archive=lib$library.a
 [[ ! -e $engine && ! -e $archive ]]
 {
     printf 'create %s\naddlib js/src/build/libjs_static.a\n' "$engine"
@@ -72,9 +73,8 @@ archive=libmozjs-161.a
     --localize-symbol=putenv --localize-symbol=setenv --localize-symbol=unsetenv --localize-symbol=clearenv \
     "$engine" "$archive"
 install -Dm644 "$archive" "$stage/lib/$archive"
-install -d "$stage/include/mozjs-161"
-cp -aL dist/include/. "$stage/include/mozjs-161/"
-install -Dm644 "$source_dir/sourcestamp.txt" "$stage/share/mozjs-161/sourcestamp.txt"
-install -Dm644 "$source_dir/LICENSE" "$stage/share/licenses/mozjs/LICENSE"
-install -Dm644 config.status.json "$stage/share/mozjs-161/config.status.json"
+install -d "$stage/include/$library"
+cp -aL dist/include/. "$stage/include/$library/"
+install -Dm644 "$source_dir/sourcestamp.txt" "$stage/share/$library/sourcestamp.txt"
+install -Dm644 config.status.json "$stage/share/$library/config.status.json"
 python3 "$recipe/mozjs-stage-provenance.py" "$source_dir" "$work" "$sysroot" "$compiler_bin"

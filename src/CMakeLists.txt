@@ -160,24 +160,35 @@ endforeach()
 # the shared engine and static SDK. Mozilla's standalone build emits its
 # additional build-specific license declarations in licenses.json.
 set(mozjs_notices "${CMAKE_INSTALL_DOCDIR}/spidermonkey")
-install(FILES "${FREEJ_MOZJS_SOURCE}/LICENSE" "${FREEJ_MOZJS_SOURCE}/sourcestamp.txt"
-    "${FREEJ_MOZJS_OBJDIR}/licenses.json" "${FREEJ_MOZJS_LOCK}"
+install(FILES "${FREEJ_MOZJS_LOCK}"
     "${PROJECT_SOURCE_DIR}/tests/mozjs-probe/native-stack-static.patch"
     DESTINATION "${mozjs_notices}")
-install(DIRECTORY "${FREEJ_MOZJS_SOURCE}/toolkit/content/licenses"
-    DESTINATION "${mozjs_notices}")
-file(GLOB mozjs_notices_files RELATIVE "${FREEJ_MOZJS_SOURCE}"
-    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/LICENSE*"
-    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/COPYING*"
-    "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/NOTICE*"
-    "${FREEJ_MOZJS_SOURCE}/js/src/*/LICENSE*"
-    "${FREEJ_MOZJS_SOURCE}/js/src/zydis/*/LICENSE*"
-    "${FREEJ_MOZJS_SOURCE}/mozglue/static/*/LICENSE*"
-    "${FREEJ_MOZJS_SOURCE}/intl/icu*/LICENSE*")
-foreach(notice IN LISTS mozjs_notices_files)
-    if(NOT IS_DIRECTORY "${FREEJ_MOZJS_SOURCE}/${notice}")
-        get_filename_component(notice_dir "${notice}" DIRECTORY)
-        install(FILES "${FREEJ_MOZJS_SOURCE}/${notice}"
-            DESTINATION "${mozjs_notices}/${notice_dir}")
-    endif()
-endforeach()
+if(FREEJ_MOZJS_STAGE)
+    set(staged_notices "${FREEJ_MOZJS_STAGE}/share/licenses/mozjs")
+    foreach(notice IN ITEMS LICENSE licenses.json sourcestamp.txt)
+        if(NOT EXISTS "${staged_notices}/${notice}")
+            message(FATAL_ERROR "Missing staged SpiderMonkey notice: ${notice}")
+        endif()
+    endforeach()
+    install(DIRECTORY "${staged_notices}/" DESTINATION "${mozjs_notices}")
+else()
+    install(FILES "${FREEJ_MOZJS_SOURCE}/LICENSE" "${FREEJ_MOZJS_SOURCE}/sourcestamp.txt"
+        "${FREEJ_MOZJS_OBJDIR}/licenses.json" DESTINATION "${mozjs_notices}")
+    install(DIRECTORY "${FREEJ_MOZJS_SOURCE}/toolkit/content/licenses"
+        DESTINATION "${mozjs_notices}")
+    file(GLOB mozjs_notices_files RELATIVE "${FREEJ_MOZJS_SOURCE}"
+        "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/LICENSE*"
+        "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/COPYING*"
+        "${FREEJ_MOZJS_SOURCE}/third_party/rust/*/NOTICE*"
+        "${FREEJ_MOZJS_SOURCE}/js/src/*/LICENSE*"
+        "${FREEJ_MOZJS_SOURCE}/js/src/zydis/*/LICENSE*"
+        "${FREEJ_MOZJS_SOURCE}/mozglue/static/*/LICENSE*"
+        "${FREEJ_MOZJS_SOURCE}/intl/icu*/LICENSE*")
+    foreach(notice IN LISTS mozjs_notices_files)
+        if(NOT IS_DIRECTORY "${FREEJ_MOZJS_SOURCE}/${notice}")
+            get_filename_component(notice_dir "${notice}" DIRECTORY)
+            install(FILES "${FREEJ_MOZJS_SOURCE}/${notice}"
+                DESTINATION "${mozjs_notices}/${notice_dir}")
+        endif()
+    endforeach()
+endif()

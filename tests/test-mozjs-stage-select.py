@@ -5,9 +5,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from mozjs_sdk import library
 
 stage, sdk = (Path(p).resolve() for p in sys.argv[1:])
 repo = Path(__file__).resolve().parent.parent
+name = library()
+archive = f'lib{name}.a'
 with tempfile.TemporaryDirectory(prefix='mozjs-select-') as temporary:
     fixture = Path(temporary)
     project = fixture / 'project'
@@ -31,13 +34,13 @@ file(WRITE "${CMAKE_BINARY_DIR}/selected.txt" "${engine}")
 
     result = configure('positive', stage)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert Path((fixture / 'positive/selected.txt').read_text()) == stage / 'lib/libmozjs-161.a'
+    assert Path((fixture / 'positive/selected.txt').read_text()) == stage / 'lib' / archive
     wrong = fixture / 'sdk-substitution'
     (wrong / 'lib').mkdir(parents=True)
     (wrong / 'include').mkdir()
-    (wrong / 'include/mozjs-161').symlink_to(stage / 'include/mozjs-161', target_is_directory=True)
+    (wrong / 'include' / name).symlink_to(stage / 'include' / name, target_is_directory=True)
     shutil.copytree(stage / 'share', wrong / 'share')
-    substitute = sdk / 'x86_64-linux-musl/lib/libmozjs-161.a'
+    substitute = sdk / 'x86_64-linux-musl/lib' / archive
     if not substitute.is_file():
         # SDK v4 no longer ships an engine. A real target zlib archive still
         # exercises foreign bytes under the engine's name, without depending
@@ -46,10 +49,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/selected.txt" "${engine}")
     members = subprocess.check_output([sdk / 'gcc-musl/bin/x86_64-linux-musl-ar',
                                        't', substitute], text=True).splitlines()
     assert members, 'the substitution fixture must be a populated target archive'
-    shutil.copyfile(substitute, wrong / 'lib/libmozjs-161.a')
+    shutil.copyfile(substitute, wrong / 'lib' / archive)
     result = configure('wrong', wrong)
     assert result.returncode != 0 and 'digest mismatch' in result.stderr, result.stdout + result.stderr
-    (wrong / 'share/mozjs-161/provenance.json').unlink()
+    (wrong / 'share' / name / 'provenance.json').unlink()
     result = configure('missing', wrong)
     assert result.returncode != 0 and 'Missing staged SpiderMonkey evidence' in result.stderr, result.stdout + result.stderr
 print('staged engine selection: 3 checks passed (job archive selected, SDK substitution rejected, missing provenance rejected)')

@@ -265,7 +265,7 @@ class VersionWorkflow(unittest.TestCase):
         workflow = load_yaml(SOURCE / ".github/workflows/version.yml")
         self.assertEqual(set(workflow["on"]), {"push", "workflow_dispatch"})
         self.assertEqual(workflow["on"]["push"]["branches"], ["master"])
-        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(workflow["permissions"], {"contents": "read", "attestations": "read"})
         self.assertEqual(self.job["if"], "github.ref_type == 'branch'")
         checkout = self.job["steps"][0]["with"]
         self.assertEqual(checkout["ref"], "${{ github.sha }}")
@@ -289,7 +289,7 @@ class VersionWorkflow(unittest.TestCase):
         self.assertEqual(build["if"], "github.event_name == 'push' && github.ref == 'refs/heads/master'"
                          " && contains(fromJSON('[\"patch\",\"minor\",\"major\"]'), needs.version.outputs.bump)")
         self.assertEqual(publish["permissions"], {"contents": "write"})
-        self.assertEqual(native["on"]["push"], {"tags": ["**"]})
+        self.assertEqual(native["on"]["push"], {"tags-ignore": ["mozjs-sdk-*"]})
         # A docs-only PR must also skip the release build when it lands on master.
         ignored = native["on"]["pull_request"]["paths-ignore"]
         self.assertIn("docs/**", ignored)
@@ -298,6 +298,12 @@ class VersionWorkflow(unittest.TestCase):
         musl = native["jobs"]["musl"]
         self.assertNotIn("needs", musl)
         self.assertNotIn("if", musl)
+        fetch, = [step for step in musl["steps"] if step.get("id") == "engine"]
+        self.assertIn('tests/mozjs_sdk.py fetch', fetch['run'])
+        self.assertIn('[[ $status != 3 ]]', fetch['run'])
+        bootstrap, = [step for step in musl["steps"] if step.get("name", "").startswith("Bootstrap the pinned engine")]
+        self.assertEqual(bootstrap['if'], "steps.engine.outputs.bootstrap == 'true'")
+        self.assertIn('tests/mozjs_sdk.py unpack', bootstrap['run'])
         self.assertEqual(musl["env"]["FREEJ_BUILD_VERSION"], "${{ inputs.version || '0.0.0' }}")
         package, = [step for step in musl["steps"] if step.get("name") == "Package the tested musl runtime"]
         self.assertEqual(package["if"], "env.FREEJ_BUILD_VERSION != ''")
@@ -306,6 +312,21 @@ class VersionWorkflow(unittest.TestCase):
         self.assertEqual(upload["if"], "inputs.version != ''")
         download, = [step for step in publish["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
         self.assertEqual(download["with"], {"name": "release-musl", "path": "${{ runner.temp }}/packages"})
+
+        producer = load_yaml(SOURCE / '.github/workflows/mozjs-sdk.yml')
+        self.assertEqual(set(producer['on']), {'schedule', 'workflow_dispatch'})
+        job = producer['jobs']['sdk']
+        self.assertIn("github.ref == 'refs/heads/master'", job['if'])
+        self.assertIn("github.repository == 'dyne/freej'", job['if'])
+        self.assertEqual(job['strategy']['matrix'], {'channel': ['pinned', 'stable']})
+        self.assertEqual(job['permissions'], {'contents': 'write', 'id-token': 'write', 'attestations': 'write'})
+        steps = job['steps']
+        checks, = [step for step in steps if 'test-static-runtime.py' in step.get('run', '')]
+        attest, = [step for step in steps if step.get('uses', '').startswith('actions/attest-build-provenance@')]
+        release, = [step for step in steps if 'gh release create' in step.get('run', '')]
+        self.assertLess(steps.index(checks), steps.index(attest))
+        self.assertLess(steps.index(attest), steps.index(release))
+        self.assertIn('--prerelease --latest=false', release['run'])
 
 
 if __name__ == "__main__":

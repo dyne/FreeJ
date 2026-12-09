@@ -8,15 +8,17 @@ import subprocess
 import sys
 import tempfile
 from musl_inputs import inputs, sha256
+from mozjs_sdk import ENGINE_LOCK, library, source_pin
 
 work = Path(sys.argv[1]).resolve()
 recipe = Path(__file__).resolve().parent
 stage = work / 'stage'
-proof = json.loads((stage / 'share/mozjs-161/provenance.json').read_text())
-assert proof['version'] == '161.0.1' and proof['standalone']
+name = library()
+proof = json.loads((stage / 'share' / name / 'provenance.json').read_text())
+assert proof['version'] == source_pin(ENGINE_LOCK.read_text())[2] and proof['standalone']
 assert proof['rust_target'] == 'x86_64-unknown-linux-musl'
 assert proof['archive_members'] > 100
-assert (stage / 'include/mozjs-161/jsapi.h').is_file()
+assert (stage / 'include' / name / 'jsapi.h').is_file()
 for field, value in inputs()['sdk'].items():
     assert proof['sdk'][field] == value, (field, proof['sdk'])
 assert all(sha256(path) == digest for path, digest in proof['sdk']['compilers'].items())
