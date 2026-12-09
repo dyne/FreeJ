@@ -1,5 +1,7 @@
 # Local exact editing
 
+For a first edit, start with the two-shot walkthrough in [the editing guide](editing-guide.md). It explains saved JSON and live JavaScript and takes you from the source cards to a verified delivery.
+
 The analysis and export commands run headlessly before live context startup.
 They need no display, audio server, network service, project scripts or system
 `ffmpeg` executable. They use the profile's pinned FFmpeg libraries. The existing
@@ -623,6 +625,12 @@ Run `freej edit schema --json` to list the built-in contract names or
 the SDK. Validate the actual project to check its media, timing and installed
 providers. The skill's Python helper exposes all JSON editor commands and
 preserves structured errors for caller-side recovery.
+
+`freej edit validate PROJECT` prints a short result for a person reading it.
+Add `--json` for the full report. To write a project in YAML, use
+`scripts/import_yaml.py` from the `freej-edit` skill. It checks the equivalent
+JSON with FreeJ before saving a new file beside the YAML source. See the
+[editing tutorial](editing-guide.md#write-the-same-timeline-in-yaml) for an example.
 
 ## Shareable SDR delivery
 

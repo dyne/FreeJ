@@ -1,5 +1,7 @@
 # Mix a live show
 
+The [editing guide](/guide/edit) runs a live fader beside the matching saved edit. Use this page when you want to explore live layouts and motion cues.
+
 A FreeJ show is a JavaScript file. Put a picture on the screen, add another layer above it, then change their positions or effects while the engine runs. The live scheduler presents the latest available frames. V2 development centres on this video mixer, with reusable layouts, frame-based motion cues and controls you can play during a set.
 
 ## Put two layers on screen

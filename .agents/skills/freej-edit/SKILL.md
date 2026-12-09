@@ -5,12 +5,9 @@ description: Edit FreeJ sequences with two-shot transitions, scoped filters, aut
 
 # Edit with FreeJ
 
-Start with the [two-shot wipe walkthrough](references/timeline.md#make-a-two-shot-wipe).
-It uses shipped color cards to discover the installed mixer, choose overlap and
-direction, scrub the midpoint, preview the join and render/verify. Compare
-filtering A with filtering the finished wipe. The [live A/B fader and three
-composites](references/scripting.md#run-the-installed-fader-and-composites) use the
-same inputs offline.
+Start with the [editing guide](guide/editing-guide.md). It distinguishes saved
+sequences from JavaScript shows, locates the files in Git and the archive,
+and walks through the two-shot wipe, filter placement, and live and saved recipes.
 
 1. Locate the user's executable. An extracted static release has `bin/freej`.
    Run `freej edit --help` and `freej edit capabilities --json` against those
@@ -88,10 +85,10 @@ inputs; revalidate after source changes.
 
 ## JSON results and patch recovery
 
-`create`, `append`, `probe`, `validate`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
+`create`, `append`, `probe`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
 `suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
 `capabilities`, `swatch`, `verify`, `notes`, `note`, `review-status` and
-`patch` require `--json`. `preview` and `render` accept it as an option.
+`patch` require `--json`. Pass `--json` to `validate`, `preview` and `render` when you need machine-readable results.
 Use `play` for the interactive window without `--json`.
 
 JSON commands return one object on stdout, diagnostics on stderr. Inspect

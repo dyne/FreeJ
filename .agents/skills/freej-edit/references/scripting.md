@@ -2,45 +2,12 @@
 
 ## Run the installed fader and composites
 
-From the extracted `freej` root, use the same shipped cards as the
-[saved two-shot join](timeline.md#make-a-two-shot-wipe):
-
-```sh
-cd examples/transitions
-../../bin/freej -c -s 32x16 -j fader.js
-../../bin/freej -c -s 32x16 -j dip.js
-../../bin/freej -c -s 32x16 -j backdrop.js
-../../bin/freej -c -s 32x16 -j print.js
-```
-
-Each show ends after 25 frames. Startup `quit()` returns status **1**; success
-also requires `FADER_COMPLETE:25 frames A=0 B=1` or
-`RECIPE_EXAMPLE_COMPLETE:dipToColor`, `:softBackdrop`, `:duotonePrint` on stdout.
-For a headless check prefix each invocation with `SDL_VIDEODRIVER=dummy`.
-The saved edit commands return status 0 on success.
-
-`fader.js` includes `../lib/picture.js`, opens `A.png` and `B.png`, waits for
-published source frames and renders `Picture.transition(A,B,{style:"wipe-left",
-progress:function(){return fader;}})` on the current screen. Change `fader` in
-a keyboard, MIDI or OSC callback to hold/reverse the control in `[0,1]`; the
-shipped bounded loop sweeps 0→1 over 25 frames. Dispose the output before its
-inputs when replacing a show. See the [Picture API and clocks](../guide/scripting-picture.md).
-
-The three wrappers include the installed `picture.js`, `recipes.js` and
-`recipe-show.js`. Their explicit `recipeExampleOptions` use these inputs:
-
-| Show / recipe | Available inputs and controls | Inspect |
-|---|---|---|
-| `dip.js` / `dipToColor` | A.png, B.png; color `[.2,.4,.6]`, progress `.5` | Exact opaque midpoint `(51,102,153)` across the canvas; change progress to 0/1 for A/B. |
-| `backdrop.js` / `softBackdrop` | A.png, foreground.png; softness `.05`, dim `.35` | Only background is blurred/dimmed; the sharp central foreground rectangle stays `(230,40,90)`. |
-| `print.js` / `duotonePrint` | A.png; ink `[.08,.12,.2]`, paper `[.95,.9,.75]`, contrast `.5` | Luminance maps between ink/paper; use your own full-canvas image to see tonal variation. |
-
-Read the [shared recipe graphs, ranges and saved lowering](../guide/scripting-recipes.md)
-offline before changing controls. `PictureRecipes.describe()` lists the same
-graph table; `expand`, `build` and `lower` share it. These are explicit
-composites of catalog plugins. Missing dependencies fail by exact ID. All
-images are 32×16 RGBA; use aligned equal-sized inputs within plugin geometry
-limits. The original, reusable live examples also ship in `examples/javascript`.
+The [editing guide](../guide/editing-guide.md#play-the-live-examples) runs the
+four live shows beside their media. It also runs `save-dip.js` to turn a
+recipe into a saved edit. See the [Picture API and clocks](../guide/scripting-picture.md)
+and the [shared recipe graphs and controls](../guide/scripting-recipes.md)
+when changing an example. Use equal-sized inputs within plugin geometry limits.
+Dispose output nodes before their inputs when replacing a show.
 
 ## Automate a file edit from Python
 

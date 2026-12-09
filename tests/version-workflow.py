@@ -292,7 +292,7 @@ class VersionWorkflow(unittest.TestCase):
         self.assertEqual(native["on"]["push"], {"tags-ignore": ["mozjs-sdk-*"]})
         # A docs-only PR must also skip the release build when it lands on master.
         ignored = native["on"]["pull_request"]["paths-ignore"]
-        self.assertIn("docs/**", ignored)
+        self.assertIn("website/**", ignored)
         self.assertEqual(workflow["on"]["push"]["paths-ignore"], ignored)
         self.assertEqual(set(native["jobs"]), {"release-tests", "musl", "wasm-frame-probe"})
         musl = native["jobs"]["musl"]

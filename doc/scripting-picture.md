@@ -1,5 +1,7 @@
 # Picture operations in JavaScript
 
+Start with `doc/editing-guide.md` in Git or `examples/editing-guide.md` in the static archive to run a saved wipe and the corresponding live fader.
+
 Include `lib/picture.js` from the installed JavaScript directory. `Picture.catalog()`
 returns the same capability document as `freej edit capabilities --json`. IDs are
 exact provider IDs such as `builtin:invert0r`; controls use one-based `pN` IDs.

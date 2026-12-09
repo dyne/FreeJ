@@ -46,7 +46,7 @@ const selected = ref(0)
       <h2>At the mixer</h2>
       <div class="routes">
         <article><h3>Play the layers</h3><p>Place a moving inset over a movie. Cue a caption and its border together. V2 development is taking FreeJ further in this direction as a video mixer.</p><a :href="withBase('/guide/live.html')">Compose a show ↗</a></article>
-        <article><h3>Work the cut</h3><p>Keep dialogue running under a picture edit. Audition the join, time a title to the frame, then render the mix from the saved sequence.</p><a :href="withBase('/guide/edit.html')">Edit an interview ↗</a></article>
+        <article><h3>Work the cut</h3><p>Preview a wipe between two shots, change its direction, and export your first edit.</p><a :href="withBase('/guide/edit.html')">FreeJ edit tutorial ↗</a></article>
       </div>
     </section>
     <section class="archive">

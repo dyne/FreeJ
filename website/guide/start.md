@@ -27,7 +27,7 @@ tar -xzf freej-linux-amd64-static.tar.gz
 ./freej/bin/freej edit capabilities --json
 ```
 
-The version identifies the runtime. The capabilities report lists its effects, controls and delivery formats. Keep this directory for the [live show](/guide/live) and [interview edit](/guide/edit).
+The version identifies the runtime. The capabilities report lists its effects, controls and delivery formats. Keep this directory for the [FreeJ edit tutorial](/guide/edit) and the [live layout show](/guide/live).
 
 ## Build from source
 

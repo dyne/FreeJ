@@ -2,8 +2,8 @@ import { defineConfig } from 'vitepress'
 
 const guide = [
   { text: 'Install the mixer', link: '/guide/start' },
+  { text: 'FreeJ edit tutorial', link: '/guide/edit' },
   { text: 'Mix a live show', link: '/guide/live' },
-  { text: 'Edit, mix and title', link: '/guide/edit' },
   { text: 'Moving to v2', link: '/guide/migration' },
   { text: 'History and credits', link: '/guide/history' }
 ]

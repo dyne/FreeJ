@@ -27,8 +27,10 @@ The compatibility build loads external frei0r modules. The static release
 includes Brightness, Invert0r and onecol0r. See INSTALL and
 doc/native-profiles.md for the CMake build on Debian 13 amd64.
 
-The website sources and local preview instructions are in docs/.
-For the project history see docs/guide/history.md. AUTHORS records the
+The website sources and local preview instructions are in website/.
+Start editing with doc/editing-guide.md, also installed as examples/editing-guide.md
+in the static release.
+For the project history see website/guide/history.md. AUTHORS records the
 contributions to the engine, ports, plugins, documentation and tests.
 
 Copyright (C) 2001-2026 by Dyne.org foundation

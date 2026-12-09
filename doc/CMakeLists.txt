@@ -1,7 +1,7 @@
 install(FILES freej.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
 install(FILES legacy-reference.md capabilities.md native-dependencies.md native-profiles.md
     native-ci.md scripting-contracts.md scripting-picture.md scripting-recipes.md spidermonkey-port.md wasm-portability.md
-    editor.md
+    editor.md editing-guide.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES editor-project.schema.json editor-example.json editor-sequence.schema.json editor-sequence-example.json
     editor-patch.schema.json editor-title.schema.json editor-control.schema.json
@@ -28,6 +28,11 @@ install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/i
     DESTINATION "${freej_editor_demo}")
 install(DIRECTORY editor-demo/transitions DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor"
     PATTERN "generate-assets.py" EXCLUDE)
+install(FILES
+    "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/picture.js"
+    "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/recipes.js"
+    "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/recipe-show.js"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor/lib")
 if(NOT FREEJ_FREI0R_BUNDLED AND FREEJ_FREI0R_BUNDLE)
     install(FILES "${FREEJ_FREI0R_BUNDLE}/modules/brightness.so"
         "${PROJECT_SOURCE_DIR}/tests/native-ci.lock" DESTINATION "${freej_editor_demo}")
@@ -51,7 +56,7 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
     FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js"
     PATTERN "*.json"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
-install(FILES editor.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_editor_skill}/guide")
+install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_editor_skill}/guide")
 install(DIRECTORY editor-demo/keynote DESTINATION "${freej_editor_skill}/guide/editor-demo"
     FILES_MATCHING PATTERN "*.json")
 
