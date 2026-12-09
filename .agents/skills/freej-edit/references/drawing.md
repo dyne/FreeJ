@@ -1,9 +1,9 @@
 # Direct a drawing in FreeJ
 
-Prefer `VectorLayer` for live drawing when FreeJ includes Cairo. Use it for
-strokes, filled contours, curves and transformed shapes. Use `GeometryLayer`
-when a show needs reusable paths measured by distance, atomic redraw of a
-transparent overlay, native cue export or drawing without Cairo.
+Prefer `VectorLayer` for live and saved drawing in Cairo-enabled builds.
+Use its atomic redraw and cue APIs when the selected build exposes them.
+Use `GeometryLayer` for existing geometry cues, distance-based paths or
+when the build lacks the VectorLayer operation the drawing needs.
 
 ## Draw curves and contours with VectorLayer
 
@@ -43,7 +43,28 @@ retains its pixels, so repaint a known background when redrawing and give
 the engine a tick to publish the update before sampling it. See the
 [two-layer show](layers.md#run-a-two-layer-show).
 
-## Use GeometryLayer for measured paths and cues
+## Redraw and save with VectorLayer
+
+Check the methods on a VectorLayer instance in the FreeJ binary that will
+run the show. For a live transparent overlay, prefer `layer.draw(callback)`
+when `typeof layer.draw === "function"`. Clear the scoped drawing target
+to transparent first, then draw the entire overlay for that frame in the
+same synchronous callback. The finished overlay replaces the previous
+frame after the callback succeeds. Use the same pattern for a moving mask,
+a cursor trail that fades out, or an outline that follows a panel.
+
+For a saved drawing, prefer the vector cue workflow when the build exposes
+`layer.exportCue` and `layer.cueFrame`. Author the resolved frame commands
+using that build's vector cue schema, including the canvas, cadence, layer
+order, clear and drawing commands. Export with `layer.exportCue(path, JSONtext)`
+to a fresh project-relative path and retain the returned SHA-256. Use
+`layer.cueFrame(path, SHA256, frameIndex, layerIndex)` with a matching canvas
+for standalone readback. For sequence playback and delivery,
+[bind the cue over footage](#place-a-cue-over-footage) and validate with the
+editor binary that will render it. Compare a representative live frame
+with the saved preview at the same cadence before building a longer cue.
+
+## Use GeometryLayer for measured paths and compatibility
 
 | Drawing task | GeometryLayer operation |
 |---|---|
@@ -60,9 +81,9 @@ stroke or `pointAt()`. A future binding could reuse GeometryLayer's native
 `GeoPath` distance sampler for pen positions and partial strokes while
 letting Cairo render the original curves for full paths.
 
-For a saved drawing, copy `scripts/fingerprint-show.js`, set `exportPath` to a
+For a GeometryLayer cue, copy `scripts/fingerprint-show.js`, set `exportPath` to a
 new project-relative filename such as `"fingerprint-v1.json"`, and run it inside
-FreeJ from the project directory. `GeometryLayer.exportCue(path, JSONtext)`
+FreeJ from the project directory. The GeometryLayer instance's `exportCue(path, JSONtext)`
 validates every frame before writing and returns the saved SHA-256 identity.
 The default score retains its seed, reveal and plate displacement. To capture
 controls, set `controlSamples` to ordered `{reveal, displacement}` samples;
@@ -75,12 +96,15 @@ The versioned data supports clear, path stroke and filled tips, with straight
 RGBA alpha and integer frame timing. Choose a new path for each revision;
 existing output, unknown versions and geometry/command budget violations are
 rejected. Paths may not contain `.`/`..` or traverse symlinks. See the
-[manual's cue contract](../guide/editor.md#save-a-standalone-geometry-cue).
+[manual's geometry cue contract](../guide/editor.md#save-a-standalone-geometry-cue).
+
+## Place a cue over footage
 
 To put the saved ink over footage, add a version-2 sequence `geometry_cues`
 binding with its `id`, canonical relative `path`, `sha256`, rational `at`,
-half-open cue-frame `range`, selected `layers` and `fit: "fit"`. Select
-`layers: [1]` for fingerprint ink; index 0 is its opaque paper. Bindings overlay
+half-open cue-frame `range`, selected `layers` and `fit: "fit"`. For the
+GeometryLayer fingerprint example, select `layers: [1]` for ink. Index 0 is
+its opaque paper. Bindings overlay
 video in array order, below titles and effects, and contain their canvas in
 each layout with transparent letterbox. The selected frame is
 `start + floor((sequenceTime-at)*cueCadence)`. Keep the cue interval inside

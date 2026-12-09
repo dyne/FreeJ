@@ -42,7 +42,9 @@ The packaged interview recipe shows an entire edit in Python, including generati
 
 Run a classic SpiderMonkey script with `freej -j show.js`. Build layers, attach them to the screen, start them, then advance frames or register controllers. FreeJ supplies its own host objects. Load helper files with include(path), resolved from the working directory and then the compiled script library. Launch from a known directory when the show uses relative assets. Node modules, browser timers and DOM APIs require a different host.
 
-Prefer VectorLayer for live drawing in a Cairo-enabled build.
+Prefer VectorLayer for live drawing in a Cairo-enabled build, including
+[transparent redraws and saved cues](drawing.md#redraw-and-save-with-vectorlayer)
+when the build exposes those APIs.
 
 ```javascript
 const layer = new VectorLayer(80, 60);
