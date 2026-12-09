@@ -188,9 +188,12 @@ Json delivery_identity(const Project &project) {
 void check_delivery_inputs(const Project &project) {
   if (!project.project_path.empty() && identity_digest(read_project_document(project.project_path))!=identity_digest(project.document))
     throw Error("media_error","/project","project document changed during delivery");
-  if (digest_file(project.source.path)!=project.source.digest)
-    throw Error("media_error","/assets/0/path","source changed during delivery");
-  std::map<std::filesystem::path,std::string> checked{{project.source.path,project.source.digest}};
+  std::map<std::filesystem::path,std::string> checked;
+  if (!project.source.path.empty()) {
+    if (digest_file(project.source.path)!=project.source.digest)
+      throw Error("media_error","/assets/0/path","source changed during delivery");
+    checked.emplace(project.source.path,project.source.digest);
+  }
   for (const auto &clip:project.clips) {
     auto [asset,first]=checked.emplace(clip.source.path,clip.source.digest);
     if ((first ? digest_file(asset->first) : asset->second)!=clip.source.digest)

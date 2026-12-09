@@ -190,8 +190,8 @@ Json read_project_document(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
     MediaVerification verification=MediaVerification::direct,const VideoIndexes *retained_indexes=nullptr,
     const PrepareAudioOutput &prepare_audio={});
-void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
-    std::size_t &total_pixels);
+void load_titles(Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
+    std::size_t &total_pixels,bool infer_duration);
 Json title_report(const SequenceLayout &layout);
 Json title_explain(const SequenceLayout &layout,Rational time);
 void load_subtitle_style(const Project &project,SequenceLayout &layout,SequenceBox box,const std::string &role,

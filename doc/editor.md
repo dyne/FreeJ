@@ -234,10 +234,9 @@ also supplies the same drawing inputs used by sequence composition.
 
 ### Put a geometry cue over footage
 
-Add an optional `geometry_cues` array to a version-2 sequence. The existing
-assets, tracks and clips still supply footage, sound and sequence duration.
-For example, to place the fingerprint ink over the first 80 cue frames at
-sequence time zero, use the SHA-256 printed by export:
+Add an optional `geometry_cues` array to a version-2 sequence. To place the
+fingerprint ink over the first 80 cue frames at sequence time zero, use the
+SHA-256 printed by export:
 
 ```json
 "geometry_cues": [{
@@ -962,10 +961,17 @@ A version 2 clip selects one stream on a video or audio track. Audio clips are
 independent of picture clips: separate source trims and rational `at` placements
 express J/L cuts without altering media. Times use seconds on the original source
 clock; video also accepts presentation-order frame ranges. All intervals are
-half-open. The project begins at zero and ends at the latest clip end. Gaps are
-opaque black and silent. The output sample grid starts at zero. A sequence containing only audio clips
-renders the declared canvas as black. Titles and visual effects can use this
-canvas, and the audio clips determine its duration.
+half-open. The project begins at zero. Its default end is the latest clip
+end. The output sample grid starts at zero. Gaps have a black canvas and
+silent audio. Titles, geometry cues, layout artwork and effects can still
+draw on the canvas.
+
+For a sequence made entirely from saved visual layers, set `assets`,
+`tracks` and `clips` to empty arrays. FreeJ uses the latest title or selected
+geometry cue end as the sequence duration. Set a positive rational `duration`
+for still layout artwork or to set the end explicitly. For example, at 24 fps,
+`"duration": {"num": 1, "den": 24}` exports one frame. An explicit duration
+must cover all clips, titles and bound geometry cues.
 
 Tracks compose bottom to top in array order. Within a track, clips compose in
 document order, with later entries on top. At each output tick, video holds the
