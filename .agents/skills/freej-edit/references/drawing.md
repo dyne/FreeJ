@@ -1,5 +1,65 @@
 # Direct a drawing in FreeJ
 
+Prefer `VectorLayer` for live drawing when FreeJ includes Cairo. Use it for
+strokes, filled contours, curves and transformed shapes. Use `GeometryLayer`
+when a show needs reusable paths measured by distance, atomic redraw of a
+transparent overlay, native cue export or drawing without Cairo.
+
+## Draw curves and contours with VectorLayer
+
+Start the path with `beginPath()` and `moveTo(x,y)`. Add straight segments
+with `lineTo(x,y)`, a quadratic with `quadraticCurveTo(cx,cy,x,y)`, or a
+cubic with `bezierCurveTo(c1x,c1y,c2x,c2y,x,y)`. These bindings use integer
+coordinates. Use `closePath()` for a closed contour. Call `moveTo()` again
+within that path to start another contour. Use `fill()` for the whole region
+or `stroke()` for its outline. Each paint call consumes the current path.
+
+In a `VectorLayer` at least 96×64, this paints an opaque plate and fills a
+curve with a round cutout. The `fillStyle` binding selects a Cairo fill rule.
+Value 1 is even-odd, which leaves holes where contours nest.
+
+```javascript
+function drawSeal(layer) {
+    layer.set_color(20, 32, 54, 255);
+    layer.fillRect(0, 0, 96, 64);
+    layer.save();
+    layer.fillStyle = 1;
+    layer.beginPath();
+    layer.moveTo(8, 32);
+    layer.bezierCurveTo(8, 3, 74, 3, 88, 32);
+    layer.quadraticCurveTo(48, 77, 8, 32);
+    layer.closePath();
+    layer.moveTo(58, 32);
+    layer.arc(48, 32, 10, 0, 2 * Math.PI);
+    layer.closePath();
+    layer.fill(244, 181, 92, 255);
+    layer.restore();
+}
+```
+
+Keep the coordinates or drawing function if you want to paint the shape
+again. Paint the first image before starting the layer. The Cairo surface
+retains its pixels, so repaint a known background when redrawing and give
+the engine a tick to publish the update before sampling it. See the
+[two-layer show](layers.md#run-a-two-layer-show).
+
+## Use GeometryLayer for measured paths and cues
+
+| Drawing task | GeometryLayer operation |
+|---|---|
+| An open contour, a closed outline or a solid silhouette | Pass the vertices once to `polyline`, `polygon` or `polygon_fill`. |
+| A pen travels at constant speed around bends | Build a path with `layer.path().moveTo(...)`, then add lines and cubic curves. Use `layer.stroke(path, {end})` with progress 0–1 by distance. Use `path.pointAt(end)` for the tip. |
+| Scrub a reveal or shift an ink impression | In `layer.draw(g => { ... })`, clear with `g.clear(0)` and call `g.stroke(path, {end, offset, color})` for each impression. One successful callback publishes the complete overlay. |
+
+Use the direct layer methods for filled polygons. Keep the path geometry
+across ticks and put the frame-dependent progress and placement in the show
+script. To share a shape with VectorLayer today, keep its points and curve
+commands in JavaScript and replay them through the chosen layer's API.
+VectorLayer's current path API has no reusable path object, distance-based
+stroke or `pointAt()`. A future binding could reuse GeometryLayer's native
+`GeoPath` distance sampler for pen positions and partial strokes while
+letting Cairo render the original curves for full paths.
+
 For a saved drawing, copy `scripts/fingerprint-show.js`, set `exportPath` to a
 new project-relative filename such as `"fingerprint-v1.json"`, and run it inside
 FreeJ from the project directory. `GeometryLayer.exportCue(path, JSONtext)`
@@ -34,6 +94,8 @@ resolved drawing used on screen. Seeking never executes project JavaScript.
 Run the [installed fingerprint show](#play-the-installed-fingerprint-show)
 to reveal a whorl and slip one ink plate over a moving picture.
 
+## Compose a two-ink print
+
 Start with one visible action. In this study a dark crease leads the eye
 through a folded strip of paper. Short, parallel marks build its shadow.
 A rust-colored impression slips below the crease for one beat, then the
@@ -44,7 +106,7 @@ print rests.
 | shape | Lead with the crease. Let hatching give the fold some weight. | Draw the three segments in `crease` first, then add `hatches` from top to bottom. Check that the crease reads before the shadow fills. |
 | extract | Name the inputs that make the print repeatable. | Record `seed` and the `paper`, `ink` and `accent` roles in `palette`. Compare the same integer frame twice with those inputs fixed. |
 | colorize | Give the crease and shadow one dark ink. Reserve the warm ink for the second impression. | Set `palette.ink` for the crease and rows and `palette.accent` for the second crease. Look for each color along the edge where the impressions separate. |
-| animate | Put one accent after the shadow has filled. Hold the view during the draw-on. | Displace the accent layer by `accentOffset` on frames 24–27. A live control can supply that value at the start of the cue. Check when the warm edge appears and where it settles. |
+| animate | Put one accent after the shadow has filled. Hold the view during the draw-on. | Displace the accent impression by `accentOffset` on frames 24–27. A live control can supply that value at the start of the cue. Check when the warm edge appears and where it settles. |
 | quieter / bolder | Decide whether the shadow needs more air or the beat needs more separation. | Widen `spacing` for a quieter shadow. Increase `accentOffset` for a bolder beat. Compare the same cue in the two takes. |
 | layout / adapt | Keep the fold intact in landscape and portrait. | Scale from the shorter canvas side and place the center at `centerY`. Run at 320×180 and 180×320. Check the strip's edges and the paper around it. |
 | critique / polish | Check that the reveal, accent and rest each read at show speed. | Watch the frames in the cue sheet. Set `reducedMotion` to see the composed still and compare it with the resting frame. |
@@ -52,17 +114,17 @@ print rests.
 Closer hatch rows leave less paper showing, so the shadow reads darker.
 Wider gaps let the paper through and lighten the same area. Generate the
 endpoint variations once from a seed, then keep the marks in drawing
-order. A later frame adds a longer prefix of the same list. To draw one
-frame on its own, clear the two ink layers and replay that prefix with the
+order. A later frame uses a longer prefix of the same list. To draw one
+frame on its own, repaint the paper and replay that prefix with the
 accent for that frame. Keep the seed, palette and performer value with
 the frame when comparing two takes.
 
-Treat the two ink layers as printing plates on the same sheet.
+Treat the two inks as printing plates on the same sheet.
 The key impression carries the crease and hatches. The accent impression
 reuses the crease coordinates and leaves the rest of the sheet clear.
 Once the key is legible, shift the accent a few pixels so a warm edge
-peeks out beneath it. Use transparent `GeometryLayer` surfaces and
-`line()` for both impressions.
+peeks out beneath it. Draw the accent first and the key impression over it
+on the same VectorLayer.
 
 ## Cue sheet
 
@@ -78,6 +140,9 @@ fixed throughout.
 | 28–47 | Both inks settle into the print | Settle the accent to one pixel at the example sizes, then hold | Leave the image on its rest | Hold the finished print |
 
 ## Run the installed hatch study
+
+The shipped GeometryLayer example runs on builds without Cairo. For new
+live drawings, start from the [VectorLayer print study](#worked-two-ink-example).
 
 Set `SKILL` to the absolute path of the installed `freej-edit` directory.
 A CMake install places it under
@@ -100,7 +165,7 @@ freej -c -D 1 -s 320x180 -j "$SKILL/scripts/hatch-study.js"
 Look for the pale paper, the first marks at the top, then the full blue
 shadow. The script prints `Hatch study rendered 48 frames` and exits with
 status 1, the classic host's startup-script quit status. For a terminal-only
-check, set `SDL_VIDEODRIVER=dummy` when launching.
+check, set `SDL_VIDEO_DRIVER=dummy` when launching.
 
 Copy the script into your working directory to try a variation. Set
 `spacing` to 8 and compare the finished shadow with the default spacing
@@ -119,7 +184,7 @@ freej -c -D 1 -s 320x180 -j print-study.js
 
 The script draws 48 frames, prints `Print study rendered 48 frames` and
 calls `quit()`. Startup-script quit returns status 1. For a terminal-only
-check, set `SDL_VIDEODRIVER=dummy` when launching.
+check, set `SDL_VIDEO_DRIVER=dummy` when launching.
 
 ```javascript
 const spacing = 4;
@@ -137,53 +202,44 @@ const scale = Math.min(width, height) / 180;
 const centerY = height * (height > width ? 0.46 : 0.5);
 const x = value => Math.round(width / 2 + value * scale);
 const y = value => Math.round(centerY + value * scale);
-const paper = new GeometryLayer(width, height);
-const accent = new GeometryLayer(width, height);
-const ink = new GeometryLayer(width, height);
-for (const layer of [paper, accent, ink]) {
-    if (!add_layer(layer)) throw new Error("Could not attach drawing layer");
-    layer.start();
-}
-paper.color(...palette.paper);
-paper.clear();
-for (const layer of [accent, ink]) {
-    layer.set_blit("SRCALPHA");
-    layer.color(0, 0, 0, 0);
-    layer.clear();
-}
+const sheet = new VectorLayer(width, height);
+sheet.set_color(...palette.paper);
+sheet.fillRect(0, 0, width, height);
+if (!add_layer(sheet)) throw new Error("Could not attach VectorLayer");
+sheet.start();
+sheet.lineWidth = 2;
+sheet.lineCap = "round";
 
-const crease = [[-54, 9, -12, 1], [-12, 1, 24, -8], [24, -8, 54, -10]];
+const crease = [[-54, 9], [-12, 1], [24, -8], [54, -10]];
 const hatches = [];
 let state = seed >>> 0;
 for (let row = -34; row <= 34; ++row) {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     if ((row + 34) % spacing !== 0) continue;
     const inset = Math.round(Math.abs(row) * 0.8);
-    hatches.push([-52 + inset, row + 9, 52 - inset, row - 9 + (state >>> 30)]);
+    hatches.push([[-52 + inset, row + 9], [52 - inset, row - 9 + (state >>> 30)]]);
 }
 
-function stroke(layer, [x1, y1, x2, y2]) {
-    layer.line(x(x1), y(y1), x(x2), y(y2));
+function contour(points, color, offset = 0) {
+    const [[firstX, firstY], ...rest] = points;
+    sheet.beginPath();
+    sheet.moveTo(x(firstX), y(firstY + offset));
+    for (const [px, py] of rest) sheet.lineTo(x(px), y(py + offset));
+    sheet.stroke(...color);
 }
 
 set_clear_all();
 set_fps(24);
-ink.color(...palette.ink);
-accent.color(...palette.accent);
-for (const mark of crease) stroke(accent, mark);
-accent.set_position(width, 0);
-let drawn = 0;
 for (let frame = 0; frame < 48; ++frame) {
-    if (frame === (reducedMotion ? 0 : 1)) {
-        for (const mark of crease) stroke(ink, mark);
+    sheet.set_color(...palette.paper);
+    sheet.fillRect(0, 0, width, height);
+    if (reducedMotion || frame >= 24) {
+        contour(crease, palette.accent, reducedMotion || frame >= 28 ? 1 : accentOffset);
     }
+    if (reducedMotion || frame >= 1) contour(crease, palette.ink);
     const count = reducedMotion ? hatches.length
         : Math.floor(hatches.length * Math.min(frame, 20) / 20);
-    while (drawn < count) stroke(ink, hatches[drawn++]);
-    if (reducedMotion || frame >= 24) {
-        const offset = reducedMotion || frame >= 28 ? 1 : accentOffset;
-        accent.set_position(0, Math.round(offset * scale));
-    }
+    for (let row = 0; row < count; ++row) contour(hatches[row], palette.ink);
     run();
 }
 echo("Print study rendered 48 frames");
@@ -215,12 +271,12 @@ export PATH="/absolute/path/to/freej/bin:$PATH"
 SKILL="/absolute/path/to/freej/.agents/skills/freej-edit"
 work=$(mktemp -d)
 cd "$work"
-SDL_VIDEODRIVER=dummy freej -c -D 1 -s 640x360 -j "$SKILL/scripts/fingerprint-show.js"
+SDL_VIDEO_DRIVER=dummy freej -c -D 1 -s 640x360 -j "$SKILL/scripts/fingerprint-show.js"
 ```
 
 The scripted score prints `Fingerprint show rendered 80 frames` and exits
 with status 1 when the startup script calls `quit()`. Leave out
-`SDL_VIDEODRIVER=dummy` to see the window. Change `-s` to `360x640` for
+`SDL_VIDEO_DRIVER=dummy` to see the window. Change `-s` to `360x640` for
 portrait.
 
 To play the same drawing with the keyboard, run this from your working

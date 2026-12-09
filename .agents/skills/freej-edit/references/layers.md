@@ -2,10 +2,12 @@
 
 ## Draw with VectorLayer
 
-`new VectorLayer(width, height)` gives a live script a Cairo drawing surface.
+Prefer `new VectorLayer(width, height)` for live drawing with Cairo.
 Check `typeof VectorLayer === "function"` in the chosen FreeJ host. Draw with
 `fillRect(x, y, width, height)` or build a path with `beginPath()`, `moveTo()`,
-`lineTo()`, `arc()` and `closePath()`. Use `set_color(r,g,b,a)` for the
+`lineTo()`, `quadraticCurveTo()`, `bezierCurveTo()`, `arc()` and
+`closePath()`. See [curves and contours](drawing.md#draw-curves-and-contours-with-vectorlayer)
+for a compound fill. Use `set_color(r,g,b,a)` for the
 current color, or pass RGBA to `fill()` or `stroke()`. Channels are 0–255.
 Set `lineWidth` in pixels and use radians for arc angles and rotation.
 `save()` and `restore()` bracket local drawing transforms.
