@@ -3,6 +3,7 @@
 #include "mix.h"
 #include "render.h"
 #include "review_notes.h"
+#include "project_yaml.h"
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <algorithm>
@@ -876,7 +877,7 @@ int play_command(int argc,char **argv,bool screen_preview) {
   std::optional<Rational> start,stop;
   std::optional<std::string> layout_id,note_id,proposal;
   std::optional<std::int64_t> frame_override;
-  bool timings=false;
+  bool timings=false,json=false;
   for (int i=3;i<argc;++i) {
     std::string arg=argv[i];
     if (arg=="--start" && !start && i+1<argc) start=parse_time(argv[++i]);
@@ -898,6 +899,7 @@ int play_command(int argc,char **argv,bool screen_preview) {
       frame_override=frame;
     }
     else if (arg=="--timings" && !timings) timings=true;
+    else if (arg=="--json" && !json) json=true;
     else throw Error("invalid_request","/arguments","unknown, incomplete or repeated play option: "+arg);
   }
   if (proposal && note_id)
@@ -929,8 +931,8 @@ int play_command(int argc,char **argv,bool screen_preview) {
     const auto revision=review_revision(p);
     auto target=locate_review_note(p,note,revision,layout_id,frame_override);
     if (!target.frame) {
-      std::cout<<Json(Json::Object{{"ok",false},{"note",note},{"current_revision",revision},
-          {"error",std::move(target.issue)}}).dump()<<'\n';
+      std::cout<<editor_report_text(Json::Object{{"ok",false},{"note",note},{"current_revision",revision},
+          {"error",std::move(target.issue)}},json);
       return 2;
     }
     selected=target.layout;

@@ -18,11 +18,8 @@ unique scoped effect IDs as well as legacy IDs.
 
 ## Title and soundtrack recipe
 
-Start with the three-second, 640×360 sequence from `Start from the media` in
-the skill entry, or use `python3 "$SKILL/scripts/start_sequence.py" rough.json
---video interview.mov --video-stream 0 --audio interview.mov --audio-stream 1
---duration 3 --fps 25 --size 640 360` with a fresh project filename. Place a font
-file named DejaVuSans.ttf beside rough.json. The interview example includes this
+Start with `rough.yaml` from `Start from the media` in the skill entry. Place
+the DejaVuSans.ttf font beside the sequence. The interview example includes this
 font and its notice. For other footage adjust the title interval and styling
 to the canvas. Set PYTHONPATH to the skill's scripts directory when importing freej_edit.
 
@@ -34,7 +31,7 @@ import json
 from pathlib import Path
 from freej_edit import edit
 
-project = json.loads(Path("rough.json").read_text())
+project = edit("validate", "rough.yaml")["project"]
 effects = edit("capabilities")["effects"]
 brightness, = [e for e in effects if e["display_name"] == "Brightness" and e["render_supported"]]
 level, = [p for p in brightness["parameters"] if p["supported"] and p["type"] == "number"]
@@ -68,7 +65,7 @@ If several filters share a display name, select by the provider and build identi
 
 ## Choose a signal and check the response
 
-1. Run `freej edit analyze rough.json --tap pre:audio --cache fft-cache --json > analysis.json`. Inspect the distribution of the chosen band and the timing of attacks. Use pre:music to follow a separate music track before ducking or master for the audible mix. Band names follow the analysis settings. The default bass band spans 20–250 Hz.
+1. Run `freej edit analyze rough.yaml --tap pre:audio --cache fft-cache > analysis.yaml`. Inspect the distribution of the chosen band and the timing of attacks. Use pre:music to follow a separate music track before ducking or master for the audible mix. Band names follow the analysis settings. The default bass band spans 20–250 Hz.
 2. Select rms for sustained level, peak for excursions, onset_strength for attacks or band:NAME for spectral energy. Define custom bands with name, low_hz and high_hz in the analysis settings; use the same settings in the reaction. A larger FFT window improves frequency resolution and can anticipate changes by half a window. Hop controls temporal spacing. Increase hop or shorten the analyzed interval if the analyzer reports a size limit.
 3. Set bias at the desired resting value. Gain multiplies the measured feature, then min/max clamp it. Attack and release are rational seconds. Compare `explain` at a quiet and a loud frame and inspect raw versus smoothed values. Use `swatch` on those frames and play a join preview before increasing gain. An inferred beat requires confidence; onset-following remains possible when BPM is unknown.
 4. Supported reaction targets include clip opacity, x, y and scale, title scale and numeric effect parameters. Give each target one driver. To bake an externally computed curve instead, use a control with value, interpolation and strictly increasing rational project-time keys. Numeric controls support linear and ease-in-out interpolation. Ease-in-out uses smoothstep between adjacent keys. Other supported types use hold. Strings and audio feedback targets are unavailable.

@@ -41,8 +41,8 @@ Inspect `freej edit schema sequence --json` when authoring a project. Assets ide
 
 ## Inspect and audition a decision
 
-Use these commands with the matching IDs from the project. `preview` accepts
-`--json` and the other commands in the table require it. Open the saved
+Use these commands with the matching IDs from the project. They report YAML
+by default. Open the saved
 sequence with `freej edit play PROJECT` to watch through an edit in a window.
 
 | Command after `freej edit` | What to inspect |
@@ -59,9 +59,9 @@ For a requested two-frame move at 25 fps, add exactly 2/25 seconds to the existi
 Save the chosen candidate's patch to a file. Preview it in memory, then apply the same revision-checked patch when the edit is selected.
 
 ```sh
-freej edit patch rough.json --patch choice.json --dry-run --json
-freej edit preview rough.json --around-end video-1 --proposal choice.json -o alternative --json
-freej edit patch rough.json --patch choice.json --json > applied.json
+freej edit patch rough.yaml --patch choice.yaml --dry-run
+freej edit preview rough.yaml --around-end video-1 --proposal choice.yaml -o alternative
+freej edit patch rough.yaml --patch choice.yaml > applied.yaml
 ```
 
-Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split, restore_split and set_caption. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for cue edits. After `stale_revision`, rerun `validate` and reconsider the operations against the current saved revision before dry-running an updated patch. For manual title or routing changes, edit the project JSON, increment `revision`, validate and reopen the saved edit. A script can also write a new variant beside the original to preserve relative asset paths.
+Save the returned inverse object for undo. Applying an inverse advances the revision. The patch schema supports move, trim, split, restore_split and set_caption. See [Typeset source-relative captions](design.md#typeset-source-relative-captions) for cue edits. After `stale_revision`, rerun `validate` and reconsider the operations against the current saved revision before dry-running an updated patch. For manual title or routing changes, edit the project, increment `revision`, validate and reopen the saved edit. A script can also write a new variant beside the original to preserve relative asset paths.

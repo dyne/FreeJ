@@ -75,7 +75,7 @@ def main():
             return doc
 
         def render(destination=output, error=None):
-            result = subprocess.run([str(cli), "edit", "render", str(project_path), "-o", str(destination)],
+            result = subprocess.run([str(cli), "edit", "render", str(project_path), "-o", str(destination), "--json"],
                                     capture_output=True, env=env, cwd=root, timeout=30)
             answer = json.loads(result.stdout)
             if error is None:
@@ -202,7 +202,7 @@ def main():
                                FREEJ_TEST_PUBLICATION_RELEASE=str(release_read))
             if publication_mode == "preload":
                 barrier_env["LD_PRELOAD"] = str(publication_barrier)
-                command = [str(cli), "edit", "render", str(project_path), "-o", str(output)]
+                command = [str(cli), "edit", "render", str(project_path), "-o", str(output), "--json"]
             else:
                 command = [str(publication_barrier), str(project_path), str(output)]
             child = subprocess.Popen(command,
@@ -239,7 +239,7 @@ def main():
         run([ffmpeg, "-v", "error", "-stream_loop", "49", "-i", movie,
              "-map", "0:v:0", "-c", "copy", long_movie])
         project(0, 8000, asset=long_movie, audio=False)
-        command = [str(cli), "edit", "render", str(project_path), "-o", str(output)]
+        command = [str(cli), "edit", "render", str(project_path), "-o", str(output), "--json"]
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=root)
         try:
             deadline = time.monotonic() + 10

@@ -335,7 +335,7 @@ std::string validation_item(const Json &document,std::string_view field) {
   const auto &item=(*items)[index];
   if (!item.has("id")) return {};
   const auto *id=std::get_if<std::string>(&item.at("id").value);
-  return id ? Json(*id).dump() : std::string{};
+  return id ? *id : std::string{};
 }
 
 const char *validation_hint(const Error &error) {
@@ -344,73 +344,78 @@ const char *validation_hint(const Error &error) {
   if (error.code=="invalid_yaml")
     return "Check indentation, duplicate keys and quoted values in the YAML project.";
   if (error.code=="unavailable_effect")
-    return "Run freej edit capabilities --json to find installed effect IDs and controls.";
+    return "Run freej edit capabilities to find installed effect IDs and controls.";
   if (error.field.starts_with("/assets") || error.field=="/file")
     return "Check that the media exists and that its path is relative to the project file.";
   if (error.field.ends_with("/stream") || error.field.ends_with("_stream"))
-    return "Run freej edit probe FILE --json to find the source's stream indexes.";
+    return "Run freej edit probe FILE to find the source's stream indexes.";
   if (error.field=="/arguments")
     return "Run freej edit --help for command options.";
   if (error.field=="/project")
     return "Check the project path and file permissions.";
-  return "Run freej edit schema --json to find the schema for this file.";
+  return "Run freej edit schema to find the schema for this file.";
 }
 }
 
 int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
-  const bool validate_in_text=argc>=2 && std::string_view(argv[1])=="validate" &&
-      (argc<=3 || std::none_of(argv+3,argv+argc,[](const char *option) { return std::string_view(option)=="--json"; }));
+  const std::string_view verb=argc>=2 ? argv[1] : "";
+  const int options_begin=verb=="schema" || verb=="capabilities" || argc==3 ? 2 : 3;
+  const bool json_requested=argc>options_begin &&
+      std::any_of(argv+options_begin,argv+argc,[](const char *option) { return std::string_view(option)=="--json"; });
+  const bool validation_summary=verb=="validate" && !json_requested;
   Json validation_document;
   try {
     if (argc==1 || (argc==2 && std::string(argv[1])=="--help")) {
       std::cout << R"help(Usage: freej edit COMMAND [OPTIONS]
 
+Reports use YAML. Add --json to request JSON output.
+
 Create and change a project
-  freej edit create NEW_PROJECT [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json
+  freej edit create NEW_PROJECT [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] [--json]
       (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END) [--fps NUM[/DEN]] [--size WIDTH HEIGHT]
-      Keeps the decoded timing of the selected streams and writes a new file.
-  freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json
+      Keeps the decoded timing of selected streams. A name without an extension gains .yaml.
+  freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] [--json]
       (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)
       Defaults to the end of the track and returns the patch and its inverse.
-  freej edit patch PROJECT --patch PATCH [--dry-run] --json
-  Projects can use JSON (.json) or YAML (.yaml or .yml).
+  freej edit patch PROJECT --patch PATCH [--dry-run] [--json]
+  Projects and patch files can use YAML (.yaml or .yml) or JSON (.json).
 
 Inspect a project or source
   freej edit validate PROJECT [--preset reference|webm-sdr] [--json]
       Prints a short result. Use --json for the full report.
-  freej edit probe FILE --json [--video-stream I --frames START:END]
-  freej edit explain PROJECT --frame N [--layout NAME] --json
-  freej edit capabilities --json
-  freej edit schema [NAME] --json
+  freej edit probe FILE [--video-stream I --frames START:END] [--json]
+  freej edit explain PROJECT --frame N [--layout NAME] [--json]
+  freej edit capabilities [--json]
+  freej edit schema [NAME] [--json]
 
 Preview an edit
-  freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings]
-  freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings]
+  freej edit play PROJECT [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--timings] [--json]
+  freej edit play PROJECT --note ID [--layout NAME] [--frame N] [--timings] [--json]
       Press R to reload a saved edit at the playhead.
   freej edit preview PROJECT -o FILE [--layout NAME] [--json]
   freej edit preview PROJECT --around CLIP_ID -o DIRECTORY [--context-frames N] [--json]
   freej edit preview PROJECT --around-end CLIP_ID [--proposal PATCH] -o DIRECTORY [--json]
-  freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS]
+  freej edit preview PROJECT --screen [--proposal PATCH] [--layout NAME] [--start HH:MM:SS] [--pause-at HH:MM:SS] [--json]
       A proposal previews a patch before you save it.
   freej edit preview --show SHOW.js --screen
       Rehearse a trusted local script with recording and streaming disabled.
-  freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] --json
+  freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] [--json]
 
 Export and check a delivery
   freej edit render PROJECT -o FILE [--layout NAME] [--preset reference|webm-sdr] [--json]
-  freej edit verify PROJECT OUTPUT [--layout NAME] [--target technical|web] --json
+  freej edit verify PROJECT OUTPUT [--layout NAME] [--target technical|web] [--json]
 
 Audio, captions, layouts and review
-  freej edit audio-tap PROJECT --tap NAME --frame N --json
-  freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] --json
-  freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] --json
-  freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] --json
-  freej edit import-srt FILE --json
-  freej edit suggest-captions PROJECT --attachment ID --json
-  freej edit layout SCENE [-o NEW.png] --json
-  freej edit notes PROJECT --json
-  freej edit note PROJECT --id ID --json
-  freej edit review-status PROJECT --json
+  freej edit audio-tap PROJECT --tap NAME --frame N [--json]
+  freej edit analyze PROJECT --tap NAME [--settings FILE] [--cache DIRECTORY] [--json]
+  freej edit index-boundaries PROJECT --clip ID [--settings FILE] [--words FILE] [--map] [--json]
+  freej edit suggest-cuts PROJECT --clip ID --request FILE [--words FILE] [--json]
+  freej edit import-srt FILE [--json]
+  freej edit suggest-captions PROJECT --attachment ID [--json]
+  freej edit layout SCENE [-o NEW.png] [--json]
+  freej edit notes PROJECT [--json]
+  freej edit note PROJECT --id ID [--json]
+  freej edit review-status PROJECT [--json]
 )help";
       return 0;
     }
@@ -418,23 +423,26 @@ Audio, captions, layouts and review
       static constexpr struct { const char *name; const char *document; } schemas[] = {
 #include "editor-schemas.inc"
       };
-      if ((argc != 3 && argc != 4) || std::string(argv[argc-1]) != "--json")
-        invalid("/arguments", "expected schema [NAME] --json");
+      const auto count=argc-2-(json_requested ? 1 : 0);
+      if (count>1 || (json_requested && std::string_view(argv[argc-1])!="--json"))
+        invalid("/arguments", "expected schema [NAME] [--json]");
       Json::Array names;
       for (const auto &schema : schemas) {
-        if (argc == 4 && argv[2] == std::string(schema.name)) {
-          std::cout << Json(Json::Object{{"ok", true}, {"name", schema.name},
-                        {"schema", Json::parse(schema.document)}}).dump() << '\n';
+        if (count==1 && argv[2] == std::string(schema.name)) {
+          std::cout << editor_report_text(Json::Object{{"ok", true}, {"name", schema.name},
+                        {"schema", Json::parse(schema.document)}},json_requested);
           return 0;
         }
         names.emplace_back(schema.name);
       }
-      if (argc == 4) invalid("/name", "unknown schema; list names with freej edit schema --json");
-      std::cout << Json(Json::Object{{"ok", true}, {"names", std::move(names)}}).dump() << '\n';
+      if (count==1) invalid("/name", "unknown schema; list names with freej edit schema");
+      std::cout << editor_report_text(Json::Object{{"ok", true}, {"names", std::move(names)}},json_requested);
       return 0;
     }
-    if(argc==3 && std::string(argv[1])=="capabilities" && std::string(argv[2])=="--json") {
-      std::cout<<edit_capabilities().dump()<<'\n';return 0;
+    if (verb=="capabilities") {
+      if (argc!=2 && !(argc==3 && json_requested))
+        invalid("/arguments","expected capabilities [--json]");
+      std::cout<<editor_report_text(edit_capabilities(),json_requested); return 0;
     }
     if (std::string(argv[1])=="create") return create_command(argc,argv);
     if (std::string(argv[1])=="append") return append_command(argc,argv);
@@ -476,8 +484,7 @@ Audio, captions, layouts and review
         return play_command(int(pointers.size()),pointers.data(),true);
       }
     }
-    if (validate_in_text && argc<3) invalid("/arguments","expected a project filename");
-    if (!validate_in_text && argc<4) invalid("/arguments","expected a command, input and --json; see freej edit --help");
+    if (argc<3 || (argc==3 && json_requested)) invalid("/arguments","expected an input; see freej edit --help");
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
@@ -486,7 +493,7 @@ Audio, captions, layouts and review
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
     if (command=="verify") {
-      if (argc<5 || std::string(argv[3]).empty() || std::string(argv[3]).starts_with("--"))
+      if (argc<4 || std::string(argv[3]).empty() || std::string(argv[3]).starts_with("--"))
         invalid("/output","verify requires an output filename after the project");
       output=argv[3];
     }
@@ -554,7 +561,6 @@ Audio, captions, layouts and review
     if (scheduler=="live") throw Error("unavailable_capability","/scheduler","exact preview/render requires timeline scheduler; live output is unavailable");
     if(context_given && around.empty()) invalid("/around","context frames require --around CLIP_ID");
     if(!proposal.empty() && around.empty()) invalid("/proposal","proposal requires an explicit --around or --around-end boundary");
-    if (!json && command!="render" && command!="preview" && command!="validate") invalid("/arguments","--json is required");
     Json result;
     auto picture_project=[&] {
       auto project=load_project(argv[2]);
@@ -600,25 +606,20 @@ Audio, captions, layouts and review
       if(frame<0 || tap.empty()) invalid("/arguments","audio-tap requires --tap NAME and --frame N");
       result=audio_tap(load_project(argv[2]),tap,frame);
     } else if (command=="validate") {
-      if (validate_in_text) validation_document=read_project_document(argv[2]);
-      auto project=validate_in_text
+      if (validation_summary) validation_document=read_project_document(argv[2]);
+      auto project=validation_summary
           ? resolve_project(validation_document,argv[2],ProjectLoadMode::regular,false)
           : load_project(argv[2]);
       validate_subtitle_rasters(project);
       if (!preset_option.empty()) validate_delivery(project,preset);
       result=project.report();
-      if (validate_in_text) {
-        std::cout << "Valid project " << project.document.at("id").dump()
-                  << " (revision " << project.document.at("revision").dump() << ")";
-        if (!preset_option.empty()) std::cout << " for the " << delivery_name(preset) << " preset";
-        std::cout << ".\n";
-        return 0;
-      }
+      if (validation_summary)
+        result=Json::Object{{"ok",true},{"id",project.document.at("id")},{"revision",project.document.at("revision")}};
       if (!preset_option.empty()) std::get<Json::Object>(result.value)["preset"]=delivery_name(preset);
     }
     else if (command=="verify") {
       result=verify_delivery(picture_project(),output,target);
-      std::cout<<result.dump()<<'\n';
+      std::cout<<editor_report_text(result,json);
       return std::get<bool>(result.at("ok").value) ? 0 : 2;
     }
     else if (command=="explain") {
@@ -641,24 +642,19 @@ Audio, captions, layouts and review
       std::get<Json::Object>(result.value)["command"]=command;
     }
     else throw Error("unavailable_capability","/command","unsupported edit command: "+command);
-    std::cout<<result.dump()<<'\n'; return 0;
+    std::cout<<editor_report_text(result,json); return 0;
   } catch (const Error &e) {
-    if (validate_in_text) {
-      std::cerr << "Validation failed";
+    Json::Object error{{"code",e.code},{"field",e.field},{"message",e.message}};
+    if (validation_summary) {
       const auto item=validation_item(validation_document,e.field);
-      if (!item.empty()) std::cerr << " in " << item;
-      if (!e.field.empty()) std::cerr << " at " << e.field;
-      std::cerr << ": " << e.message << "\n" << validation_hint(e) << '\n';
-      return 2;
+      if (!item.empty()) error["item"]=item;
+      error["suggestion"]=validation_hint(e);
     }
-    std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code",e.code},{"field",e.field},{"message",e.message}}}}).dump()<<'\n';
+    std::cout<<editor_report_text(Json::Object{{"ok",false},{"error",std::move(error)}},json_requested);
     return 2;
   } catch (const std::exception &e) {
-    if (validate_in_text) {
-      std::cerr << "Validation could not finish: " << e.what() << '\n';
-      return 3;
-    }
-    std::cout<<Json(Json::Object{{"ok",false},{"error",Json::Object{{"code","internal_error"},{"field",""},{"message",e.what()}}}}).dump()<<'\n';
+    std::cout<<editor_report_text(Json::Object{{"ok",false},{"error",Json::Object{{"code","internal_error"},
+        {"field",""},{"message",e.what()}}}},json_requested);
     return 3;
   }
 }

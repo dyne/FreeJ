@@ -57,7 +57,7 @@ def check(runtime, evidence):
     shell_tools = evidence/'shell-tools'
     shell_tools.mkdir(exist_ok=True)
     (shell_tools/'sed').symlink_to(shutil.which('sed'))
-    for section in ('Read the saved wipe', 'Write the same timeline in YAML', 'Compare filter placement'):
+    for section in ('Read the saved wipe', 'Compare filter placement'):
         for block in recipes(section):
             if 'validate unknown-plugin.json' in block:
                 rejected = run(['/bin/sh', '-ec', block + ' 2>&1'], expected=2)
@@ -68,9 +68,9 @@ def check(runtime, evidence):
                     schema = json.loads(result)['schema']
                     assert schema['properties']['format']['const'] == 'freej-edit'
                     assert schema['properties']['version']['const'] == 2
-    midpoint=json.loads((work/'midpoint.json').read_text())
+    midpoint=json.loads(run([cli,'edit','explain','join.json','--frame','15','--json']))
     assert midpoint['mixers'][0]['progress_value']==.5
-    assert (work/'yaml-review/preview.mkv').stat().st_size>0
+    assert (work/'join-review/preview.mkv').stat().st_size>0
 
     def bmp(path):
         data=path.read_bytes()
@@ -100,9 +100,10 @@ def check(runtime, evidence):
             actual=bmp(work/folders[project,frame]/'after.bmp')
             assert actual[8*32]==tuple(map(int,left.split(',')))
             assert actual[8*32+31]==tuple(map(int,right.split(',')))
-    verified=json.loads((work/'verified.json').read_text())
+    assert "decoded_frames: 30" in (work/'verified.yaml').read_text()
+    verified=json.loads(run([cli,'edit','verify','my-wipe.yaml','my-wipe.mkv','--target','technical','--json']))
     assert verified['ok'] and verified['video']['decoded_frames']==30
-    changed = json.loads((work/'my-wipe.json').read_text())
+    changed = json.loads(run([cli,'edit','validate','my-wipe.yaml','--json']))['project']
     assert changed['transitions'][0]['plugin'] == 'builtin:sleid0r_wipe-right'
     reversed_pixels = bmp(work/'my-midpoint/after.bmp')
     assert reversed_pixels[8*32] == b and reversed_pixels[8*32+31] == a
@@ -119,7 +120,7 @@ def check(runtime, evidence):
     assert bmp(work/'dip-midpoint/after.bmp')==[(51,102,153)]*512
     starter, = recipes('Try a larger project')
     run(['/bin/sh', '-ec', starter])
-    first_edit = json.loads(run([cli, 'edit', 'validate', 'first-edit.json', '--json']))['project']
+    first_edit = json.loads(run([cli, 'edit', 'validate', 'first-edit.yaml', '--json']))['project']
     assert len(first_edit['assets']) == len(first_edit['clips']) == 1
     from test_skill import check_skill_tree
     check_skill_tree(runtime/'.agents/skills/freej-edit',runtime)

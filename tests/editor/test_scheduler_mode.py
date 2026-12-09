@@ -72,7 +72,7 @@ register_controller(stop);
         delivery = root / "reference.mkv"
         for command, selection in [("render", []), ("render", ["--scheduler", "timeline"]),
                                    ("preview", []), ("preview", ["--scheduler", "timeline"])]:
-            answer = json.loads(installed([cli, "edit", command, project, "-o", delivery, *selection]).stdout)
+            answer = json.loads(installed([cli, "edit", command, project, "-o", delivery, *selection, "--json"]).stdout)
             assert answer["scheduler"] == "timeline" and answer["command"] == command
             assert answer["frames"] == 12 and answer["samples"] == 23040
         raw = run([ffmpeg, "-v", "error", "-i", delivery, "-map", "0:v", "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"]).stdout
@@ -83,7 +83,7 @@ register_controller(stop);
         prior = delivery.read_bytes()
         for command in ("preview", "render"):
             for selection, code in [("live", "unavailable_capability"), ("unknown", "invalid_request")]:
-                result = subprocess.run([cli, "edit", command, project, "-o", delivery, "--scheduler", selection],
+                result = subprocess.run([cli, "edit", command, project, "-o", delivery, "--scheduler", selection, "--json"],
                                         cwd=root, env=env, capture_output=True, timeout=5)
                 assert result.returncode == 2 and json.loads(result.stdout)["error"]["code"] == code
                 assert delivery.read_bytes() == prior and not list(root.glob(".reference.mkv.freej-*"))
