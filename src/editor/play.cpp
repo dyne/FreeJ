@@ -869,6 +869,7 @@ private:
   }
   void locate(std::int64_t frame,bool pause) {
     const bool starting=!current_;
+    const bool step=paused_ && pause && current_ && frame-current_->request.frame==1;
     reset_audio();
     ended_=false;
     if (stop_ && frame==*stop_) { pause=true; stop_.reset(); }
@@ -877,7 +878,8 @@ private:
       const auto began=Clock::now();
       const auto *profile=PlayProfile::active;
       const auto pictures=profile ? profile->picture_ms : 0.;
-      current_=clock_->evaluate(p_->request(frame,++epoch_));
+      if (!step) ++epoch_;
+      current_=clock_->evaluate(p_->request(frame,epoch_));
       if (auto *active=PlayProfile::active; active && !active->presented_once) {
         active->first_decode_ms=active->picture_ms-pictures;
         active->first_evaluate_ms=ms(began,Clock::now());
@@ -948,7 +950,7 @@ private:
     auto frame=std::min(stop_.value_or(last),frame_at(Rational(sample,p_->sample_rate)));
     // Keep effect history sequential during ordinary playback when presentation
     // falls behind. A switched view evaluates at the actual transport position.
-    if (!layout_changed && !p_->effects.empty()) frame=std::min(frame,current_->request.frame+1);
+    if (!layout_changed && clock_->requires_sequential_frames()) frame=std::min(frame,current_->request.frame+1);
     if (stop_ && frame==*stop_) {
       stop_.reset();
       paused_=true;

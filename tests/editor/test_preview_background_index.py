@@ -72,7 +72,7 @@ def until_log(path, text, child):
 
 
 @contextmanager
-def player(cli, barrier, route, work, name, project, cache, label, gate=False, pause=True):
+def player(cli, barrier, route, work, name, project, cache, label, gate=False, pause=True, overrun=False):
     env = dict(playback_environment(name, os.devnull), XDG_CACHE_HOME=str(cache))
     read_notice = write_notice = read_release = write_release = None
     if gate:
@@ -80,9 +80,11 @@ def player(cli, barrier, route, work, name, project, cache, label, gate=False, p
         read_release, write_release = os.pipe()
         env.update(FREEJ_TEST_PREPARATION_NOTIFY=str(write_notice), FREEJ_TEST_SCREEN_FRAME_LIMIT="0",
                    FREEJ_TEST_INDEX_CHECKPOINT_RELEASE=str(read_release))
-        if route == "preload":
-            env["LD_PRELOAD"] = str(barrier)
-    command = [str(barrier if gate and route == "inprocess" else cli), "edit", "preview",
+    if overrun:
+        env.update(FREEJ_TEST_PREVIEW_OVERRUN="1", FREEJ_TEST_SCREEN_TRACE=str(work / "overrun.ndjson"))
+    if (gate or overrun) and route == "preload":
+        env["LD_PRELOAD"] = str(barrier)
+    command = [str(barrier if (gate or overrun) and route == "inprocess" else cli), "edit", "preview",
                str(project), "--screen", "--timings", "--json"]
     if pause:
         command += ["--pause-at", "00:00:00"]
@@ -145,6 +147,43 @@ def iter_boxes(data, begin, end):
         assert 8 <= length <= end - begin
         yield begin
         begin += length
+
+
+def check_transition_startup(cli, barrier, route, work, display, name, project):
+    seen = subprocess.run([str(cli), "edit", "capabilities", "--json"], capture_output=True, check=True, timeout=15)
+    plugin = "builtin:sleid0r_wipe-left"
+    if not any(effect["id"] == plugin for effect in json.loads(seen.stdout)["effects"]):
+        return
+    data = json.loads(project.read_bytes())
+    q = lambda n: {"num": n, "den": 1}
+    out,sound = data["clips"]
+    out["range"]["end"] = q(6)
+    incoming = dict(out, id="incoming", at=q(6), range=dict(unit="time", start=q(2), end=q(8)))
+    data["clips"] = [out,incoming,sound]
+    data["canvas"]["height"] = 112
+    data["transitions"] = [dict(id="wipe", outgoing="picture", incoming="incoming",
+        inputs=["picture","incoming"], plugin=plugin, parameters={}, overlap=q(4), easing="linear",
+        progress={"parameter":"p1","from":0,"to":1})]
+    candidate = work / "future-transition.json"
+    candidate.write_text(json.dumps(data))
+    cache = work / "transition-cache"
+    trace = work / "overrun.ndjson"
+    with player(cli,barrier,route,work,name,candidate,cache,"future-transition",pause=False,overrun=True) as (
+            child,log,_,_):
+        first = wait_marker(log,"first_picture_ms=",child)
+        assert 0 < first["startup_index_frames"] <= 32, first
+        deadline = time.monotonic() + 10
+        ticks = []
+        while len(ticks)<2:
+            lines = trace.read_text().splitlines() if trace.exists() else []
+            ticks = list(dict.fromkeys(row["millis"] for row in map(json.loads,lines)
+                                      if row["event"] == "preview_tick"))
+            assert child.poll() is None and time.monotonic()<deadline, log.read_text()
+            time.sleep(.005)
+        assert ticks[:2] == [0,40], ticks
+        child.send_signal(signal.SIGINT)
+        assert child.wait(timeout=10) == 130, log.read_text()
+    print("PASS future transition leaves cold startup and keeps sequential playback after a forced audio clock jump")
 
 
 def exercise(cli, barrier, route, driver, work):
@@ -243,6 +282,7 @@ def exercise(cli, barrier, route, driver, work):
             subprocess.run([str(driver), "source", str(offsets)], env=env, capture_output=True, timeout=15, check=True)
             assert indexed(offset_cache, "fjvi")[0] in indexed(reference, "fjvi")
             print("PASS validated all-intra MP4 timing path and composition-table fallback match linear indexes")
+            check_transition_startup(cli,barrier,route,work,display,name,project)
         finally:
             display.x.XCloseDisplay(display.ptr)
 

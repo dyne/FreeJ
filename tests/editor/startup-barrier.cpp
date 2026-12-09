@@ -12,6 +12,10 @@
 #include <string>
 #include <sys/stat.h>
 #include "editor/play_profile.h"
+#include <config.h>
+#ifdef FREEJ_HAVE_LIBRESSL
+#include <openssl/sha.h>
+#endif
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -21,6 +25,10 @@ extern "C" {
 extern "C" int __real_avformat_find_stream_info(AVFormatContext *,AVDictionary **);
 extern "C" int __real_avcodec_receive_frame(AVCodecContext *,AVFrame *);
 extern "C" void __real_av_sha_update(AVSHA *,const std::uint8_t *,std::size_t);
+#ifdef FREEJ_HAVE_LIBRESSL
+extern "C" int __real_SHA256_Update(SHA256_CTX *,const void *,std::size_t);
+#define SHA256_Update __wrap_SHA256_Update
+#endif
 extern "C" SDL_Window *__real_SDL_CreateWindow(const char *,int,int,SDL_WindowFlags);
 extern "C" bool __real_SDL_InitSubSystem(SDL_InitFlags);
 extern "C" void __real_SDL_QuitSubSystem(SDL_InitFlags);
@@ -28,6 +36,8 @@ extern "C" void __real_SDL_DestroyAudioStream(SDL_AudioStream *);
 extern "C" SDL_AudioStream *__real_SDL_OpenAudioDeviceStream(SDL_AudioDeviceID,const SDL_AudioSpec *,SDL_AudioStreamCallback,void *);
 extern "C" bool __real_SDL_UpdateTexture(SDL_Texture *,const SDL_Rect *,const void *,int);
 extern "C" bool __real_SDL_RenderPresent(SDL_Renderer *);
+extern "C" int __real_SDL_GetAudioStreamQueued(SDL_AudioStream *);
+extern "C" bool __real_SDL_SetWindowTitle(SDL_Window *,const char *);
 #define avformat_find_stream_info __wrap_avformat_find_stream_info
 #define avcodec_receive_frame __wrap_avcodec_receive_frame
 #define av_sha_update __wrap_av_sha_update
@@ -38,6 +48,8 @@ extern "C" bool __real_SDL_RenderPresent(SDL_Renderer *);
 #define SDL_OpenAudioDeviceStream __wrap_SDL_OpenAudioDeviceStream
 #define SDL_UpdateTexture __wrap_SDL_UpdateTexture
 #define SDL_RenderPresent __wrap_SDL_RenderPresent
+#define SDL_GetAudioStreamQueued __wrap_SDL_GetAudioStreamQueued
+#define SDL_SetWindowTitle __wrap_SDL_SetWindowTitle
 #endif
 namespace {
 std::atomic<bool> window_created{false};
@@ -150,6 +162,34 @@ extern "C" bool SDL_RenderPresent(SDL_Renderer *renderer) {
   }
   return ok;
 }
+extern "C" int SDL_GetAudioStreamQueued(SDL_AudioStream *stream) {
+#ifdef FREEJ_TEST_WRAP
+  const auto queued=__real_SDL_GetAudioStreamQueued(stream);
+#else
+  const auto queued=reinterpret_cast<int (*)(SDL_AudioStream *)>(
+      dlsym(RTLD_NEXT,"SDL_GetAudioStreamQueued"))(stream);
+#endif
+  if (queued>=0 && std::getenv("FREEJ_TEST_PREVIEW_OVERRUN")) {
+    static std::atomic<bool> jumped=false;
+    if (!jumped.exchange(true)) return 0;
+  }
+  return queued;
+}
+extern "C" bool SDL_SetWindowTitle(SDL_Window *window,const char *label) {
+#ifdef FREEJ_TEST_WRAP
+  const auto ok=__real_SDL_SetWindowTitle(window,label);
+#else
+  const auto ok=reinterpret_cast<bool (*)(SDL_Window *,const char *)>(
+      dlsym(RTLD_NEXT,"SDL_SetWindowTitle"))(window,label);
+#endif
+  if (ok && std::getenv("FREEJ_TEST_PREVIEW_OVERRUN")) {
+    const auto *sequence=std::strstr(label,"Sequence ");
+    int hours,minutes,seconds,millis;
+    if (sequence && std::sscanf(sequence,"Sequence %d:%d:%d.%d",&hours,&minutes,&seconds,&millis)==4)
+      screen_trace("preview_tick",",\"millis\":"+std::to_string(((hours*60+minutes)*60+seconds)*1000+millis));
+  }
+  return ok;
+}
 extern "C" SDL_Window *SDL_CreateWindow(const char *title,int width,int height,SDL_WindowFlags flags) {
 #ifdef FREEJ_TEST_WRAP
   auto *window=__real_SDL_CreateWindow(title,width,height,flags);
@@ -241,7 +281,7 @@ extern "C" int avcodec_receive_frame(AVCodecContext *codec,AVFrame *frame) {
   }
   return result;
 }
-extern "C" void av_sha_update(AVSHA *sha,const std::uint8_t *bytes,std::size_t size) {
+static void hash_gate() {
   const auto *selected=std::getenv("FREEJ_TEST_WORK_KIND");
   const auto *profile=freej_edit::PlayProfile::active;
   static unsigned held=0;
@@ -255,9 +295,22 @@ extern "C" void av_sha_update(AVSHA *sha,const std::uint8_t *bytes,std::size_t s
     do { count=::read(std::atoi(release),&byte,1); } while (count<0 && errno==EINTR);
     if (count!=1 || byte!='G') _exit(128);
   }
+}
+extern "C" void av_sha_update(AVSHA *sha,const std::uint8_t *bytes,std::size_t size) {
+  hash_gate();
 #ifdef FREEJ_TEST_WRAP
   __real_av_sha_update(sha,bytes,size);
 #else
   reinterpret_cast<void (*)(AVSHA *,const std::uint8_t *,std::size_t)>(dlsym(RTLD_NEXT,"av_sha_update"))(sha,bytes,size);
 #endif
 }
+#ifdef FREEJ_HAVE_LIBRESSL
+extern "C" int SHA256_Update(SHA256_CTX *sha,const void *bytes,std::size_t size) {
+  hash_gate();
+#ifdef FREEJ_TEST_WRAP
+  return __real_SHA256_Update(sha,bytes,size);
+#else
+  return reinterpret_cast<decltype(&SHA256_Update)>(dlsym(RTLD_NEXT,"SHA256_Update"))(sha,bytes,size);
+#endif
+}
+#endif

@@ -60,6 +60,10 @@ void CompositionClock::cancel() {
   cancellation_.request_stop();
 }
 
+bool CompositionClock::requires_sequential_frames() const {
+  return std::any_of(sources_.begin(),sources_.end(),[](const auto &source) { return source->stateful(); });
+}
+
 CompositionLease CompositionClock::evaluate(const CompositionRequest &request) {
   const auto admitted_generation=cancellation_generation_.load();
   // One admitted request and no pending request queue. Busy callers receive

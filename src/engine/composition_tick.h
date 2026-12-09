@@ -102,6 +102,7 @@ public:
   CompositionClock(std::vector<std::shared_ptr<CompositionSource>> sources,
                    std::vector<CompositionView> views,CompositionOptions options={});
   CompositionLease evaluate(const CompositionRequest &request);
+  bool requires_sequential_frames() const;
   // May be called by another thread. Caller settles evaluate before destroying
   // the context. Scheduler waits/joins hold no source/list/JS lock.
   void cancel();

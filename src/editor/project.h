@@ -67,6 +67,7 @@ struct SequenceMixer {
   double from=0,to=1;
   Rational begin,end;
   std::int64_t first=0,last=0;
+  bool deferred_handles=false;
   bool active_at(Rational t) const { return !(t<begin) && t<end; }
 };
 struct SubtitleCue {

@@ -60,6 +60,7 @@ foreach(pkg IN LISTS freej_packages)
         list(APPEND FREEJ_STATIC_ARCHIVES "${musl_archive}")
     endforeach()
 endforeach()
+list(APPEND FREEJ_STATIC_ARCHIVES ${FREEJ_LIBRESSL_ARCHIVE})
 list(REMOVE_DUPLICATES FREEJ_STATIC_ARCHIVES)
 set(FREEJ_STATIC_PC_LIBS -static -Wl,--wrap=dlopen
     -Wl,--whole-archive "\${libdir}/libfreej.a" -Wl,--no-whole-archive

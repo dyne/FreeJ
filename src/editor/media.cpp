@@ -3,6 +3,7 @@
 #include "review_inputs.h"
 #include "play_profile.h"
 #include "play_progress.h"
+#include <config.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,11 +12,12 @@
 #include <deque>
 #include <fstream>
 #include <functional>
-#include <iomanip>
 #include <limits>
 #include <memory>
 #include <optional>
-#include <sstream>
+#ifdef FREEJ_HAVE_LIBRESSL
+#include <openssl/sha.h>
+#endif
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -88,12 +90,53 @@ Input open(const std::filesystem::path &path,const std::function<bool()> *cancel
   if (status<0) fail("inspect streams",status);
   return input;
 }
+class Sha256 {
+public:
+  Sha256() {
+#ifdef FREEJ_HAVE_LIBRESSL
+    require(SHA256_Init(&context_));
+#else
+    if (!context_ || av_sha_init(context_.get(),256)<0) throw std::bad_alloc();
+#endif
+  }
+  void update(const std::uint8_t *bytes,std::size_t count) {
+#ifdef FREEJ_HAVE_LIBRESSL
+    require(SHA256_Update(&context_,bytes,count));
+#else
+    av_sha_update(context_.get(),bytes,count);
+#endif
+  }
+  std::string finish() {
+    std::array<unsigned char,32> digest;
+#ifdef FREEJ_HAVE_LIBRESSL
+    require(SHA256_Final(digest.data(),&context_));
+#else
+    av_sha_final(context_.get(),digest.data());
+#endif
+    constexpr char hex[]="0123456789abcdef";
+    std::string result(2*digest.size(),'0');
+    for (std::size_t i=0;i<digest.size();++i) {
+      result[2*i]=hex[digest[i]>>4];
+      result[2*i+1]=hex[digest[i]&15];
+    }
+    return result;
+  }
+private:
+#ifdef FREEJ_HAVE_LIBRESSL
+  SHA256_CTX context_;
+  static void require(int ok) {
+    if (!ok) throw Error("media_error","/file","could not compute SHA-256");
+  }
+#else
+  std::unique_ptr<AVSHA,decltype(&av_free)> context_{av_sha_alloc(),av_free};
+#endif
+};
+
 std::string hash(const std::filesystem::path &path) {
   PlayProgress::Phase progress("hashing source",path);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->hash_ms : nullptr);
-  std::unique_ptr<AVSHA,decltype(&av_free)> sha(av_sha_alloc(),av_free);
-  if (!sha || av_sha_init(sha.get(),256)<0) throw std::bad_alloc();
+  Sha256 sha;
   // Measure this opened stream, rather than a separate pathname stat. A source
   // that changes length is reported as counts once the total is contradicted.
   std::ifstream in(path,std::ios::binary|std::ios::ate);
@@ -105,17 +148,13 @@ std::string hash(const std::filesystem::path &path) {
   while (in) {
     check_preview_interrupt();
     in.read(reinterpret_cast<char *>(bytes.data()),bytes.size());
-    av_sha_update(sha.get(),bytes.data(),in.gcount());
+    sha.update(bytes.data(),in.gcount());
     if (profile) profile->hash_bytes+=in.gcount();
     processed+=in.gcount();
     progress.update(processed);
   }
   if (!in.eof()) throw Error("media_error","/file","could not read complete source identity");
-  std::array<unsigned char,32> digest;
-  av_sha_final(sha.get(),digest.data());
-  std::ostringstream result;
-  for (auto v:digest) result<<std::hex<<std::setw(2)<<std::setfill('0')<<int(v);
-  return result.str();
+  return sha.finish();
 }
 Json ticks(std::int64_t value) { return value==AV_NOPTS_VALUE ? Json() : Json(value); }
 
@@ -490,14 +529,9 @@ std::vector<FrameStamp> mp4_video_index(const std::filesystem::path &path,int in
 }
 
 std::string digest_bytes(const std::uint8_t *bytes,std::size_t count) {
-  std::unique_ptr<AVSHA,decltype(&av_free)> sha(av_sha_alloc(),av_free);
-  if (!sha || av_sha_init(sha.get(),256)<0) throw std::bad_alloc();
-  av_sha_update(sha.get(),bytes,count);
-  std::array<unsigned char,32> digest;
-  av_sha_final(sha.get(),digest.data());
-  std::ostringstream result;
-  for (auto v:digest) result<<std::hex<<std::setw(2)<<std::setfill('0')<<int(v);
-  return result.str();
+  Sha256 sha;
+  sha.update(bytes,count);
+  return sha.finish();
 }
 std::string digest_file(const std::filesystem::path &path) { return hash(path); }
 std::string digest_pcm(const float *samples,std::size_t count) {

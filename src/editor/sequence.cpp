@@ -60,6 +60,19 @@ const Json::Array &array(const Json &v,const std::string &path) {
 double real(Rational t) { return double(t.num)/t.den; }
 Rational duration(const SequenceClip &c) { return c.end-c.begin; }
 
+void verify_mixer_handle(const SequenceClip &clip,Rational first,Rational end,const std::string &field) {
+  auto ready=clip.preview_video ? clip.preview_video->through(end) : std::unique_lock<std::timed_mutex>();
+  const auto &frames=clip.preview_video ? clip.preview_video->frames() : clip.video_frames();
+  auto stamp=std::upper_bound(frames.begin(),frames.end(),first,
+      [](Rational time,const FrameStamp &frame) { return time<frame.end; });
+  auto covered=first;
+  for (;stamp!=frames.end() && covered<end;++stamp) {
+    if (covered<stamp->begin) break;
+    covered=stamp->end;
+  }
+  if (covered<end) bad(field,"both trimmed source handles must cover every picture in the overlap without gaps");
+}
+
 void load_mixers(Project &p,std::set<std::string> &ids) {
   for(const auto &layout:p.layouts) for(const auto &title:layout.titles) ids.insert(title.id);
   for(const auto key:{"transitions","composites"}) {
@@ -132,16 +145,12 @@ void load_mixers(Project &p,std::set<std::string> &ids) {
         if(!join || (c.id!=m.outgoing && c.id!=m.incoming))
           if(m.begin<c.at || c.at+duration(c)<m.end) bad(f+"/inputs","composite inputs must cover the complete interval");
         const auto first=c.source_time(m.begin),end=c.source_time(m.end);
-        auto ready=c.preview_video ? c.preview_video->through(end) : std::unique_lock<std::timed_mutex>();
-        const auto &frames=c.preview_video ? c.preview_video->frames() : c.video_frames();
-        auto covered=first;
-        for(const auto &stamp:frames) {
-          if(!(covered<end)) break;
-          if(!(covered<stamp.end)) continue;
-          if(covered<stamp.begin) break;
-          covered=stamp.end;
-        }
-        if(covered<end) bad(f+"/overlap","both trimmed source handles must cover every picture in the overlap without gaps");
+        if (c.preview_video) {
+          // A cold preview's index worker prepares later source handles.
+          // The mixer checks the complete overlap before its first use.
+          c.preview_video->expect(first,end);
+          m.deferred_handles=true;
+        } else verify_mixer_handle(c,first,end,f+"/overlap");
       }
       m.first=ceiling(m.begin*p.cadence);m.last=ceiling(m.end*p.cadence)-1;
       if(m.last<m.first) bad(f,"mixer interval contains no project frames");
@@ -433,6 +442,10 @@ void load_named_layouts(Project &p) {
 }
 
 void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
+  if (alpha.num==alpha.den) {
+    pixel=0xff000000u|(std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
+    return;
+  }
   if(!(pixel>>24)) {
     pixel=(std::uint32_t((__int128(255)*alpha.num+alpha.den/2)/alpha.den)<<24)|
         (std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
@@ -451,10 +464,6 @@ void blend_rgb(std::uint32_t &pixel,const std::uint8_t *rgb,Rational alpha) {
     }
     pixel=value;return;
   }
-  if (alpha.num==alpha.den) {
-    pixel=0xff000000u|(std::uint32_t(rgb[0])<<16)|(std::uint32_t(rgb[1])<<8)|rgb[2];
-    return;
-  }
   std::uint32_t value=0xff000000u;
   for (int component=0;component<3;++component) {
     int shift=16-component*8;
@@ -470,6 +479,7 @@ void blend_frame(freej_engine::Frame &target,const freej_engine::Frame &source,R
   for(std::size_t n=0;n<source.pixels.size();++n) {
     const auto value=source.pixels[n],alpha=value>>24;
     if(!alpha) continue;
+    if(alpha==255 && gain.num==gain.den) { target.pixels[n]=value; continue; }
     const std::uint8_t rgb[]={std::uint8_t(value>>16),std::uint8_t(value>>8),std::uint8_t(value)};
     blend_rgb(target.pixels[n],rgb,Rational(alpha,255)*gain);
   }
@@ -523,7 +533,7 @@ class SequenceSource final : public freej_engine::CompositionSource {
 public:
   SequenceSource(const Project &p,const SequenceLayout &layout,bool delivery_color,bool include_audio)
     :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),readers_(p.clips.size()),
-      delivery_color_(delivery_color) {
+      mixer_handles_ready_(p.mixers.size()),delivery_color_(delivery_color) {
     if (include_audio && p.audio_channels) mix_.emplace(p);
     initialize_mixers();
   }
@@ -709,6 +719,14 @@ private:
       if(!consumed.count(n)) {paint_clip(n,target,r.begin,false,check);continue;}
       auto anchor=anchors.find(n);if(anchor==anchors.end()) continue;
       const auto i=anchor->second;const auto &m=p_.mixers[i];
+      if (m.deferred_handles && !mixer_handles_ready_[i]) {
+        for (auto input:m.inputs) {
+          const auto &clip=p_.clips[input];
+          if (clip.preview_video)
+            verify_mixer_handle(clip,clip.source_time(m.begin),clip.source_time(m.end),"/mixers/"+m.effect.id+"/overlap");
+        }
+        mixer_handles_ready_[i]=true;
+      }
       if(!m.progress.empty() && m.first==m.last) {
         for(auto input:m.inputs) if(p_.clips[input].id==m.incoming) paint_clip(input,target,r.begin,true,check);
         continue;
@@ -733,7 +751,8 @@ private:
       if(!pixels) throw Error("unavailable_capability","/transitions","mixer frame dispatch failed");
       for(std::size_t pixel=0;pixel<target.pixels.size();++pixel) {
         const auto value=pixels[pixel];const auto alpha=value>>24;
-        if(alpha) {
+        if(alpha==255) target.pixels[pixel]=value;
+        else if(alpha) {
           const std::uint8_t rgb[]={std::uint8_t(value>>16),std::uint8_t(value>>8),std::uint8_t(value)};
           blend_rgb(target.pixels[pixel],rgb,Rational(alpha,255));
         }
@@ -753,6 +772,7 @@ private:
   std::vector<VideoPicture> pictures_;
   std::vector<std::int64_t> indices_;
   std::vector<std::unique_ptr<PictureReader>> readers_;
+  std::vector<bool> mixer_handles_ready_;
   std::vector<std::unique_ptr<FilterInstance>> mixers_;
   std::vector<EffectInstances> clip_effects_;
   std::map<std::string,EffectInstances> track_effects_;
