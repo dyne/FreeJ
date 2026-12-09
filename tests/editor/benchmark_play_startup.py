@@ -164,6 +164,13 @@ def observe(args, project, metadata, oracle, work, display, name, cache, state, 
                              observed_picture_monotonic=observed, request_to_observed_ms=(observed-requested)*1000,
                              observation_lag_ms=observed*1000-reload["present_monotonic_ms"],
                              timings=reload, picture=evidence))
+            if args.verb == "preview" and args.expect_index_reuse and process_number == 1:
+                # The timing observations above stop at presentation. Wait
+                # for the background job only to seed the next process.
+                deadline = time.monotonic() + 30
+                while not list(cache.rglob("*.fjvi")):
+                    assert process.poll() is None and time.monotonic() < deadline, log.read_text()
+                    time.sleep(.005)
             key(display, window, ord("q"))
             assert process.wait(timeout=5) == 0
         finally:
@@ -191,11 +198,15 @@ def observe(args, project, metadata, oracle, work, display, name, cache, state, 
         if args.expect_index_reuse:
             wanted = "memory" if prefix == "reload" else "scan" if process_number == 1 else "disk"
             assert row["hit_tier"] == wanted, row
-            assert timings[f"{prefix}_index_frames"] == (metadata["duration_seconds"] * 5 if wanted == "scan" else 0), row
+            indexed_frames = timings[f"{prefix}_index_frames"]
+            if args.verb == "preview" and wanted == "scan":
+                assert 0 < indexed_frames <= metadata["duration_seconds"] * 5, row
+            else:
+                assert indexed_frames == (metadata["duration_seconds"] * 5 if wanted == "scan" else 0), row
             assert timings[f"{prefix}_index_builds"] == int(wanted == "scan"), row
             assert timings[f"{prefix}_index_memory_hits"] == int(wanted == "memory"), row
             assert timings[f"{prefix}_index_disk_hits"] == int(wanted == "disk"), row
-            expected_hash_bytes = 2 * metadata["input_bytes"] if wanted == "scan" else 0
+            expected_hash_bytes = (1 if args.verb == "preview" else 2) * metadata["input_bytes"] if wanted == "scan" else 0
             assert timings[f"{prefix}_hash_bytes"] == expected_hash_bytes, row
     write(work / f"{stem}.rows.json", rows)
     return rows

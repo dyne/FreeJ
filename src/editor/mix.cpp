@@ -1,6 +1,7 @@
 #include "mix.h"
 #include "play_profile.h"
 #include "play_progress.h"
+#include "preview_index.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -117,9 +118,12 @@ void AudioMix::source_pcm(const SequenceClip &c, std::int64_t first, std::int64_
   auto preroll=Rational(1,rate);
   if (indexed) {
     auto source=c.begin-at;
-    auto margin=Rational(1,c.audio_index.minimum_sample_rate);
+    auto ready=c.preview_audio ? c.preview_audio->through(source+Rational(end,p_.sample_rate)+preroll) :
+        std::unique_lock<std::timed_mutex>();
+    const auto &index=c.preview_audio ? c.preview_audio->index() : c.audio_index;
+    auto margin=Rational(1,index.minimum_sample_rate);
     auto &reader=readers_[c.id];
-    if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.input_path(),c.stream,c.audio_index);
+    if (!reader) reader=std::make_unique<AudioRangeReader>(c.source.input_path(),c.stream,index);
     data.blocks=reader->read(std::max(c.begin-preroll,source+Rational(first,p_.sample_rate)-margin),
                              std::min(c.end+preroll,source+Rational(end,p_.sample_rate)+margin),checkpoint);
   } else data=read_audio(c.source.input_path(),c.stream,c.begin-preroll,c.end+preroll);

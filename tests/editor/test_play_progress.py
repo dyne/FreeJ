@@ -79,9 +79,17 @@ def exercise(cli, barrier, route, work):
                             window = await_title(display, process, 'Sequence 00:00:00.000', 'Paused')
                             text = wait_text(log, 'Startup: first picture presented', process)
                             assert text.count('Startup: first picture presented') == 1
-                            assert ('building video index | keynote.mkv | starting' in text) is not warm, text
+                            phase = ('building video index to playback position' if verb == 'preview'
+                                     else 'building video index')
+                            assert (f'{phase} | keynote.mkv | starting' in text) is not warm, text
                             assert ('video index cache hit | disk | keynote.mkv' in text) is warm, text
-                            assert 'preparing source audio | keynote.mkv' in text
+                            if verb == 'play':
+                                assert 'preparing source audio | keynote.mkv' in text
+                            elif warm:
+                                assert 'Preview audio index cache hit | keynote.mkv' in text
+                            else:
+                                wait_text(log, 'Preview video index saved | keynote.mkv', process)
+                                wait_text(log, 'Preview audio index saved | keynote.mkv', process)
                             assert 'opening output | starting' in text and 'preparing first picture | starting' in text
                             key(display, window, 0xff53)
                             await_title(display, process, 'Sequence 00:00:00.040', 'Paused')
