@@ -8,13 +8,16 @@ from pathlib import Path
 import subprocess
 import sys
 from musl_inputs import sdk_identity
+from mozjs_sdk import ENGINE_LOCK, library, materialize_notices, source_pin
 
 source, work, sysroot, compiler_bin = map(lambda value: Path(value).resolve(), sys.argv[1:])
 recipe = Path(__file__).resolve().parent
 obj, stage = work / 'obj', work / 'stage'
 config = json.loads((obj / 'config.status.json').read_text())
 substs = config['substs']
-assert substs['MOZILLA_VERSION'] == '161.0.1', substs.get('MOZILLA_VERSION')
+lock = ENGINE_LOCK.read_text()
+name = library(lock)
+assert substs['MOZILLA_VERSION'] == source_pin(lock)[2], substs.get('MOZILLA_VERSION')
 assert substs['JS_STANDALONE'], 'not standalone'
 assert substs['RUST_TARGET'] == 'x86_64-unknown-linux-musl', substs['RUST_TARGET']
 assert not substs.get('MOZ_SHARED_JS'), 'shared JS enabled'
@@ -24,14 +27,14 @@ for key, directory in [('MOZ_ZLIB_CFLAGS', 'include'), ('MOZ_ZLIB_LIBS', 'lib')]
     prefix = '-I' if directory == 'include' else '-L'
     paths = [Path(flag[2:]).resolve() for flag in flags if flag.startswith(prefix)]
     assert paths and all(path == sysroot / directory for path in paths), (key, flags)
-archive = stage / 'lib/libmozjs-161.a'
+archive = stage / 'lib' / f'lib{name}.a'
 ar = compiler_bin / 'x86_64-linux-musl-ar'
 members = subprocess.check_output([ar, 't', archive], text=True).splitlines()
 assert len(members) > 100, 'missing engine/support members'
 assert any('jsrust' in m for m in members), 'missing Rust members'
 assert any('pure_virtual' in m for m in members), 'missing pure virtual support'
 assert not any('interposer' in m.lower() for m in members), 'dynamic interposer included'
-assert (stage / 'include/mozjs-161/jsapi.h').is_file(), 'missing JS API headers'
+assert (stage / 'include' / name / 'jsapi.h').is_file(), 'missing JS API headers'
 assert not any(p.is_symlink() for p in (stage / 'include').rglob('*')), 'headers still reference build tree'
 
 def sha(path):
@@ -66,6 +69,9 @@ provenance = {
     'compilers': {str(compiler_bin / ('x86_64-linux-musl-' + name)): sha(compiler_bin / ('x86_64-linux-musl-' + name)) for name in ['gcc', 'g++']},
     'environment': {key: os.environ.get(key) for key in ['CC', 'CXX', 'HOST_CC', 'HOST_CXX', 'RUSTC', 'CARGO', 'CBINDGEN', 'RUSTFLAGS', 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER', 'PKG_CONFIG_LIBDIR', 'CMAKE_TOOLCHAIN_FILE', 'MUSL_VERSION', 'MUSL_SHA256']},
 }
-(stage / 'share/mozjs-161/provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
+materialize_notices(source, obj, stage)
+metadata = stage / 'share' / name
+(metadata / 'engine.lock').write_text(lock)
+(metadata / 'provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
 (work / 'archive-members.txt').write_text('\n'.join(members) + '\n')
 print('musl stage verified:', archive, 'sha256=' + provenance['archive_sha256'], 'members=' + str(len(members)))

@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import sys
 
-from musl_inputs import inputs, sha256
+from musl_inputs import inputs, portable_sdk_identity, sha256
+from mozjs_sdk import library
 
 stage, engine = (Path(value).resolve() for value in sys.argv[1:3])
 proof = json.loads((stage / 'provenance.json').read_text())
@@ -13,7 +14,8 @@ catalog = json.loads((stage / 'plugins.json').read_text())
 omissions = json.loads((stage / 'omissions.json').read_text())
 assert proof['source'] == inputs()['frei0r']
 assert proof['bundle_profile'] == 'all' and proof['cairo'] is True
-assert proof['sdk'] == json.loads((engine / 'stage/share/mozjs-161/provenance.json').read_text())['sdk']
+engine_proof = json.loads((engine / 'stage/share' / library() / 'provenance.json').read_text())
+assert portable_sdk_identity(proof['sdk']) == portable_sdk_identity(engine_proof['sdk'])
 assert all(proof['sdk'][key] == value for key, value in inputs()['sdk'].items())
 assert all(sha256(stage / path) == digest for path, digest in proof['files'].items())
 assert all(sha256(path) == digest for path, digest in proof['sdk']['compilers'].items())

@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 # Serialize version selection through publication. A queued push includes
 # any earlier unreleased commits in its comparison range.
