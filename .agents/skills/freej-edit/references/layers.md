@@ -17,8 +17,8 @@ new path when redrawing a shape. For movement in the ordinary layer stack,
 call `layer.set_position(x,y)` each frame. A Picture node reading the layer sees
 its input pixels before screen placement. Use
 [`Picture.filter(screen, …)`](../guide/scripting-picture.md) to grade the
-composed screen. A saved edit can use [GeometryLayer drawing cues](drawing.md)
-or rendered media from a live scene.
+composed screen. Prefer [VectorLayer atomic redraw and saved cues](drawing.md#redraw-and-save-with-vectorlayer)
+for overlays and saved drawings on builds with those APIs.
 
 ## Add a frei0r generator
 

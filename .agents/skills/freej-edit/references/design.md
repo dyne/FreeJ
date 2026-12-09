@@ -72,8 +72,9 @@ save a new variant and compare those same moments.
 
 ## Use the same design in a live show
 
-Prefer VectorLayer for live artwork. The [drawing guide](drawing.md) covers
-vector paths, two-ink printing and frame-by-frame cues.
+Prefer VectorLayer for live artwork and saved vector cues when the build
+supports them. The [drawing guide](drawing.md) covers vector paths,
+two-ink printing and frame-by-frame cues.
 
 Include the installed skill's `scripts/design_text.js` using its absolute
 path. Launch FreeJ from the generated project directory so project-relative
@@ -268,9 +269,11 @@ for (let frame=0; frame<=72; ++frame) {
 ```
 
 A sampled box has `opacity` between 0 and 1 and can place a playing movie,
-text panel, generator or drawing. Use VectorLayer for a drawn panel and its
-outline. For the installed `traceLayoutBorder` helper, place a transparent
-GeometryLayer in the same box and pass progress from 0 to 1. The helper uses
+text panel, generator or drawing. Prefer VectorLayer for a drawn panel and
+[atomic transparent redraw](drawing.md#redraw-and-save-with-vectorlayer) of
+its outline when supported. For the installed `traceLayoutBorder` helper,
+place a transparent GeometryLayer in the same box and pass progress from 0
+to 1. The helper uses
 GeometryLayer's path-length reveal and transparent redraw. The installed
 `transition-show.js` has the full shutter reveal, trace and exit. Inspect the
 first visible frame, the resting composition and the last visible frame in

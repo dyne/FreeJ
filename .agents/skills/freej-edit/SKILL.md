@@ -57,8 +57,9 @@ sequence by hand, use the [three-second interview project](references/timeline.m
   Python helpers accept the chosen executable through `FREEJ_BIN`.
 - [Design](references/design.md): typography, safe areas, Clay layouts and
   portrait adaptation. [Drawing](references/drawing.md): prefer VectorLayer
-  for live drawing and use GeometryLayer for native cue export and
-  path-length reveals. See the [hatch study](references/drawing.md#run-the-installed-hatch-study)
+  for live drawing, transparent redraws and saved cues. Check the build's
+  drawing APIs before choosing a fallback. See the
+  [hatch study](references/drawing.md#run-the-installed-hatch-study)
   and [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show).
 
 ## Review and deliver
