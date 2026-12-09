@@ -1,6 +1,7 @@
 #include "layout.h"
 #include "play.h"
 #include "project.h"
+#include "project_yaml.h"
 #include "render.h"
 #include "mix.h"
 #include "analysis.h"
@@ -78,7 +79,7 @@ Json read_project_document(const std::filesystem::path &path) {
     text+=c;
   }
   if (!input.eof()) invalid("/project","could not read complete project");
-  return Json::parse(text);
+  return is_yaml_project(path) ? parse_project_yaml(text) : Json::parse(text);
 }
 static Project resolve_project(Json document,const std::filesystem::path &path,ProjectLoadMode mode,bool watch_inputs) {
   Project p; p.document=std::move(document);
@@ -340,6 +341,8 @@ std::string validation_item(const Json &document,std::string_view field) {
 const char *validation_hint(const Error &error) {
   if (error.code=="invalid_json")
     return "Check commas, brackets and quotes near the reported byte.";
+  if (error.code=="invalid_yaml")
+    return "Check indentation, duplicate keys and quoted values in the YAML project.";
   if (error.code=="unavailable_effect")
     return "Run freej edit capabilities --json to find installed effect IDs and controls.";
   if (error.field.starts_with("/assets") || error.field=="/file")
@@ -363,14 +366,14 @@ int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
       std::cout << R"help(Usage: freej edit COMMAND [OPTIONS]
 
 Create and change a project
-  freej edit create NEW.json [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json
+  freej edit create NEW_PROJECT [--video FILE [--video-stream I]] [--audio FILE [--audio-stream I]] --json
       (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END) [--fps NUM[/DEN]] [--size WIDTH HEIGHT]
       Keeps the decoded timing of the selected streams and writes a new file.
   freej edit append PROJECT --track ID --input FILE --expected-revision N [--stream I] [--id ID] [--at end|NUM[/DEN]] [--dry-run] --json
       (--duration NUM[/DEN] [--start NUM[/DEN]] | --frames START:END)
       Defaults to the end of the track and returns the patch and its inverse.
   freej edit patch PROJECT --patch PATCH [--dry-run] --json
-  YAML authoring: see the import_yaml.py tool in the freej-edit skill.
+  Projects can use JSON (.json) or YAML (.yaml or .yml).
 
 Inspect a project or source
   freej edit validate PROJECT [--preset reference|webm-sdr] [--json]

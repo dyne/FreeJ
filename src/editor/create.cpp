@@ -1,5 +1,6 @@
 #include "create.h"
 #include "project.h"
+#include "project_yaml.h"
 #include "render.h"
 #include <algorithm>
 #include <cerrno>
@@ -82,13 +83,14 @@ struct Pending {
 Json publish(const std::filesystem::path &target,const Json &document) {
   // The pending file lives beside the destination, so relative asset paths
   // have exactly the same meaning during validation and after publication.
-  Pending pending{(target.parent_path()/".freej-create-XXXXXX").string()};
-  int fd=::mkstemp(pending.path.data());
+  const auto suffix=is_yaml_project(target) ? target.extension().string() : std::string{};
+  Pending pending{(target.parent_path()/(".freej-create-XXXXXX"+suffix)).string()};
+  int fd=::mkstemps(pending.path.data(),static_cast<int>(suffix.size()));
   if (fd<0) throw Error("output_error","/project",std::strerror(errno));
   if (::close(fd)<0) throw Error("output_error","/project",std::strerror(errno));
   {
     std::ofstream output(pending.path,std::ios::binary);
-    output<<document.dump()<<'\n'; output.close();
+    output<<project_document_text(target,document); output.close();
     if (!output) throw Error("output_error","/project","could not write pending sequence");
   }
   auto project=load_project(pending.path);
@@ -103,7 +105,7 @@ Json publish(const std::filesystem::path &target,const Json &document) {
 }
 
 int create_command(int argc,char **argv) {
-  if (argc<4) bad("/arguments","expected create NEW.json --video FILE and/or --audio FILE, a range and --json");
+  if (argc<4) bad("/arguments","expected create NEW_PROJECT --video FILE and/or --audio FILE, a range and --json");
   Input video{"video"},audio{"audio"};
   Rational start,duration,fps(25);
   bool json=false,start_given=false,duration_given=false,fps_given=false,size_given=false;

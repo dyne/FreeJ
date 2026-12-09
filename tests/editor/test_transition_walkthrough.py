@@ -57,7 +57,7 @@ def check(runtime, evidence):
     shell_tools = evidence/'shell-tools'
     shell_tools.mkdir(exist_ok=True)
     (shell_tools/'sed').symlink_to(shutil.which('sed'))
-    for section in ('Read the saved wipe', 'Compare filter placement'):
+    for section in ('Read the saved wipe', 'Write the same timeline in YAML', 'Compare filter placement'):
         for block in recipes(section):
             if 'validate unknown-plugin.json' in block:
                 rejected = run(['/bin/sh', '-ec', block + ' 2>&1'], expected=2)
@@ -70,6 +70,7 @@ def check(runtime, evidence):
                     assert schema['properties']['version']['const'] == 2
     midpoint=json.loads((work/'midpoint.json').read_text())
     assert midpoint['mixers'][0]['progress_value']==.5
+    assert (work/'yaml-review/preview.mkv').stat().st_size>0
 
     def bmp(path):
         data=path.read_bytes()

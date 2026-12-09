@@ -11,6 +11,7 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
+install(FILES "${PROJECT_SOURCE_DIR}/lib/mini-yaml/LICENSE" DESTINATION "${CMAKE_INSTALL_DOCDIR}/mini-yaml")
 if(FREEJ_MOZJS_STAGE)
     install(FILES "${FREEJ_MOZJS_STAGE}/share/${FREEJ_MOZJS_LIBRARY}/provenance.json"
         "${FREEJ_MOZJS_STAGE}/share/${FREEJ_MOZJS_LIBRARY}/config.status.json"
