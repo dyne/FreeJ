@@ -93,6 +93,40 @@ set_tests_properties(edit-tracks PROPERTIES TIMEOUT 120)
 add_test(NAME edit-probe COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_probe.py" "${PROJECT_BINARY_DIR}")
 set_tests_properties(edit-probe PROPERTIES TIMEOUT 90)
+add_executable(editor-video-index-driver editor/video-index-driver.cpp)
+target_include_directories(editor-video-index-driver PRIVATE "${PROJECT_SOURCE_DIR}/src")
+if(FREEJ_STRICT_STATIC)
+    freej_link_static_profile(editor-video-index-driver)
+else()
+    target_link_libraries(editor-video-index-driver PRIVATE libfreej)
+endif()
+add_test(NAME edit-video-index-format COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_video_index.py" "${PROJECT_BINARY_DIR}"
+    "$<TARGET_FILE:editor-video-index-driver>")
+set_tests_properties(edit-video-index-format PROPERTIES TIMEOUT 120)
+add_executable(editor-video-index-load-driver editor/video-index-load-driver.cpp)
+target_include_directories(editor-video-index-load-driver PRIVATE "${PROJECT_SOURCE_DIR}/src")
+if(FREEJ_STRICT_STATIC)
+    target_sources(editor-video-index-load-driver PRIVATE editor/video-index-barrier.cpp)
+    target_compile_definitions(editor-video-index-load-driver PRIVATE FREEJ_TEST_WRAP)
+    target_link_options(editor-video-index-load-driver PRIVATE -Wl,--wrap=fsync,--wrap=rename,--wrap=avcodec_receive_frame)
+    freej_link_static_profile(editor-video-index-load-driver)
+    set(video_index_barrier "$<TARGET_FILE:editor-video-index-load-driver>" inprocess)
+else()
+    target_link_libraries(editor-video-index-load-driver PRIVATE libfreej)
+    add_library(editor-video-index-barrier MODULE editor/video-index-barrier.cpp)
+    target_include_directories(editor-video-index-barrier PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(editor-video-index-barrier PRIVATE freej_dependencies ${CMAKE_DL_LIBS})
+    set(video_index_barrier "$<TARGET_FILE:editor-video-index-barrier>" preload)
+endif()
+add_test(NAME edit-video-index-publication COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_video_index_publication.py" "${PROJECT_BINARY_DIR}"
+    "$<TARGET_FILE:editor-video-index-load-driver>" ${video_index_barrier} "$<TARGET_FILE:freej>")
+set_tests_properties(edit-video-index-publication PROPERTIES TIMEOUT 120)
+add_test(NAME edit-video-index-reload COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_video_index_reload.py" "${PROJECT_BINARY_DIR}"
+    "$<TARGET_FILE:editor-video-index-load-driver>" "$<TARGET_FILE:freej>")
+set_tests_properties(edit-video-index-reload PROPERTIES TIMEOUT 120)
 add_test(NAME edit-resolve COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_resolve.py" "${PROJECT_BINARY_DIR}"
     "$<TARGET_FILE:editor-resolve-driver>")

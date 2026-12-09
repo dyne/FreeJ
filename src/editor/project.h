@@ -2,6 +2,7 @@
 #define FREEJ_EDITOR_PROJECT_H
 #include "caption_glossary.h"
 #include "media.h"
+#include "video_index.h"
 #include "review_inputs.h"
 #include "../engine/composition_tick.h"
 #include <optional>
@@ -42,11 +43,15 @@ struct SequenceClip {
   int stream=-1, rotation=0, crop_x=0, crop_y=0, crop_width=0, crop_height=0;
   Rational at, begin, end, fade_in, fade_out, aspect{1};
   Rational available_begin, available_end;
-  std::vector<FrameStamp> frames;
+  VideoIndex frames;
   AudioIndex audio_index;
   std::map<std::string,Automation> controls;
   std::vector<Effect> effects;
   bool lanczos=false;
+  const std::vector<FrameStamp> &video_frames() const {
+    static const std::vector<FrameStamp> empty;
+    return frames ? *frames : empty;
+  }
   Rational source_time(Rational sequence_time) const { return begin+sequence_time-at; }
   bool active_at(Rational sequence_time) const { return !(sequence_time<at) && sequence_time<at+(end-begin); }
 };
@@ -133,6 +138,7 @@ struct GeometryCueBinding {
 struct Project {
   bool sequence=false;
   bool watching_inputs=false;
+  VideoIndexes video_indexes;
   std::vector<SequenceLayout> layouts;
   std::size_t default_layout=0;
   int audio_channels=0;
@@ -169,10 +175,10 @@ struct Project {
 };
 enum class ProjectLoadMode { regular, read_only };
 Project load_project(const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
-    bool watch_inputs=false);
+    bool watch_inputs=false,const VideoIndexes *retained_indexes=nullptr);
 Json read_project_document(const std::filesystem::path &path);
 Project load_sequence(Json document,const std::filesystem::path &path,ProjectLoadMode mode=ProjectLoadMode::regular,
-    bool watch_inputs=false);
+    bool watch_inputs=false,const VideoIndexes *retained_indexes=nullptr);
 void load_titles(const Project &project,SequenceLayout &layout,const Json *placements,const std::string &field,
     std::size_t &total_pixels);
 Json title_report(const SequenceLayout &layout);

@@ -16,6 +16,7 @@ file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/editor-schemas.inc" CONTENT "@edito
 add_library(freej_editor OBJECT ../lib/clay/clay.c editor/layout.cpp editor/json.cpp editor/media.cpp editor/project.cpp editor/sequence.cpp editor/audition.cpp editor/render.cpp editor/delivery.cpp editor/verify.cpp editor/titles.cpp editor/title_design.cpp editor/effects.cpp editor/mix.cpp editor/analysis.cpp editor/boundaries.cpp editor/suggestions.cpp editor/review_inputs.cpp)
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp
+    editor/video_index.cpp
     editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp editor/cue_bindings.cpp editor/create.cpp
     editor/project_yaml.cpp ../lib/mini-yaml/Yaml.cpp)
 file(RELATIVE_PATH freej_editor_font "${CMAKE_INSTALL_FULL_BINDIR}"

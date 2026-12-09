@@ -52,7 +52,7 @@ Json boundary_index(const Project &p,const std::string &id,const Json &requested
     auto c=std::find_if(p.clips.begin(),p.clips.end(),[&](auto &c){return c.id==id;});
     if(c==p.clips.end()) bad("/clip","unknown stable clip ID");
     source=c->source;begin=c->begin;end=c->end;at=c->at;
-    if(c->kind=="video") {video=c->stream;frames=c->frames;}
+    if(c->kind=="video") {video=c->stream;frames=c->video_frames();}
     else {
       audio=c->stream;
       auto t=std::find_if(p.audio_tracks.begin(),p.audio_tracks.end(),[&](auto &t){return t.id==c->track;});

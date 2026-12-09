@@ -65,6 +65,9 @@ def observe(cli, fixture, work, display, env, start, paused, repetition, baselin
     if paused:
         command.extend(["--pause-at", clock(start)])
     filename = f"{project.stem}-{start}-{'paused' if paused else 'playing'}-{repetition}"
+    # This original scan/PCM oracle deliberately measures a cold FreeJ store;
+    # dedicated video-index tests assert the warm path separately.
+    env = dict(env, XDG_CACHE_HOME=str(work / f"{filename}-cache"))
     log = work / (filename + ".log")
     cold = repetition == 0
     row = {"command": command, "cwd": str(work), "start_sequence_s": start,

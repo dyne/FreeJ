@@ -118,7 +118,7 @@ Json suggest_cuts(const Project &p,const std::string &id,const Json &request,con
   }
   auto placement=selected.at+delay,original=placement+selected.end-selected.begin;
   auto low=std::max(Rational(),wanted-tolerance),high=wanted+tolerance;
-  Rational available_end=selected.kind=="video" ? selected.frames.back().end:selected.available_end;
+  Rational available_end=selected.kind=="video" ? selected.video_frames().back().end:selected.available_end;
   Rational before,after;
   if(request.has("handles")) {
     auto &handles=request.at("handles");fields(handles,"/request/handles",{"before","after"});
@@ -134,7 +134,7 @@ Json suggest_cuts(const Project &p,const std::string &id,const Json &request,con
   std::set<Rational,decltype([](auto a,auto b){return a<b;})> times;
   auto add=[&](Rational at) {if(!(at<low) && !(high<at)) times.insert(at);};
   add(wanted);add(original);
-  for(auto &f:selected.frames) {add(placement+f.begin-selected.begin);add(placement+f.end-selected.begin);}
+  for(auto &f:selected.video_frames()) {add(placement+f.begin-selected.begin);add(placement+f.end-selected.begin);}
   for(auto &s:signals) {add(s.begin);add(s.end);}
   if(times.size()>4096) throw Error("unavailable_capability","/request","search exceeds 4096 candidate times; narrow the tolerance");
   Json::Object rejected{{"handles",0},{"locked",0},{"protected_word",0},{"no_signal",0},{"project_validation",0}};
@@ -216,7 +216,7 @@ Json suggest_cuts(const Project &p,const std::string &id,const Json &request,con
     if(!unchanged) {argv.emplace_back("--proposal");argv.emplace_back(name+".patch.json");}
     argv.emplace_back("-o");argv.emplace_back(name+".preview");argv.emplace_back("--json");
     Json source_frame=nullptr;
-    for(auto &frame:selected.frames) if(frame.begin<candidate.source && !(frame.end<candidate.source)) {source_frame=frame.json();break;}
+    for(auto &frame:selected.video_frames()) if(frame.begin<candidate.source && !(frame.end<candidate.source)) {source_frame=frame.json();break;}
     ranked.emplace_back(Json::Object{{"rank",++rank},{"id",name},{"requested_time",wanted.json()},{"resolved_time",candidate.at.json()},
       {"source_time",candidate.source.json()},{"source_frame_before",source_frame},{"delta",candidate.delta.json()},
       {"delta_from_original",(candidate.at-original).json()},{"score",candidate.score},{"score_scale",1000000},

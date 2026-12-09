@@ -16,10 +16,10 @@ struct PlayProfile {
   bool presented_once=false,reload_pending=false;
   struct Work {
     double probe,hash,index,audio,picture;
-    std::uint64_t bytes,frames;
+    std::uint64_t bytes,frames,memory_hits,disk_hits,builds;
   };
   Work reload_before{};
-  Work work() const { return {probe_ms,hash_ms,index_ms,audio_ms,picture_ms,hash_bytes,index_frames}; }
+  Work work() const { return {probe_ms,hash_ms,index_ms,audio_ms,picture_ms,hash_bytes,index_frames,index_memory_hits,index_disk_hits,index_builds}; }
   static double ms(Clock::time_point a,Clock::time_point b) {
     return std::chrono::duration<double,std::milli>(b-a).count();
   }
@@ -35,25 +35,34 @@ struct PlayProfile {
           "first_tick_and_present_ms=%.3f present_monotonic_ms=%.3f command_entry_monotonic_ms=%.3f "
           "startup_probe_ms=%.3f startup_hash_ms=%.3f startup_hash_bytes=%llu "
           "startup_index_ms=%.3f startup_index_frames=%llu startup_audio_ms=%.3f "
-          "device_open_ms=%.3f first_decode_ms=%.3f first_evaluate_ms=%.3f\n",
+          "device_open_ms=%.3f first_decode_ms=%.3f first_evaluate_ms=%.3f "
+          "startup_index_memory_hits=%llu startup_index_disk_hits=%llu startup_index_builds=%llu "
+          "retained_indexes=%llu\n",
           ms(entered,now),ms(entered,loaded),ms(loaded,ready),ms(ready,now),monotonic,ms(Clock::time_point{},entered),
           probe_ms,hash_ms,(unsigned long long)hash_bytes,index_ms,(unsigned long long)index_frames,
-          audio_ms,device_open_ms,first_decode_ms,first_evaluate_ms);
+          audio_ms,device_open_ms,first_decode_ms,first_evaluate_ms,
+          (unsigned long long)index_memory_hits,(unsigned long long)index_disk_hits,
+          (unsigned long long)index_builds,(unsigned long long)retained_indexes);
       std::fflush(stderr);
     } else if (reload_pending) {
       reload_pending=false;
       std::fprintf(stderr,"reload_picture_ms=%.3f present_monotonic_ms=%.3f "
           "reload_probe_ms=%.3f reload_hash_ms=%.3f reload_hash_bytes=%llu "
           "reload_index_ms=%.3f reload_index_frames=%llu reload_audio_ms=%.3f "
-          "reload_decode_ms=%.3f\n",ms(reload_requested,now),monotonic,
+          "reload_decode_ms=%.3f reload_index_memory_hits=%llu reload_index_disk_hits=%llu "
+          "reload_index_builds=%llu retained_indexes=%llu\n",ms(reload_requested,now),monotonic,
           probe_ms-reload_before.probe,hash_ms-reload_before.hash,
           (unsigned long long)(hash_bytes-reload_before.bytes),index_ms-reload_before.index,
           (unsigned long long)(index_frames-reload_before.frames),audio_ms-reload_before.audio,
-          picture_ms-reload_before.picture);
+          picture_ms-reload_before.picture,(unsigned long long)(index_memory_hits-reload_before.memory_hits),
+          (unsigned long long)(index_disk_hits-reload_before.disk_hits),(unsigned long long)(index_builds-reload_before.builds),
+          (unsigned long long)retained_indexes);
       std::fflush(stderr);
     }
   }
   std::uint64_t hash_bytes=0,index_frames=0,audio_samples=0,pcm_bytes=0,picture_frames=0;
+  std::uint64_t index_disk_hits=0,index_cache_misses=0,index_builds=0,index_publications=0,index_publication_failures=0;
+  std::uint64_t index_memory_hits=0,retained_indexes=0;
   std::uint64_t tap_request_bytes=0;
   std::uint64_t mix_peak_bytes=0,decode_block_peak_bytes=0,source_window_peak_bytes=0,reader_cache_peak_bytes=0;
   std::uint64_t caption_rasterizations=0,caption_raster_peak_bytes=0;
