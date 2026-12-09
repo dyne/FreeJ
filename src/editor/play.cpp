@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <iostream>
 #include <optional>
 #include <string_view>
@@ -164,11 +163,9 @@ struct AudioOutput {
       const std::string reason=SDL_GetError();
       const auto *driver=SDL_GetCurrentAudioDriver();
       if (!failed_episode) {
-        // One stdio call serializes this complete warning with progress lines.
-        std::fprintf(stderr,"FreeJ warning: cannot %s (%s; backend %s). Playing without sound. "
-            "Check the default audio device and SDL_AUDIO_DRIVER, then reload (R) to retry.\n",
+        PlayDiagnostics::print("FreeJ warning: cannot %s (%s; backend %s). Playing without sound. "
+            "Check the default audio device and SDL_AUDIO_DRIVER, then reload (R) to retry.",
             operation,reason.c_str(),driver ? driver : "unavailable");
-        std::fflush(stderr);
       }
       failed_episode=true;
       if (initialized && !stream) {
@@ -562,7 +559,7 @@ public:
             case SDLK_LEFT: {
               auto began=Clock::now();
               locate(frame_at(std::max(Rational(),current_->request.begin-Rational(5))),paused_);
-              if (timings_) std::cerr<<"backward_seek_ms="<<ms(began,Clock::now())<<'\n';
+              if (timings_) PlayDiagnostics::print("backward_seek_ms=%.6g",ms(began,Clock::now()));
               break;
             }
             case SDLK_RIGHT:
@@ -636,14 +633,11 @@ private:
         if (auto *profile=PlayProfile::active) profile->device_mix_samples+=end-first;
         if (change_audio) check(SDL_PutAudioStreamData(audio,pcm.data(),int(pcm.size()*sizeof(float))),"prepare reload PCM");
       }
-      // Validate opened inputs after preparing both outputs, before any swap.
-      for (const auto &clip:project->clips) if (clip.source.review_input) clip.source.review_input->verify();
-      for (const auto &layout:project->layouts) if (layout.scene)
-        for (const auto &[name,input]:layout.scene->review_inputs) input->verify();
       const auto &image=*picture->views.front();
       Handle<SDL_Texture,SDL_DestroyTexture> texture{SDL_CreateTexture(devices_.renderer.get(),
           SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,image.layout.width,image.layout.height),SDL_DestroyTexture};
       check(texture && SDL_UpdateTexture(texture.get(),nullptr,image.pixels.data(),image.layout.stride_bytes),"prepare reload picture");
+      verify_watched_inputs(*project);
       reset_audio();
       // These nonthrowing swaps publish the same candidate to picture, PCM,
       // and note/approval identity. Locals destroy old readers before Project.
@@ -672,14 +666,14 @@ private:
       display();
       anchored_=Clock::now();
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume reload audio");
-      std::cerr<<reload_status_<<" | Sequence "<<timecode(current_->request.begin)<<'\n';
+      PlayDiagnostics::print("%s | Sequence %s",reload_status_.c_str(),timecode(current_->request.begin).c_str());
     } catch (const Error &error) {
       if (auto *progress=PlayProgress::active) progress->failed();
       if (committed) throw;
       anchored_+=Clock::now()-began;
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
       reload_status_="Reload failed: "+error.message+" | Loaded revision "+p_->document.at("revision").dump();
-      std::cerr<<reload_status_<<" ["<<error.code<<" "<<error.field<<"]\n";
+      PlayDiagnostics::print("%s [%s %s]",reload_status_.c_str(),error.code.c_str(),error.field.c_str());
       display();
     } catch (const std::exception &error) {
       if (auto *progress=PlayProgress::active) progress->failed();
@@ -687,13 +681,13 @@ private:
       anchored_+=Clock::now()-began;
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
       reload_status_="Reload failed: "+std::string(error.what())+" | Loaded revision "+p_->document.at("revision").dump();
-      std::cerr<<reload_status_<<'\n';
+      PlayDiagnostics::print("%s",reload_status_.c_str());
       display();
     }
     if (timings_) {
       const auto *profile=PlayProfile::active;
-      std::fprintf(stderr,"reload_index_result committed=%d active_indexes=%llu memory_hits=%llu disk_hits=%llu "
-          "builds=%llu scan_frames=%llu hash_bytes=%llu\n",committed,
+      PlayDiagnostics::print("reload_index_result committed=%d active_indexes=%llu memory_hits=%llu disk_hits=%llu "
+          "builds=%llu scan_frames=%llu hash_bytes=%llu",committed,
           (unsigned long long)p_->video_indexes.size(),
           (unsigned long long)(profile->index_memory_hits-profile->reload_before.memory_hits),
           (unsigned long long)(profile->index_disk_hits-profile->reload_before.disk_hits),
@@ -740,7 +734,7 @@ private:
       const auto approval=approve_review_layout(*p_,p_->layouts[layout_]);
       devices_.review_status=std::string(approval.created ? "Approved " : "Already approved ")+
           prompt.layout+" | Revision "+prompt.revision+" | "+approval.id;
-      if (timings_) std::cerr<<"approval_ms="<<ms(began,Clock::now())<<" approval="<<approval.id<<'\n';
+      if (timings_) PlayDiagnostics::print("approval_ms=%.6g approval=%s",ms(began,Clock::now()),approval.id.c_str());
     } catch (const Error &e) {
       devices_.review_status="Approval failed: "+e.message;
     }
@@ -853,28 +847,44 @@ private:
     const auto &note=devices_.returned_note;
     const bool show_note=note && paused_ && note->frame==current_->request.frame && note->layout==layout_;
     devices_.show(*current_->views.front(),label,name,"Sequence "+timecode(t),"Source   "+source,paused_,show_note,reload_status_);
-    if (timings_ && paused_) std::cerr<<label<<'\n';
+    if (timings_ && paused_) PlayDiagnostics::print("%s",label.c_str());
   }
   void reset_audio() {
     auto *audio=devices_.audio.get();
     if (audio) check(SDL_PauseAudioStreamDevice(audio) && SDL_ClearAudioStream(audio),"reset audio playhead");
   }
+  static void verify_watched_inputs(const Project &project) {
+    // Pinned descriptors survive renames but still see in-place edits. Check
+    // continuity after preparing picture and audio, before publishing them.
+    for (const auto &clip:project.clips) if (clip.source.review_input) clip.source.review_input->verify();
+    for (const auto &layout:project.layouts) if (layout.scene)
+      for (const auto &[name,input]:layout.scene->review_inputs) input->verify();
+  }
   void locate(std::int64_t frame,bool pause) {
+    const bool starting=!current_;
     reset_audio();
     ended_=false;
     if (stop_ && frame==*stop_) { pause=true; stop_.reset(); }
     paused_=pause;
-    const auto began=Clock::now();
-    const auto *profile=PlayProfile::active;
-    const auto pictures=profile ? profile->picture_ms : 0.;
-    current_=clock_->evaluate(p_->request(frame,++epoch_));
-    if (auto *active=PlayProfile::active; active && !active->presented_once) {
-      active->first_decode_ms=active->picture_ms-pictures;
-      active->first_evaluate_ms=ms(began,Clock::now());
+    try {
+      const auto began=Clock::now();
+      const auto *profile=PlayProfile::active;
+      const auto pictures=profile ? profile->picture_ms : 0.;
+      current_=clock_->evaluate(p_->request(frame,++epoch_));
+      if (auto *active=PlayProfile::active; active && !active->presented_once) {
+        active->first_decode_ms=active->picture_ms-pictures;
+        active->first_evaluate_ms=ms(began,Clock::now());
+      }
+      origin_=current_->request.first_sample;
+      submitted_=origin_;
+      if (!paused_) queue_audio(origin_);
+    } catch (...) {
+      // Rewrites that break decoding must report the same source-change error
+      // as rewrites that preserve the indexed presentation timestamps.
+      if (starting) verify_watched_inputs(*p_);
+      throw;
     }
-    origin_=current_->request.first_sample;
-    submitted_=origin_;
-    if (!paused_) queue_audio(origin_);
+    if (starting) verify_watched_inputs(*p_);
     display();
     if (paused_) return;
     anchored_=Clock::now();
@@ -1050,7 +1060,7 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
   auto flags=SDL_INIT_VIDEO;
   check(SDL_InitSubSystem(flags),"initialize preview devices");
   struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
-  if (timings) std::fprintf(stderr,"play_device video_driver=%s audio_driver=%s\n",
+  if (timings) PlayDiagnostics::print("play_device video_driver=%s audio_driver=%s",
       SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
       SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
   Devices devices(p,p.layouts[selected],proposal.has_value(),output);

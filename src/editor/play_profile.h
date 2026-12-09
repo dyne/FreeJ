@@ -1,7 +1,7 @@
 #pragma once
+#include "play_diagnostics.h"
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 
 namespace freej_edit {
 
@@ -31,33 +31,31 @@ struct PlayProfile {
     const auto monotonic=ms(Clock::time_point{},now);
     if (!presented_once) {
       presented_once=true;
-      std::fprintf(stderr,"first_picture_ms=%.3f load_project_ms=%.3f setup_ms=%.3f "
+      PlayDiagnostics::print("first_picture_ms=%.3f load_project_ms=%.3f setup_ms=%.3f "
           "first_tick_and_present_ms=%.3f present_monotonic_ms=%.3f command_entry_monotonic_ms=%.3f "
           "startup_probe_ms=%.3f startup_hash_ms=%.3f startup_hash_bytes=%llu "
           "startup_index_ms=%.3f startup_index_frames=%llu startup_audio_ms=%.3f "
           "device_open_ms=%.3f first_decode_ms=%.3f first_evaluate_ms=%.3f "
           "startup_index_memory_hits=%llu startup_index_disk_hits=%llu startup_index_builds=%llu "
-          "retained_indexes=%llu\n",
+          "retained_indexes=%llu",
           ms(entered,now),ms(entered,loaded),ms(loaded,ready),ms(ready,now),monotonic,ms(Clock::time_point{},entered),
           probe_ms,hash_ms,(unsigned long long)hash_bytes,index_ms,(unsigned long long)index_frames,
           audio_ms,device_open_ms,first_decode_ms,first_evaluate_ms,
           (unsigned long long)index_memory_hits,(unsigned long long)index_disk_hits,
           (unsigned long long)index_builds,(unsigned long long)retained_indexes);
-      std::fflush(stderr);
     } else if (reload_pending) {
       reload_pending=false;
-      std::fprintf(stderr,"reload_picture_ms=%.3f present_monotonic_ms=%.3f "
+      PlayDiagnostics::print("reload_picture_ms=%.3f present_monotonic_ms=%.3f "
           "reload_probe_ms=%.3f reload_hash_ms=%.3f reload_hash_bytes=%llu "
           "reload_index_ms=%.3f reload_index_frames=%llu reload_audio_ms=%.3f "
           "reload_decode_ms=%.3f reload_index_memory_hits=%llu reload_index_disk_hits=%llu "
-          "reload_index_builds=%llu retained_indexes=%llu\n",ms(reload_requested,now),monotonic,
+          "reload_index_builds=%llu retained_indexes=%llu",ms(reload_requested,now),monotonic,
           probe_ms-reload_before.probe,hash_ms-reload_before.hash,
           (unsigned long long)(hash_bytes-reload_before.bytes),index_ms-reload_before.index,
           (unsigned long long)(index_frames-reload_before.frames),audio_ms-reload_before.audio,
           picture_ms-reload_before.picture,(unsigned long long)(index_memory_hits-reload_before.memory_hits),
           (unsigned long long)(index_disk_hits-reload_before.disk_hits),(unsigned long long)(index_builds-reload_before.builds),
           (unsigned long long)retained_indexes);
-      std::fflush(stderr);
     }
   }
   std::uint64_t hash_bytes=0,index_frames=0,audio_samples=0,pcm_bytes=0,picture_frames=0;
@@ -72,14 +70,14 @@ struct PlayProfile {
   ~PlayProfile() {
     if (active!=this) return;
     active=nullptr;
-    std::fprintf(stderr,"play_profile load_ms=%.3f hash_ms=%.3f hash_bytes=%llu index_ms=%.3f "
+    PlayDiagnostics::print("play_profile load_ms=%.3f hash_ms=%.3f hash_bytes=%llu index_ms=%.3f "
         "index_frames=%llu audio_ms=%.3f audio_samples=%llu pcm_materialized_bytes=%llu "
         "picture_ms=%.3f picture_frames=%llu first_mix_attempted=%d first_mix_ready=%d "
         "first_mix_ms=%.3f tap_request_bytes=%llu mix_peak_bytes=%llu decode_block_peak_bytes=%llu "
         "source_window_peak_bytes=%llu reader_cache_peak_bytes=%llu "
         "caption_rasterizations=%llu caption_raster_peak_bytes=%llu probe_ms=%.3f device_open_ms=%.3f "
         "command_entry_monotonic_ms=%.3f command_elapsed_ms=%.3f "
-        "device_mix_samples=%llu device_queue_samples=%llu device_clock_reads=%llu monotonic_clock_reads=%llu\n",load_ms,hash_ms,(unsigned long long)hash_bytes,
+        "device_mix_samples=%llu device_queue_samples=%llu device_clock_reads=%llu monotonic_clock_reads=%llu",load_ms,hash_ms,(unsigned long long)hash_bytes,
         index_ms,(unsigned long long)index_frames,audio_ms,(unsigned long long)audio_samples,
         (unsigned long long)pcm_bytes,picture_ms,(unsigned long long)picture_frames,
         int(mix_attempted),int(mix_ready),first_mix_ms,(unsigned long long)tap_request_bytes,

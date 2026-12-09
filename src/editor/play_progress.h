@@ -1,8 +1,8 @@
 #pragma once
 #include "../engine/work_observer.h"
+#include "play_diagnostics.h"
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -40,48 +40,43 @@ class PlayProgress : public freej_engine::WorkObserver {
   std::thread worker_;
   std::map<std::filesystem::path,std::string> names_;
   freej_engine::WorkObserver::Binding binding_{this};
-  struct StderrLock {
-    StderrLock() { ::flockfile(stderr); }
-    ~StderrLock() { ::funlockfile(stderr); }
-  };
-
   void end_line() {
-    if (in_place_) { std::fputc('\n',stderr); in_place_=false; }
+    if (in_place_) { PlayDiagnostics::write("\n"); in_place_=false; }
   }
   void line(Operation &op,const char *state,bool update=false) {
     const auto now=Clock::now();
     const auto interval=terminal_ ? std::chrono::milliseconds(250) : std::chrono::milliseconds(1000);
     if (update && now-op.last_line<interval) return;
-    StderrLock output;
-    if (in_place_ || (update && terminal_)) std::fputs("\r\033[2K",stderr);
-    std::fprintf(stderr,"Startup: %s | %s | elapsed %.1fs",op.phase.c_str(),state,
+    PlayDiagnostics::Line output;
+    if (in_place_ || (update && terminal_)) output.append("\r\033[2K");
+    output.append("Startup: %s | %s | elapsed %.1fs",op.phase.c_str(),state,
         std::chrono::duration<double>(now-op.began).count());
     if (!op.unit.empty()) {
-      std::fprintf(stderr," | %llu",(unsigned long long)op.count);
-      if (op.total) std::fprintf(stderr,"/%llu",(unsigned long long)*op.total);
-      std::fprintf(stderr," %s",op.unit.c_str());
-      if (op.source_time) std::fprintf(stderr," | source %.3fs",*op.source_time);
-      if (op.contradicted) std::fputs(" | total unavailable",stderr);
+      output.append(" | %llu",(unsigned long long)op.count);
+      if (op.total) output.append("/%llu",(unsigned long long)*op.total);
+      output.append(" %s",op.unit.c_str());
+      if (op.source_time) output.append(" | source %.3fs",*op.source_time);
+      if (op.contradicted) output.append(" | total unavailable");
       if (terminal_ && op.total && *op.total) {
         const auto fraction=static_cast<long double>(op.count)/ *op.total;
         const auto filled=static_cast<unsigned>(fraction*20);
-        std::fputs(" | [",stderr);
-        for (unsigned i=0;i<20;++i) std::fputc(i<filled ? '#' : '-',stderr);
-        std::fprintf(stderr,"] %.0Lf%%",fraction*100);
+        output.append(" | [");
+        for (unsigned i=0;i<20;++i) output.append("%c",i<filled ? '#' : '-');
+        output.append("] %.0Lf%%",fraction*100);
       }
     }
-    std::fprintf(stderr," | startup elapsed %.1fs",std::chrono::duration<double>(now-startup_).count());
-    if (op.stream>=0) std::fprintf(stderr," | stream %d",op.stream);
-    if (!op.context.empty()) std::fprintf(stderr," | %s",op.context.c_str());
-    if (!op.note.empty()) std::fprintf(stderr," | %s",op.note.c_str());
-    if (op.last) std::fprintf(stderr," | last advance %.1fs ago: %s, %llu %s | advance monotonic %.3fs",
+    output.append(" | startup elapsed %.1fs",std::chrono::duration<double>(now-startup_).count());
+    if (op.stream>=0) output.append(" | stream %d",op.stream);
+    if (!op.context.empty()) output.append(" | %s",op.context.c_str());
+    if (!op.note.empty()) output.append(" | %s",op.note.c_str());
+    if (op.last) output.append(" | last advance %.1fs ago: %s, %llu %s | advance monotonic %.3fs",
         std::chrono::duration<double>(now-op.last->at).count(),op.last->phase.c_str(),
         (unsigned long long)op.last->count,op.last->unit.c_str(),
         std::chrono::duration<double>(op.last->at.time_since_epoch()).count());
-    else std::fputs(" | last advance none yet",stderr);
+    else output.append(" | last advance none yet");
     in_place_=update && terminal_;
-    if (!in_place_) std::fputc('\n',stderr);
-    op.last_line=now; std::fflush(stderr);
+    output.emit(!in_place_);
+    op.last_line=now;
   }
   void leaves(const char *state,bool update=false) {
     for (auto &[id,op]:operations_) {
@@ -185,8 +180,7 @@ public:
   void event(const std::string &message) {
     std::lock_guard lock(mutex_);
     if (!enabled_) return;
-    StderrLock output;
-    end_line(); std::fprintf(stderr,"Startup: %s\n",message.c_str()); std::fflush(stderr);
+    end_line(); PlayDiagnostics::print("Startup: %s",message.c_str());
   }
   void reload() {
     std::lock_guard lock(mutex_);
@@ -202,9 +196,7 @@ public:
   void presented() {
     std::lock_guard lock(mutex_);
     if (presented_ && !reload_) return;
-    StderrLock output;
-    end_line(); std::fprintf(stderr,"Startup: %s picture presented\n",reload_ ? "reload" : "first");
-    std::fflush(stderr);
+    end_line(); PlayDiagnostics::print("Startup: %s picture presented",reload_ ? "reload" : "first");
     presented_=true; reload_=false; enabled_=false; changed_.notify_all();
   }
 };

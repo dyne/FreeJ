@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stop_token>
 #include <thread>
+#include <vector>
 
 namespace freej_engine {
 // Interactive policy adapter. Every unfinished branch has its own forward-work
@@ -44,16 +45,23 @@ class PreparationWatchdog final : public WorkObserver {
       if (cancellation_.stop_requested() && !cancellation_reported_) {
         cancellation_reported_=true;
         if (!detected_) detected_=now;
+        std::vector<std::uint64_t> unfinished;
         if (output_) for (const auto &[id,op]:operations_) if (leaf(id))
-          output_->diagnostic(op.forwarded,"cancellation requested; settling admitted work"+budget());
+          unfinished.push_back(op.forwarded);
+        lock.unlock();
+        for (auto id:unfinished) output_->diagnostic(id,"cancellation requested; settling admitted work"+budget());
+        lock.lock();
       }
       if (!cancellation_.stop_requested() && !expired_.load(std::memory_order_relaxed)) {
         for (const auto &[id,op]:operations_) if (leaf(id) && now-op.advanced>=budget_) {
+          const auto stalled=op.forwarded;
           expired_.store(true,std::memory_order_release); detected_=now;
-          if (output_) output_->diagnostic(op.forwarded,"composition preparation deadline exceeded; stall detected; settling admitted work"+budget());
-          // A stop callback may itself call an observer. Never request it while
-          // holding the observation mutex. The expired flag is already visible.
-          lock.unlock(); cancellation_.request_stop(); lock.lock();
+          // A stop callback may report progress. Deliver the stop without the
+          // observation lock and before sending any optional diagnostics.
+          lock.unlock();
+          cancellation_.request_stop();
+          if (output_) output_->diagnostic(stalled,"composition preparation deadline exceeded; stall detected; settling admitted work"+budget());
+          lock.lock();
           break;
         }
       }
@@ -75,28 +83,39 @@ public:
   }
   bool expired() const { return expired_.load(std::memory_order_acquire); }
   std::uint64_t begin(const std::string &label,const std::filesystem::path &path,int stream,std::uint64_t parent) override {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (!operations_.count(parent)) parent=0;
     const auto &ancestor=operations_.at(parent);
-    const auto forwarded=output_ ? output_->begin(label,path,stream,ancestor.forwarded):0;
+    const auto forwarded=ancestor.forwarded;
     const auto id=++next_;
     operations_[id]={parent,forwarded,0,ancestor.advanced};
+    if (output_) {
+      lock.unlock();
+      const auto child=output_->begin(label,path,stream,forwarded);
+      lock.lock();
+      operations_.at(id).forwarded=child;
+    }
     return id;
   }
   void end(std::uint64_t id,bool failed) override {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     const auto found=operations_.find(id);
     if (found==operations_.end()) return;
-    if (output_) output_->end(found->second.forwarded,failed);
+    const auto forwarded=found->second.forwarded;
     operations_.erase(found);
+    lock.unlock();
+    if (output_) output_->end(forwarded,failed);
   }
   void units(std::uint64_t id,const std::string &unit,std::optional<std::uint64_t> total) override {
-    std::lock_guard lock(mutex_);
-    if (const auto found=operations_.find(id);found!=operations_.end() && output_)
-      output_->units(found->second.forwarded,unit,total);
+    std::unique_lock lock(mutex_);
+    const auto found=operations_.find(id);
+    if (!output_ || found==operations_.end()) return;
+    const auto forwarded=found->second.forwarded;
+    lock.unlock();
+    output_->units(forwarded,unit,total);
   }
   void advance(std::uint64_t id,std::uint64_t count,std::optional<double> source_time) override {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     auto found=operations_.find(id);
     if (found==operations_.end()) return;
     if (count>found->second.high_water && !expired()) {
@@ -108,13 +127,17 @@ public:
         cursor=op.parent;
       }
     }
-    if (output_) output_->advance(found->second.forwarded,count,source_time);
+    const auto forwarded=found->second.forwarded;
+    lock.unlock();
+    if (output_) output_->advance(forwarded,count,source_time);
   }
   void baseline(std::uint64_t id,std::uint64_t count) override {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (const auto found=operations_.find(id);found!=operations_.end()) {
       if (count>found->second.high_water) found->second.high_water=count;
-      if (output_) output_->baseline(found->second.forwarded,count);
+      const auto forwarded=found->second.forwarded;
+      lock.unlock();
+      if (output_) output_->baseline(forwarded,count);
     }
   }
 };
