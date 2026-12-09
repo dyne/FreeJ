@@ -40,7 +40,16 @@ for a sound-driven title scale also inspect `audio_scale` and the rendered frame
 
 ## Worked edit: a quote leads and the picture follows bass
 
-From an extracted runtime, run the example into a new directory:
+For an existing interview, keep the picture, dialogue, title roles and bass
+reaction in one sequence. Define Landscape and Portrait as named layouts using
+[layout placement](#adapt-a-saved-sequence-to-a-named-box). Inspect the resolved
+bounds in `freej edit validate PROJECT --json`, then open
+`freej edit play PROJECT --layout Portrait` and press L to switch layouts on
+the paused quote. Compare a quiet frame and a bass accent with the
+[soundtrack recipe](automation.md#title-and-soundtrack-recipe).
+
+To reproduce the packaged two-project study and its sampled background
+measurements, run the example from an extracted runtime:
 
 ```sh
 python3 examples/interview/design_study.py --freej ./bin/freej --output river-design
@@ -63,8 +72,8 @@ save a new variant and compare those same moments.
 
 ## Use the same design in a live show
 
-For hatching, two-ink printing and a frame-by-frame cue sheet, see
-[Direct a drawing in FreeJ](drawing.md).
+Prefer VectorLayer for live artwork. The [drawing guide](drawing.md) covers
+vector paths, two-ink printing and frame-by-frame cues.
 
 Include the installed skill's `scripts/design_text.js` using its absolute
 path. Launch FreeJ from the generated project directory so project-relative
@@ -259,9 +268,11 @@ for (let frame=0; frame<=72; ++frame) {
 ```
 
 A sampled box has `opacity` between 0 and 1 and can place a playing movie,
-text panel, generator or drawing. For an outline that follows a panel, place a
-transparent GeometryLayer in the same box and call `traceLayoutBorder` with
-progress from 0 to 1. Inspect the first visible frame, the resting composition
-and the last visible frame in both formats. Keep a reduced-motion version with
-stationary fades and a static outline. The installed `transition-show.js` has
-a complete shutter reveal, border trace and exit.
+text panel, generator or drawing. Use VectorLayer for a drawn panel and its
+outline. For the installed `traceLayoutBorder` helper, place a transparent
+GeometryLayer in the same box and pass progress from 0 to 1. The helper uses
+GeometryLayer's path-length reveal and transparent redraw. The installed
+`transition-show.js` has the full shutter reveal, trace and exit. Inspect the
+first visible frame, the resting composition and the last visible frame in
+both formats. Keep a reduced-motion version with stationary fades and a
+static outline.

@@ -1,5 +1,8 @@
 # Script FreeJ
 
+Use `freej edit` for saved sequences and `freej -j` for live shows. Use an
+external script for batch authoring or importing timing from another tool.
+
 ## Run the installed fader and composites
 
 The [editing guide](../guide/editing-guide.md#play-the-live-examples) runs the
@@ -10,6 +13,17 @@ when changing an example. Use equal-sized inputs within plugin geometry limits.
 Dispose output nodes before their inputs when replacing a show.
 
 ## Automate a file edit from Python
+
+Set `SKILL` to this skill's directory. The starter can assemble a batch
+from separate picture and sound assets. It probes the streams, places the
+requested excerpts at sequence time zero and validates before saving.
+Supply either input on its own for a picture-only or audio-only sequence.
+
+```sh
+python3 "$SKILL/scripts/start_sequence.py" rough.json \
+  --video interview.mov --video-stream 0 --audio river-bed.wav --audio-stream 0 \
+  --duration 3 --fps 25 --size 640 360
+```
 
 Add the bundled helper to your script path for this invocation. FREEJ_BIN can point to an extracted FreeJ binary. The standard library is sufficient.
 
@@ -28,16 +42,21 @@ The packaged interview recipe shows an entire edit in Python, including generati
 
 Run a classic SpiderMonkey script with `freej -j show.js`. Build layers, attach them to the screen, start them, then advance frames or register controllers. FreeJ supplies its own host objects. Load helper files with include(path), resolved from the working directory and then the compiled script library. Launch from a known directory when the show uses relative assets. Node modules, browser timers and DOM APIs require a different host.
 
+Prefer VectorLayer for live drawing in a Cairo-enabled build.
+
 ```javascript
-const layer = new GeometryLayer(80, 60);
-layer.color(90, 215, 170, 255);
-layer.rectangle_fill(20, 18, 60, 42);
+const layer = new VectorLayer(80, 60);
+layer.set_color(20, 32, 54, 255);
+layer.fillRect(0, 0, 80, 60);
 if (!add_layer(layer)) throw new Error("could not attach layer");
 layer.start();
 set_clear_all();
 set_fps(24);
 for (let frame = 0; frame < 24; ++frame) {
-    layer.set_position(frame % 12, 0);
+    layer.set_color(20, 32, 54, 255);
+    layer.fillRect(0, 0, 80, 60);
+    layer.set_color(90, 215, 170, 255);
+    layer.fillRect(20 + frame % 12, 18, 36, 24);
     run();
 }
 echo("Rendered 24 live frames");
@@ -46,8 +65,8 @@ quit();
 
 For a headless scene check on SDL3, run `SDL_VIDEO_DRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
 
-For a seeded mark sequence drawn with `GeometryLayer.line()`, try the
-[drawing guide's print study](drawing.md).
+For a seeded VectorLayer drawing, run the
+[two-ink print study](drawing.md#worked-two-ink-example).
 
 For live vector drawing, frei0r sources and a clock-driven mixer, run the
 [two-layer show](layers.md#run-a-two-layer-show). Its
@@ -56,3 +75,16 @@ to the grade. The historic port, image and vertigo filter in
 `examples/javascript/freej_equalizer.js` are site-specific.
 
 For shared typography and palette roles, see [Design an edit with Impeccable](design.md).
+
+## Record a live performance
+
+Use a build with Ogg/Theora support and check that `VideoEncoder` is available.
+Rehearse with `freej edit preview --show show.js --screen`. To capture a take,
+run the show directly with `freej -j show.js`. After the first scene frames,
+create `new VideoEncoder(50, 64000, 0, 0)` for picture only and pass it to
+`register_encoder(encoder)`. Call `encoder.start_filesave("take.ogg")` with a
+fresh filename before the performance and `encoder.stop_filesave()` after the
+last tick. For sound, set the constructor's audio quality and bitrate
+and attach the live collector using `encoder.add_audio(audio)` before registration.
+Use `freej edit probe take.ogg --json` to check the captured streams before
+using the take as a sequence asset.

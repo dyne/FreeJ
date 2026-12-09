@@ -1,5 +1,43 @@
 # Build and revise a timeline
 
+## Start a sequence from a probed asset
+
+Copy the shipped `interview.mov` into a fresh edit directory from
+`examples/interview` in the release or `doc/editor-demo` in the checkout.
+Run `freej edit probe interview.mov --json` to confirm video stream 0 and
+audio stream 1. Save this project as `rough.json` beside the movie.
+
+```json
+{
+  "format": "freej-edit", "version": 2, "revision": 1, "id": "rough",
+  "assets": [{"id": "interview", "path": "interview.mov"}],
+  "tracks": [{"id": "picture", "kind": "video"}, {"id": "audio", "kind": "audio"}],
+  "clips": [
+    {"id": "video-1", "asset": "interview", "track": "picture", "stream": 0,
+     "at": {"num": 0, "den": 1},
+     "range": {"unit": "time", "start": {"num": 0, "den": 1}, "end": {"num": 3, "den": 1}},
+     "fade_in": {"num": 0, "den": 1}, "fade_out": {"num": 0, "den": 1},
+     "transform": {"fit": "fit", "rotation": 0, "crop": null}},
+    {"id": "audio-1", "asset": "interview", "track": "audio", "stream": 1,
+     "at": {"num": 0, "den": 1},
+     "range": {"unit": "time", "start": {"num": 0, "den": 1}, "end": {"num": 3, "den": 1}},
+     "fade_in": {"num": 0, "den": 1}, "fade_out": {"num": 0, "den": 1}, "transform": null}
+  ],
+  "canvas": {"width": 640, "height": 360}, "cadence": {"num": 25, "den": 1},
+  "audio": {"sample_rate": 48000, "channels": 2}
+}
+```
+
+```sh
+freej edit validate rough.json
+freej edit play rough.json --pause-at 00:00:02
+```
+
+For other footage, set ranges from the selected streams' source clocks.
+Use `probe --video-stream I --frames START:END` for exact video frame
+boundaries. Omit the unused clip and track for picture-only or audio-only
+work. An audio-only sequence has a black canvas for titles and effects.
+
 ## Make a two-shot wipe
 
 Use the [editing guide](../guide/editing-guide.md#read-the-saved-wipe) to find the
@@ -25,6 +63,8 @@ checkout for a module: the bundled profile ignores external plugin directories.
 For `directory:<digest>` IDs, use that installed provider's exact IDs rather
 than assuming a `builtin:` alias. Leave a failed candidate and existing output
 unchanged until the replacement edit validates.
+
+## Edit clips and tracks
 
 Inspect `freej edit schema sequence --json` when authoring a project. Assets identify local files, tracks identify roles, and each clip selects exactly one track and one absolute container stream index from `probe --json`. Give each entity a globally unique ID. Reuse an asset across clips of either kind. Sequence is the elapsed time in the edit and the rational `at` places the clip on that clock. Source is the original stream clock and a trim selects an interval on it. Ranges include their start and exclude their end.
 
