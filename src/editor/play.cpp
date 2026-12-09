@@ -1,5 +1,6 @@
 #include "play.h"
 #include "play_profile.h"
+#include "play_progress.h"
 #include "mix.h"
 #include "render.h"
 #include "review_notes.h"
@@ -442,6 +443,7 @@ struct Devices {
     else if (!review_status.empty()) draw_review_status(w,picture_bottom);
     check(SDL_RenderPresent(r),"present composite");
     if (auto *profile=PlayProfile::active) profile->presented();
+    if (auto *progress=PlayProgress::active) progress->presented();
   }
 };
 
@@ -535,6 +537,7 @@ public:
 private:
   void reload() {
     const auto began=Clock::now();
+    if (auto *progress=PlayProgress::active) progress->reload();
     if (auto *profile=PlayProfile::active) {
       profile->reload_requested=began;
       profile->reload_before=profile->work();
@@ -569,6 +572,7 @@ private:
       if (stop && *stop<=frame) { pause=true; stop.reset(); }
       auto mix=std::make_unique<AudioWindow>(*project);
       auto clock=picture_clock(*project,selected);
+      PlayProgress::Phase prepare_picture("preparing reload picture");
       auto picture=clock->evaluate(project->request(frame,epoch_+1));
       const auto first=picture->request.first_sample;
       const auto limit=stop ? project->request(*stop).first_sample : project->sample_at(project->finish);
@@ -622,6 +626,7 @@ private:
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume reload audio");
       std::cerr<<reload_status_<<" | Sequence "<<timecode(current_->request.begin)<<'\n';
     } catch (const Error &error) {
+      if (auto *progress=PlayProgress::active) progress->failed();
       if (committed) throw;
       anchored_+=Clock::now()-began;
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
@@ -629,6 +634,7 @@ private:
       std::cerr<<reload_status_<<" ["<<error.code<<" "<<error.field<<"]\n";
       display();
     } catch (const std::exception &error) {
+      if (auto *progress=PlayProgress::active) progress->failed();
       if (committed) throw;
       anchored_+=Clock::now()-began;
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume previous audio");
@@ -931,7 +937,9 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
   if ((note_id && (start || stop)) || (frame_override && !note_id))
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
   PlayProfile profile(timings,entered);
+  PlayProgress progress(proposal ? "preparing proposal" : "loading project");
   auto p=[&] {
+    PlayProgress::Phase loading(proposal ? "preparing proposal" : "loading project");
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
     if (proposal) {
       const auto predicted=patch_project(argv[2],*proposal,true);
@@ -977,6 +985,7 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
       pause=frame(*stop);
     }
   }
+  PlayProgress::Phase opening("opening output");
   PlayTimer device_timer(timings ? &profile.device_open_ms : nullptr);
   auto flags=SDL_INIT_VIDEO|(p.audio_channels ? SDL_INIT_AUDIO : 0u);
   check(SDL_InitSubSystem(flags),"initialize preview devices");
@@ -986,10 +995,12 @@ int play_command(int argc,char **argv,bool screen_preview,Clock::time_point ente
       SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
   Devices devices(p,p.layouts[selected],proposal.has_value());
   device_timer.finish();
+  opening.finish();
   if (returned) {
     devices.note_font.emplace(p.layouts[selected]);
     devices.returned_note=std::move(returned);
   }
+  PlayProgress::Phase picture("preparing first picture");
   Player(std::move(p),devices,selected,pause,timings).run(begin,loaded);
   return 0;
 }

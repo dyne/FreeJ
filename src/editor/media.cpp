@@ -1,6 +1,7 @@
 #include "media.h"
 #include "review_inputs.h"
 #include "play_profile.h"
+#include "play_progress.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -53,6 +54,7 @@ using Scaler=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
   throw Error("media_error",field,std::string(operation)+": "+text);
 }
 Input open(const std::filesystem::path &path,const std::function<bool()> *cancelled=nullptr) {
+  PlayProgress::Phase progress("probing media",path);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->probe_ms : nullptr);
   std::error_code ec;
@@ -86,16 +88,25 @@ Input open(const std::filesystem::path &path,const std::function<bool()> *cancel
   return input;
 }
 std::string hash(const std::filesystem::path &path) {
+  PlayProgress::Phase progress("hashing source",path);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->hash_ms : nullptr);
   std::unique_ptr<AVSHA,decltype(&av_free)> sha(av_sha_alloc(),av_free);
   if (!sha || av_sha_init(sha.get(),256)<0) throw std::bad_alloc();
-  std::ifstream in(path,std::ios::binary);
+  // Measure this opened stream, rather than a separate pathname stat. A source
+  // that changes length is reported as counts once the total is contradicted.
+  std::ifstream in(path,std::ios::binary|std::ios::ate);
+  const auto size=in.tellg();
+  progress.work("bytes",size>=0 ? std::optional<std::uint64_t>(size) : std::nullopt);
+  in.seekg(0);
+  std::uint64_t processed=0;
   std::array<unsigned char,65536> bytes;
   while (in) {
     in.read(reinterpret_cast<char *>(bytes.data()),bytes.size());
     av_sha_update(sha.get(),bytes.data(),in.gcount());
     if (profile) profile->hash_bytes+=in.gcount();
+    processed+=in.gcount();
+    progress.update(processed);
   }
   if (!in.eof()) throw Error("media_error","/file","could not read complete source identity");
   std::array<unsigned char,32> digest;
@@ -287,6 +298,10 @@ std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index) 
   return scan_video(path,index,0);
 }
 std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,std::size_t limit) {
+  PlayProgress::Phase progress("building video index",path);
+  // nb_frames and duration*frame_rate are container estimates, particularly for
+  // VFR. Only the decode loop establishes this index's actual frame count.
+  progress.work("frames",std::nullopt);
   auto *profile=PlayProfile::active;
   PlayTimer timer(profile ? &profile->index_ms : nullptr);
   std::vector<FrameStamp> frames;
@@ -307,6 +322,7 @@ std::vector<FrameStamp> scan_video(const std::filesystem::path &path,int index,s
       throw Error("unavailable_capability","/video_stream","presentation timestamps must strictly increase");
     frames.push_back(stamp);
     if (profile) ++profile->index_frames;
+    progress.update(frames.size(),static_cast<double>(stamp.begin.num)/stamp.begin.den);
     if (stream.duration!=AV_NOPTS_VALUE && stream.start_time!=AV_NOPTS_VALUE)
       stream_end=(Rational(stream.start_time)+Rational(stream.duration))*stamp.time_base;
     return false;
@@ -502,6 +518,7 @@ static std::vector<float> convert_audio_frame(const AVFrame &frame) {
 }
 
 struct AudioStreamReader::State {
+  PlayProgress::Phase progress;
   Decoder decoder;
   AudioData audio;
   bool timed=false;
@@ -512,7 +529,11 @@ struct AudioStreamReader::State {
   std::optional<std::pair<Rational,Rational>> range;
   State(const std::filesystem::path &path,int stream,std::int64_t limit,AudioIndex *index,
         std::optional<std::pair<Rational,Rational>> selected=std::nullopt)
-      :decoder(path,stream,{}),sample_limit(limit),build(index),range(selected) {}
+      :progress("preparing source audio",path),decoder(path,stream,{}),sample_limit(limit),build(index),range(selected) {
+    // Priming, discard metadata, gaps and trim ranges make duration-derived
+    // decoded-sample totals unreliable. Count consumed decoder samples.
+    progress.work("decoded samples",std::nullopt);
+  }
   bool read(AudioBlock &block) {
     auto *profile=PlayProfile::active;
     while (decoder.next()) {
@@ -539,6 +560,7 @@ struct AudioStreamReader::State {
     if (timed && raw<next)
       throw Error("unavailable_capability","/audio_stream","overlapping audio sample intervals cannot be resolved exactly");
     next=raw+Rational(frame.nb_samples)*step; timed=true;
+    progress.update(decoded_samples,static_cast<double>(next.num)/next.den);
     if (build) {
       if (!build->minimum_sample_rate || frame.sample_rate<build->minimum_sample_rate)
         build->minimum_sample_rate=frame.sample_rate;
