@@ -156,12 +156,32 @@ extern "C" SDL_Window *SDL_CreateWindow(const char *title,int width,int height,S
 #else
   auto *window=reinterpret_cast<SDL_Window *(*)(const char *,int,int,SDL_WindowFlags)>(dlsym(RTLD_NEXT,"SDL_CreateWindow"))(title,width,height,flags);
 #endif
-  if (window) { window_created=true; screen_trace("window"); preparation_notice('W'); }
+  if (window) {
+    window_created=true; screen_trace("window"); preparation_notice('W');
+    if (std::getenv("FREEJ_TEST_SCREEN_WINDOW_RELEASE")) screen_release("FREEJ_TEST_SCREEN_WINDOW_RELEASE");
+  }
   return window;
 }
 extern "C" int avformat_find_stream_info(AVFormatContext *input,AVDictionary **options) {
   screen_trace("media_probe");
   struct ProbeScope { ProbeScope() { ++probe_depth; } ~ProbeScope() { --probe_depth; } } probe_scope;
+  const auto *backpressure=std::getenv("FREEJ_TEST_INTERRUPTIBLE_PROBE_RELEASE");
+  if (window_created && backpressure) {
+    // Give the test an independent release path, but require the real FFmpeg
+    // interrupt callback to settle the held call on the passing path.
+    pollfd release{std::atoi(backpressure),POLLIN,0};
+    preparation_notice('B');
+    for (int attempt=0;attempt<1200;++attempt) {
+      if (input->interrupt_callback.callback &&
+          input->interrupt_callback.callback(input->interrupt_callback.opaque)) {
+        screen_trace("probe_interrupted");
+        preparation_notice('C');
+        return AVERROR_EXIT;
+      }
+      if (::poll(&release,1,10)>0) return AVERROR(EIO);
+    }
+    _exit(139);
+  }
   static bool held=false;
   const auto *notify=std::getenv("FREEJ_TEST_STARTUP_NOTIFY");
   const auto *release=std::getenv("FREEJ_TEST_STARTUP_RELEASE");

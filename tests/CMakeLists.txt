@@ -54,6 +54,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME edit-preparation-deadline COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_preparation_deadline.py"
             "$<TARGET_FILE:freej>" ${startup_barrier})
         set_tests_properties(edit-preparation-deadline PROPERTIES TIMEOUT 45)
+        add_test(NAME edit-play-startup-continuity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_play_startup_continuity.py"
+            "$<TARGET_FILE:freej>" ${startup_barrier})
+        set_tests_properties(edit-play-startup-continuity PROPERTIES TIMEOUT 60)
         add_test(NAME edit-preparation-dummy-screen COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_preparation_dummy_screen.py"
             "$<TARGET_FILE:freej>" ${startup_barrier})
         set_tests_properties(edit-preparation-dummy-screen PROPERTIES TIMEOUT 100)
