@@ -22,21 +22,21 @@ var Picture = (function () {
             throw new Error("clock must be finite nonnegative seconds");
         return clock;
     }
-    function at(t) {
+    function keyTime(t) {
         if (!t || !Number.isSafeInteger(t.num) || t.num < 0 || !Number.isSafeInteger(t.den) || t.den < 1)
             throw new Error("key time requires nonnegative rational seconds");
-        return t.num / t.den;
+        return {num: BigInt(t.num), den: BigInt(t.den)};
     }
+    function distance(a, b) { return a.num * b.den - b.num * a.den; }
+    function approximate(t) { return Number(t.num) / Number(t.den); }
     function normalized(value) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1)
             throw new Error("progress must be a normalized number in [0,1]");
         return value;
     }
-    function ratio(time, begin, end, clock) {
-        if (!clock || typeof clock !== "object") return (time - at(begin)) / (at(end) - at(begin));
-        var tn = BigInt(clock.frame) * BigInt(clock.cadence.den), td = BigInt(clock.cadence.num);
-        var an = BigInt(begin.num), ad = BigInt(begin.den), bn = BigInt(end.num), bd = BigInt(end.den);
-        var n = (tn * ad - an * td) * bd, d = td * (bn * ad - an * bd);
+    function ratio(time, begin, end, frameTime) {
+        if (!frameTime) return (time - approximate(begin)) / (approximate(end) - approximate(begin));
+        var n = distance(frameTime, begin) * end.den, d = frameTime.den * distance(end, begin);
         function gcd(a, b) { return b ? gcd(b, a % b) : a; }
         var common = gcd(n < 0n ? -n : n, d);
         return Number(n / common) / Number(d / common);
@@ -49,30 +49,38 @@ var Picture = (function () {
         if (value.interpolation !== "hold" && (typeof value.value !== "number" ||
                 value.keys.some(function (key) { return typeof key.value !== "number"; })))
             throw new Error("only numeric controls permit interpolated keys");
-        var result = value.value, previous = null;
-        value.keys.forEach(function (key) {
-            var tick = at(key.at);
-            if (previous && tick <= at(previous.at)) throw new Error("keys must have strictly increasing times");
-            previous = key;
+        var previous = null;
+        var keys = value.keys.map(function (key) {
+            var tick = keyTime(key.at);
+            if (previous && distance(tick, previous) <= 0n) throw new Error("keys must have strictly increasing times");
+            previous = tick;
+            return {time: tick, value: key.value};
         });
+        var frameTime = clock && typeof clock === "object" ?
+            {num: BigInt(clock.frame) * BigInt(clock.cadence.den), den: BigInt(clock.cadence.num)} : null;
+        var result = value.value;
         previous = null;
-        for (var i = 0; i < value.keys.length; ++i) {
-            var key = value.keys[i], tick = at(key.at);
-            if (time < tick) {
+        for (var i = 0; i < keys.length; ++i) {
+            var key = keys[i];
+            if (frameTime ? distance(frameTime, key.time) < 0n : time < approximate(key.time)) {
                 if (!previous || value.interpolation === "hold") return result;
                 if (typeof result !== "number" || typeof key.value !== "number")
                     throw new Error("only numeric controls permit interpolated keys");
-                var p = ratio(time, previous.at, key.at, clock);
+                var p = ratio(time, previous, key.time, frameTime);
                 if (value.interpolation === "ease-in-out") p = p * p * (3 - 2 * p);
                 return result + (key.value - result) * p;
             }
-            result = key.value; previous = key;
+            result = key.value; previous = key.time;
         }
         return result;
     }
     function values(params, time, clock) {
         var out = {};
-        Object.keys(params).forEach(function (key) { out[key] = control(params[key], time, clock); });
+        Object.keys(params).forEach(function (key) {
+            // Construction has no caller clock. Validate callback values on the first sample.
+            if (clock !== undefined || typeof params[key] !== "function")
+                out[key] = control(params[key], time, clock);
+        });
         return out;
     }
     function savedControls(params) {
@@ -143,7 +151,9 @@ var Picture = (function () {
     }
     function transition(from, to, options) {
         var progress = options.progress, id = style(options.style || "dissolve");
-        var node = mix(id, [from, to], {p1: function (time, clock) { return normalized(control(progress, time, clock)); }});
+        var initial = typeof progress === "function" ? {} : {p1: normalized(control(progress, 0, 0))};
+        var node = mix(id, [from, to], initial);
+        node.set({p1: function (time, clock) { return normalized(control(progress, time, clock)); }});
         node.progress = function (value) { progress = value; return node; };
         return node;
     }

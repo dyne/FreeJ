@@ -26,7 +26,6 @@ int main(int argc,char **argv) {
     std::vector<uint32_t> first(32*16);
     std::memcpy(first.data(),screen->get_surface(),first.size()*4);
     if(!context.js->unload_show(show)) throw std::runtime_error("unload picture show");
-    std::memset(screen->get_surface(),0,first.size()*4);
     screen->blit_layers();
     auto *pixels=static_cast<uint32_t *>(screen->get_surface());
     for(size_t n=0;n<first.size();++n) if(pixels[n]) throw std::runtime_error("retired show retained picture output");
