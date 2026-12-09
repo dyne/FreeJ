@@ -358,6 +358,7 @@ const char *validation_hint(const Error &error) {
 }
 
 int cli(int argc,char **argv,int (*rehearse)(const std::string &)) {
+  const auto command_entry=std::chrono::steady_clock::now();
   const std::string_view verb=argc>=2 ? argv[1] : "";
   const int options_begin=verb=="schema" || verb=="capabilities" || argc==3 ? 2 : 3;
   const bool json_requested=argc>options_begin &&
@@ -446,7 +447,7 @@ Audio, captions, layouts and review
     }
     if (std::string(argv[1])=="create") return create_command(argc,argv);
     if (std::string(argv[1])=="append") return append_command(argc,argv);
-    if (std::string(argv[1])=="play") return play_command(argc,argv);
+    if (std::string(argv[1])=="play") return play_command(argc,argv,false,command_entry);
     if (std::string(argv[1])=="preview") {
       int screen_option=-1;
       // Input and option values may themselves be named --screen. Respect
@@ -481,7 +482,7 @@ Audio, captions, layouts and review
         for (int i=3;i<argc;++i) if (i!=screen_option) arguments.emplace_back(argv[i]);
         std::vector<char *> pointers;
         for (auto &arg:arguments) pointers.push_back(arg.data());
-        return play_command(int(pointers.size()),pointers.data(),true);
+        return play_command(int(pointers.size()),pointers.data(),true,command_entry);
       }
     }
     if (argc<3 || (argc==3 && json_requested)) invalid("/arguments","expected an input; see freej edit --help");
