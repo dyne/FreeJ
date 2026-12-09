@@ -430,3 +430,85 @@ SHA-256 and selected frame range. The moving ink has a transparent hole
 through which the footage shows. Standalone replay uses
 `vector.cueFrame("vector-overlay-v1.json", sha256, frame, 0)` on a 320×180
 VectorLayer. Change `exportPath` to a new filename to publish a revision.
+
+## Animate paths and styles
+
+Build geometry with `path()` and keep it across frames. Both layers expose
+`length()` in pixels, normalized `pointAt(p)` and `tangentAt(p)`, and pixel-distance
+`pointAtDistance(d)` and `tangentAtDistance(d)`. Tangents are unit vectors
+along the same measured segments used for stroke reveals. At an exact corner
+or contour break the tangent comes from the preceding segment. A path with
+only an anchor has a position and returns `null` for tangent queries.
+
+`path.trim(start, end[, phase])` returns a new path. Clamp the two endpoints
+to the normalized range `[0, 1]`, order them, then shift the window by
+`phase` turns of the measured path. A wrapped window joins at a single closed
+contour's seam and keeps distinct contours disconnected. Equal endpoints
+produce an empty path. A full window keeps the original path. This modifier
+uses the shared measured segments. For a Cairo command list, build the
+current path and call `trimStroke(start, end[, phase])` to paint and consume
+its measured window with the current stroke style.
+
+```javascript
+const route = layer.path().moveTo(30, 95)
+    .bezierCurveTo(85, 15, 205, 155, 285, 65);
+function paint(progress) {
+    const [x, y] = route.pointAt(progress);
+    const [dx, dy] = route.tangentAt(progress);
+    layer.draw(g => {
+        g.clear();
+        g.color(0x71d9e8ff);
+        g.lineWidth = 3;
+        g.lineCap = "round";
+        g.lineJoin = "round";
+        g.setLineDash([6, 3], -progress * 24);
+        g.stroke(route.trim(Math.max(0, progress - 0.25), progress));
+        g.setLineDash([]);
+        g.save();
+        g.translate(x, y);
+        g.rotate(Math.atan2(dy, dx));
+        g.moveTo(-8, -4);
+        g.lineTo(0, 0);
+        g.lineTo(-8, 4);
+        g.stroke();
+        g.restore();
+    });
+}
+```
+
+These VectorLayer drawing commands also work in saved `freej-vector-cue`
+frames.
+
+| Scope | Commands |
+| --- | --- |
+| Stroke | `setLineCap("round")`, `setLineJoin("round")`, `setMiterLimit(n)`, `setLineDash(lengths[, offset])`, and `setDashOffset(offset)` |
+| Transform | `save()`, `transform(a, b, c, d, x, y)`, and `restore()` compose nested affine transforms |
+| Clip and group | `clip()` consumes the current path under its fill rule. `beginGroup()` and `endGroup([opacity])` apply opacity to the composited group |
+| Alpha mask | Inside a group, `beginMask()`, paint the mask, then `endMask()`. To cut a hole, clear the mask to opaque white, build a path, and call `erase()` to clear the filled area |
+| Gradient | `beginLinearGradient(x0, y0, x1, y1)` or `beginRadialGradient(x0, y0, r0, x1, y1, r1)`, then two or more ordered `addGradientStop(position, packedColor)` calls and `useGradient()` |
+
+Load the authoring helpers with `include("lib/vector-motion.js")`. Sample
+the frame time with `VectorMotion.time(seconds, {start, duration, rate,
+offset, index, stagger, mode})`. Modes are `"clamp"`, `"repeat"`, and
+`"pingpong"`. Feed the result to `VectorMotion.ease(progress, style)`. Use
+`VectorMotion.spring(seconds, frequency, damping)` for a deterministic
+spring response, including overshoot. `Picture.valueAt` remains available
+for rational keyframe times.
+
+- `VectorMotion.morph(from, to, progress)` interpolates ordered path-command
+  lists with matching contour order, command type, and control count.
+- `VectorMotion.pivot(x, y, {angle, sx, sy, dx, dy})` makes an affine matrix.
+  Pass it to `g.transform(...matrix)` or to `VectorMotion.repeat(commands,
+  copies, matrix)` as the incremental step.
+- `VectorMotion.offset(path, distance[, steps])` makes a sampled normal-offset
+  contour from a single open path. `VectorMotion.ribbon(path, width[, steps])`
+  makes a fillable variable-width outline from a width number or callback.
+  Both produce ordinary path commands. Tight bends can produce overlapping
+  edges. Use the fill rule or a mask to resolve the visible coverage.
+  Reusable path union, intersection, and difference across arbitrary
+  contours remain geometry operations outside this authoring API.
+
+Bake helper results into each saved frame's command arrays. The cue reader
+evaluates those commands at the requested frame. Geometry, styles, group
+state, and trim modifiers stay separate, following the organization of the
+[Lottie shape model](https://lottie.github.io/lottie-spec/latest/specs/shapes/).

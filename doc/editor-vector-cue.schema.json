@@ -184,7 +184,23 @@
         {"type": "array", "prefixItems": [{"const": "circle_fill"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}, {"$ref": "#/$defs/rgba"}], "minItems": 4, "items": false},
         {"type": "array", "prefixItems": [{"const": "setFillRule"}, {"enum": ["nonzero", "evenodd", 0, 1]}], "minItems": 2, "items": false},
         {"type": "array", "prefixItems": [{"const": "setLineWidth"}, {"$ref": "#/$defs/radius"}], "minItems": 2, "items": false},
-        {"type": "array", "prefixItems": [{"const": "setLineCap"}, {"enum": ["butt", "round", "square", 0, 1, 2]}], "minItems": 2, "items": false}
+        {"type": "array", "prefixItems": [{"const": "setLineCap"}, {"enum": ["butt", "round", "square", 0, 1, 2]}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "trimStroke"}, {"type": "number", "minimum": -1000000000, "maximum": 1000000000}, {"type": "number", "minimum": -1000000000, "maximum": 1000000000}, {"type": "number", "minimum": -1000000000, "maximum": 1000000000}], "minItems": 3, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setLineJoin"}, {"enum": ["miter", "round", "bevel", 0, 1, 2]}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setMiterLimit"}, {"type": "number", "minimum": 1, "maximum": 1024}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setLineDash"}, {"type": "array", "items": {"$ref": "#/$defs/radius"}, "maxItems": 32}, {"type": "number", "minimum": -1000000000, "maximum": 1000000000}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "setDashOffset"}, {"type": "number", "minimum": -1000000000, "maximum": 1000000000}], "minItems": 2, "items": false},
+        {"type": "array", "prefixItems": [{"const": "transform"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 7, "items": false},
+        {"type": "array", "prefixItems": [{"const": "clip"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "beginGroup"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "beginMask"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "endMask"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "useGradient"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "erase"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "endGroup"}, {"type": "number", "minimum": 0, "maximum": 1}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "beginLinearGradient"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 5, "items": false},
+        {"type": "array", "prefixItems": [{"const": "beginRadialGradient"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}], "minItems": 7, "items": false},
+        {"type": "array", "prefixItems": [{"const": "addGradientStop"}, {"type": "number", "minimum": 0, "maximum": 1}, {"$ref": "#/$defs/rgba"}], "minItems": 3, "items": false}
       ]
     }
   }

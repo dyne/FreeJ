@@ -247,7 +247,9 @@ Use `VectorLayer.cueFrame(path, sha256, frame, layer)` to draw one frame
 on a matching canvas. The editor accepts both formats in the
 `geometry_cues` binding below and uses the same range, layout fit, and
 digest checks. The `freej-edit` drawing guide includes a runnable
-`vector-overlay.js` example that binds a transparent cue over footage.
+`vector-overlay.js` example that binds a transparent cue over footage. Saved vector
+frames can also use trim windows, dashes, nested affine transforms, clips,
+opacity groups, alpha masks, and gradients.
 
 ### Put a geometry cue over footage
 

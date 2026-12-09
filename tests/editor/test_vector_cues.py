@@ -77,7 +77,29 @@ def make_frames():
     return [
         marks(80, 0),
         marks(172, 0.15),
-        [["clear"]],
+        [["clear"], ["color", 0xffffffff], ["moveTo", 20, 10], ["lineTo", 90, 10], ["trimStroke", 0.5, 0.5]],
+        [
+            ["clear"], ["color", 0xffffffff], ["setLineWidth", 2], ["setLineJoin", "bevel"],
+            ["setMiterLimit", 3], ["moveTo", 10, 30], ["lineTo", 100, 30],
+            ["trimStroke", 0.2, 0.6, 0.1],
+            ["setLineDash", [6, 6], 0], ["setDashOffset", 2],
+            ["moveTo", 10, 40], ["lineTo", 100, 40], ["stroke"],
+            ["save"], ["rect", 120, 20, 32, 30], ["clip"], ["beginGroup"],
+            ["color", 0xff4040ff], ["fillRect", 110, 30, 35, 10], ["fillRect", 130, 30, 30, 10],
+            ["endGroup", 0.5], ["restore"],
+            ["beginGroup"], ["transform", 1, 0, 0, 1, 2, 0],
+            ["beginLinearGradient", 190, 60, 270, 60],
+            ["addGradientStop", 0, 0xff0000ff], ["addGradientStop", 1, 0x0000ffff],
+            ["useGradient"], ["fillRect", 190, 50, 80, 20],
+            ["beginMask"], ["color", 0xffffff80], ["fillRect", 200, 50, 60, 20],
+            ["endMask"], ["endGroup"],
+            ["beginRadialGradient", 240, 100, 0, 240, 100, 20],
+            ["addGradientStop", 0, 0xffffffff], ["addGradientStop", 1, 0xffffff00],
+            ["useGradient"], ["fillRect", 220, 80, 40, 40],
+            ["beginGroup"], ["color", 0xf0f0f0ff], ["fillRect", 30, 95, 60, 30],
+            ["beginMask"], ["clear", 0xffffffff], ["rect", 50, 100, 20, 20], ["erase"],
+            ["endMask"], ["endGroup"],
+        ],
     ]
 
 
@@ -94,6 +116,14 @@ def exercise(cli, script_test, driver, example, root):
     assert at(live[0], 80, 70) == PLATE, "footage must show through the compound Bézier hole"
     assert at(live[0], 80, 50) != PLATE and at(live[0], 175, 70) == PLATE
     assert at(live[1], 80, 50) == PLATE and live[2] == PLATE * (WIDTH * HEIGHT)
+    motion = live[3]
+    assert at(motion, 41, 29) != PLATE and at(motion, 35, 29) == at(motion, 75, 29) == PLATE
+    assert at(motion, 11, 39) != PLATE and at(motion, 15, 39) == PLATE
+    assert at(motion, 119, 35) == PLATE and at(motion, 124, 35) == at(motion, 134, 35) != PLATE
+    assert at(motion, 196, 60) == PLATE and at(motion, 267, 60) == PLATE
+    assert at(motion, 206, 60)[0] > at(motion, 256, 60)[0]
+    assert at(motion, 240, 100)[0] > at(motion, 250, 100)[0] > PLATE[0]
+    assert at(motion, 45, 110) != PLATE and at(motion, 55, 110) == PLATE
     winding = copy.deepcopy(frames[0])
     next(command for command in winding if command[0] == "setFillRule")[1] = "nonzero"
     assert at(sample(script_test, root, "winding", play(winding)), 80, 70) != PLATE
@@ -147,6 +177,10 @@ try {
         [["clear"], ["setFillRule", "unknown"]],
         [["clear"], ["scale", 0, 1]],
         [["clear"], ["quadraticCurveTo", 1, 2]],
+        [["clear"], ["setLineDash", [0, 0]]],
+        [["clear"], ["beginMask"], ["endMask"]],
+        [["clear"], ["beginGroup"], ["save"], ["endGroup"], ["restore"]],
+        [["clear"], ["beginLinearGradient", 0, 0, 5, 5], ["addGradientStop", 0, 0], ["useGradient"]],
     )):
         bad = copy.deepcopy(cue)
         bad["frames"][0]["layers"][0] = invalid
@@ -179,7 +213,7 @@ try {{
     save(project, doc)
     observed = root / "seeks"
     observed.mkdir()
-    order = [2, 0, 1, 0, 2]
+    order = [2, 3, 0, 1, 3, 0, 2]
     subprocess.run([driver, project, "Landscape", observed], cwd=root, input=" ".join(map(str, order)),
                    text=True, check=True, timeout=25)
     for i, target in enumerate(order):
@@ -226,7 +260,7 @@ try {{
     save(project, doc)
     output = root / "legacy.mkv"
     command(cli, root, "render", project, "-o", output)
-    assert decoded(output) == bytes((0x40, 0x60, 0x80)) * (WIDTH * HEIGHT) + live[2] * 2
+    assert decoded(output) == bytes((0x40, 0x60, 0x80)) * (WIDTH * HEIGHT) + live[2] * (len(frames) - 1)
 
     env = dict(os.environ, HOME=str(root), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     result = subprocess.run([cli, "-s", "320x180", "-j", example], cwd=root, env=env,
@@ -240,7 +274,7 @@ try {{
     doc["geometry_cues"] = [example_binding]
     save(project, doc)
     command(cli, root, "validate", project)
-    print("PASS atomic redraw, rollback, compound curved hole, alpha over footage, live/seek/preview/render parity, rejected cues and legacy replay")
+    print("PASS atomic redraw, rollback, compound curved hole, alpha over footage, live/seek/preview/render parity, rejected cues, gradients, trim, dash, groups, masks, and legacy replay")
 
 
 if __name__ == "__main__":

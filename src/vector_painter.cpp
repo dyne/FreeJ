@@ -1,6 +1,7 @@
 #include "vector_painter.h"
 #ifdef WITH_CAIRO
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -31,6 +32,22 @@ constexpr VectorOpSpec operations[] = {
   {VectorOp::line_cap, "setLineCap", 1, 1},
   {VectorOp::push_color, "push_color", 0, 0},
   {VectorOp::pop_color, "pop_color", 0, 0},
+  {VectorOp::trim_stroke, "trimStroke", 2, 3},
+  {VectorOp::line_join, "setLineJoin", 1, 1},
+  {VectorOp::miter_limit, "setMiterLimit", 1, 1},
+  {VectorOp::line_dash, "setLineDash", 1, 2},
+  {VectorOp::dash_offset, "setDashOffset", 1, 1},
+  {VectorOp::transform, "transform", 6, 6},
+  {VectorOp::clip, "clip", 0, 0},
+  {VectorOp::begin_group, "beginGroup", 0, 0},
+  {VectorOp::end_group, "endGroup", 0, 1},
+  {VectorOp::begin_mask, "beginMask", 0, 0},
+  {VectorOp::end_mask, "endMask", 0, 0},
+  {VectorOp::linear_gradient, "beginLinearGradient", 4, 4},
+  {VectorOp::radial_gradient, "beginRadialGradient", 6, 6},
+  {VectorOp::gradient_stop, "addGradientStop", 2, 2},
+  {VectorOp::use_gradient, "useGradient", 0, 0},
+  {VectorOp::erase, "erase", 0, 0},
 };
 
 bool in_range(double value, double minimum, double maximum) {
@@ -108,6 +125,10 @@ std::optional<double> vector_style_value(VectorOp op, std::string_view name) {
     if (name == "butt") return CAIRO_LINE_CAP_BUTT;
     if (name == "round") return CAIRO_LINE_CAP_ROUND;
     if (name == "square") return CAIRO_LINE_CAP_SQUARE;
+  } else if (op == VectorOp::line_join) {
+    if (name == "miter") return CAIRO_LINE_JOIN_MITER;
+    if (name == "round") return CAIRO_LINE_JOIN_ROUND;
+    if (name == "bevel") return CAIRO_LINE_JOIN_BEVEL;
   }
   return {};
 }
@@ -128,6 +149,13 @@ VectorPainter::VectorPainter(cairo_surface_t *surface, cairo_t *style)
   cairo_set_fill_rule(cr, cairo_get_fill_rule(style));
   cairo_set_antialias(cr, cairo_get_antialias(style));
   cairo_set_operator(cr, cairo_get_operator(style));
+  const auto count = cairo_get_dash_count(style);
+  if (count) {
+    std::vector<double> dash(count);
+    double offset = 0;
+    cairo_get_dash(style, dash.data(), &offset);
+    cairo_set_dash(cr, dash.data(), count, offset);
+  }
 }
 
 bool VectorPainter::ok() const {
@@ -149,6 +177,92 @@ bool VectorPainter::stroke_path(const GeoPath &path, double progress, GeoPath::P
 }
 
 
+bool VectorPainter::trim_stroke(double start, double end, double phase) {
+  if (!std::isfinite(start) || !std::isfinite(end) || !std::isfinite(phase))
+    return false;
+  auto *cr = context();
+  start = std::clamp(start, 0.0, 1.0);
+  end = std::clamp(end, 0.0, 1.0);
+  if (start == end) {
+    cairo_new_path(cr);
+    return ok();
+  }
+  if (std::abs(start - end) == 1) {
+    cairo_stroke(cr);
+    return ok();
+  }
+  const std::unique_ptr<cairo_path_t, decltype(&cairo_path_destroy)> cairo_path(cairo_copy_path(cr), cairo_path_destroy);
+  if (cairo_path->status != CAIRO_STATUS_SUCCESS || cairo_path->num_data > 4 * int(GeoPath::max_segments))
+    return false;
+  GeoPath measured;
+  const auto point = [&](int i) {
+    const auto &p = cairo_path->data[i].point;
+    return GeoPath::Point{p.x, p.y};
+  };
+  const auto valid = [](GeoPath::Point p) {
+    return in_range(p.x, GeoPath::min_coordinate, GeoPath::max_coordinate) &&
+           in_range(p.y, GeoPath::min_coordinate, GeoPath::max_coordinate);
+  };
+  for (int i = 0; i < cairo_path->num_data; i += cairo_path->data[i].header.length) {
+    const auto &part = cairo_path->data[i].header;
+    for (int n = 1; n < part.length; ++n)
+      if (!valid(point(i + n))) return false;
+    switch (part.type) {
+      case CAIRO_PATH_MOVE_TO: measured.move_to(point(i + 1)); break;
+      case CAIRO_PATH_LINE_TO:
+        if (!measured.line_to(point(i + 1))) return false;
+        break;
+      case CAIRO_PATH_CURVE_TO:
+        if (!measured.cubic_to(point(i + 1), point(i + 2), point(i + 3))) return false;
+        break;
+      case CAIRO_PATH_CLOSE_PATH:
+        if (!measured.close()) return false;
+        break;
+    }
+  }
+  if (!charge(measured.segments().size())) return false;
+  const auto trimmed = measured.trim(start, end, phase);
+  if (!trimmed) return false;
+  cairo_new_path(cr);
+  return vector_stroke_path(cr, *trimmed, 1, {}, {});
+}
+
+bool VectorPainter::begin_group(bool mask) {
+  if (group_count_ == groups_.size() ||
+      (mask && (!group_count_ || groups_[group_count_ - 1].mask)))
+    return false;
+  groups_[group_count_++] = {depth_, mask};
+  cairo_push_group_with_content(context(), mask ? CAIRO_CONTENT_ALPHA : CAIRO_CONTENT_COLOR_ALPHA);
+  return ok();
+}
+
+bool VectorPainter::end_group(bool mask, double opacity) {
+  if (!group_count_ || groups_[group_count_ - 1].mask != mask ||
+      groups_[group_count_ - 1].depth != depth_ || !in_range(opacity, 0, 1))
+    return false;
+  auto *cr = context();
+  const std::unique_ptr<cairo_pattern_t, decltype(&cairo_pattern_destroy)> group(cairo_pop_group(cr), cairo_pattern_destroy);
+  --group_count_;
+  if (cairo_pattern_status(group.get()) != CAIRO_STATUS_SUCCESS) return false;
+  cairo_save(cr);
+  cairo_set_source(cr, group.get());
+  cairo_set_operator(cr, mask ? CAIRO_OPERATOR_DEST_IN : CAIRO_OPERATOR_OVER);
+  cairo_paint_with_alpha(cr, opacity);
+  cairo_restore(cr);
+  return ok();
+}
+
+bool VectorPainter::gradient_stop(double position, double rgba) {
+  if (!gradient_ || stops_ == 32 || !in_range(position, last_stop_, 1) || !packed(rgba))
+    return false;
+  const auto ink = static_cast<uint32_t>(rgba);
+  const auto channel = [ink](unsigned shift) { return ((ink >> shift) & 255) / 255.0; };
+  cairo_pattern_add_color_stop_rgba(gradient_.get(), position, channel(24), channel(16), channel(8), channel(0));
+  last_stop_ = position;
+  ++stops_;
+  return cairo_pattern_status(gradient_.get()) == CAIRO_STATUS_SUCCESS;
+}
+
 bool VectorPainter::apply(const VectorCommand &command) {
   auto *cr = context();
   const auto &a = command.args;
@@ -161,7 +275,8 @@ bool VectorPainter::apply(const VectorCommand &command) {
   switch (command.op) {
     case VectorOp::move: case VectorOp::line: case VectorOp::quadratic: case VectorOp::cubic:
     case VectorOp::rect: case VectorOp::arc: case VectorOp::fill_rect: case VectorOp::circle_fill:
-    case VectorOp::translate: case VectorOp::scale: case VectorOp::rotate:
+    case VectorOp::translate: case VectorOp::scale: case VectorOp::rotate: case VectorOp::transform:
+    case VectorOp::linear_gradient: case VectorOp::radial_gradient:
       for (unsigned i = 0; i < coordinate_count; ++i)
         if (!in_range(a[i], GeoPath::min_coordinate, GeoPath::max_coordinate)) return false;
       break;
@@ -177,7 +292,7 @@ bool VectorPainter::apply(const VectorCommand &command) {
     case VectorOp::fill_rect: case VectorOp::circle_fill:
       if (!charge(path_work_ + 1)) return false;
       break;
-    case VectorOp::fill: case VectorOp::stroke: case VectorOp::begin_path:
+    case VectorOp::fill: case VectorOp::stroke: case VectorOp::begin_path: case VectorOp::clip: case VectorOp::trim_stroke: case VectorOp::erase:
       if (!charge(path_work_)) return false;
       path_work_ = 0;
       break;
@@ -232,7 +347,7 @@ bool VectorPainter::apply(const VectorCommand &command) {
       if (depth_ == 64) return false;
       ++depth_; cairo_save(cr); break;
     case VectorOp::restore:
-      if (!depth_) return false;
+      if (!depth_ || (group_count_ && depth_ == groups_[group_count_ - 1].depth)) return false;
       --depth_; cairo_restore(cr); break;
     case VectorOp::fill_rule:
       if (a[0] != double(CAIRO_FILL_RULE_WINDING) && a[0] != double(CAIRO_FILL_RULE_EVEN_ODD)) return false;
@@ -250,8 +365,67 @@ bool VectorPainter::apply(const VectorCommand &command) {
       if (!saved_ink_) return false;
       cairo_set_source(cr, saved_ink_.get());
       saved_ink_.reset(); break;
+    case VectorOp::trim_stroke: return trim_stroke(a[0], a[1], a[2]);
+    case VectorOp::line_join:
+      if (!in_range(a[0], 0, 2) || std::trunc(a[0]) != a[0]) return false;
+      cairo_set_line_join(cr, static_cast<cairo_line_join_t>(a[0])); break;
+    case VectorOp::miter_limit:
+      if (!in_range(a[0], 1, 1024)) return false;
+      cairo_set_miter_limit(cr, a[0]); break;
+    case VectorOp::line_dash: {
+      if (!in_range(a[1], -1e9, 1e9) || command.dashes.size() > 32) return false;
+      bool positive = false;
+      for (double dash : command.dashes) {
+        if (!in_range(dash, 0, 32767)) return false;
+        positive |= dash > 0;
+      }
+      if (!positive && !command.dashes.empty()) return false;
+      cairo_set_dash(cr, command.dashes.data(), command.dashes.size(), a[1]);
+      break;
+    }
+    case VectorOp::dash_offset: {
+      if (!in_range(a[0], -1e9, 1e9)) return false;
+      const auto count = cairo_get_dash_count(cr);
+      std::vector<double> dash(count);
+      cairo_get_dash(cr, dash.data(), nullptr);
+      if (count) cairo_set_dash(cr, dash.data(), count, a[0]);
+      break;
+    }
+    case VectorOp::transform: {
+      cairo_matrix_t matrix;
+      cairo_matrix_init(&matrix, a[0], a[1], a[2], a[3], a[4], a[5]);
+      cairo_transform(cr, &matrix);
+      return ok() && valid_matrix(cr);
+    }
+    case VectorOp::clip: cairo_clip(cr); break;
+    case VectorOp::begin_group: return begin_group(false);
+    case VectorOp::end_group: return end_group(false, count ? a[0] : 1);
+    case VectorOp::begin_mask: return begin_group(true);
+    case VectorOp::end_mask: return end_group(true, 1);
+    case VectorOp::linear_gradient:
+      if (gradient_ || (a[0] == a[2] && a[1] == a[3])) return false;
+      gradient_.reset(cairo_pattern_create_linear(a[0], a[1], a[2], a[3])); break;
+    case VectorOp::radial_gradient:
+      if (gradient_ || a[2] < 0 || a[5] < 0 || (a[0] == a[3] && a[1] == a[4] && a[2] == a[5]))
+        return false;
+      gradient_.reset(cairo_pattern_create_radial(a[0], a[1], a[2], a[3], a[4], a[5])); break;
+    case VectorOp::gradient_stop: return gradient_stop(a[0], a[1]);
+    case VectorOp::use_gradient:
+      if (!gradient_ || stops_ < 2) return false;
+      cairo_pattern_set_extend(gradient_.get(), CAIRO_EXTEND_PAD);
+      cairo_set_source(cr, gradient_.get());
+      gradient_.reset();
+      stops_ = 0;
+      last_stop_ = 0;
+      break;
+    case VectorOp::erase:
+      cairo_save(cr);
+      cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+      cairo_fill(cr);
+      cairo_restore(cr);
+      break;
   }
-  return ok();
+  return ok() && (!gradient_ || cairo_pattern_status(gradient_.get()) == CAIRO_STATUS_SUCCESS);
 }
 
 bool vector_stroke_path(cairo_t *cr, const GeoPath &path, double progress, GeoPath::Point offset,
