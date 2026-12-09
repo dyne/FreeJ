@@ -441,6 +441,7 @@ struct Devices {
     else if (approval) draw_approval(w,area);
     else if (!review_status.empty()) draw_review_status(w,picture_bottom);
     check(SDL_RenderPresent(r),"present composite");
+    if (auto *profile=PlayProfile::active) profile->presented();
   }
 };
 
@@ -449,14 +450,12 @@ public:
   Player(Project p,Devices &devices,std::size_t layout,std::optional<std::int64_t> stop,bool timings)
     :p_(std::make_unique<Project>(std::move(p))),devices_(devices),mix_(std::make_unique<AudioWindow>(*p_)),layout_(layout),clock_(picture_clock(*p_,layout_)),stop_(stop),timings_(timings) {}
 
-  void run(std::int64_t start,Clock::time_point opened,Clock::time_point loaded) {
-    auto ready=Clock::now();
-    locate(start,false);
-    if (timings_) {
-      auto shown=Clock::now();
-      std::cerr<<"first_picture_ms="<<ms(opened,shown)<<" load_project_ms="<<ms(opened,loaded)
-               <<" setup_ms="<<ms(loaded,ready)<<" first_tick_and_present_ms="<<ms(ready,shown)<<'\n';
+  void run(std::int64_t start,Clock::time_point loaded) {
+    if (auto *profile=PlayProfile::active) {
+      profile->loaded=loaded;
+      profile->ready=Clock::now();
     }
+    locate(start,false);
     for (;;) {
       SDL_Event event;
       if (SDL_WaitEventTimeout(&event,paused_ ? 100 : 2)) {
@@ -534,6 +533,10 @@ public:
 private:
   void reload() {
     const auto began=Clock::now();
+    if (auto *profile=PlayProfile::active) {
+      profile->reload_requested=began;
+      profile->reload_before=profile->work();
+    }
     bool committed=false;
     try {
       // Suspend consumption without discarding the old queue. Validation may
@@ -610,6 +613,7 @@ private:
         submitted_=end;
         if (end==limit) check(SDL_FlushAudioStream(devices_.audio.get()),"flush reload PCM");
       }
+      if (auto *profile=PlayProfile::active) profile->reload_pending=true;
       display();
       anchored_=Clock::now();
       if (!paused_ && devices_.audio) check(SDL_ResumeAudioStreamDevice(devices_.audio.get()),"resume reload audio");
@@ -791,7 +795,14 @@ private:
     ended_=false;
     if (stop_ && frame==*stop_) { pause=true; stop_.reset(); }
     paused_=pause;
+    const auto began=Clock::now();
+    const auto *profile=PlayProfile::active;
+    const auto pictures=profile ? profile->picture_ms : 0.;
     current_=clock_->evaluate(p_->request(frame,++epoch_));
+    if (auto *active=PlayProfile::active; active && !active->presented_once) {
+      active->first_decode_ms=active->picture_ms-pictures;
+      active->first_evaluate_ms=ms(began,Clock::now());
+    }
     origin_=current_->request.first_sample;
     submitted_=origin_;
     if (!paused_) queue_audio(origin_);
@@ -871,8 +882,7 @@ private:
 };
 }
 
-int play_command(int argc,char **argv,bool screen_preview) {
-  auto opened=Clock::now();
+int play_command(int argc,char **argv,bool screen_preview,Clock::time_point entered) {
   if (argc<3) throw Error("invalid_request","/project","play requires a saved sequence");
   std::optional<Rational> start,stop;
   std::optional<std::string> layout_id,note_id,proposal;
@@ -906,7 +916,7 @@ int play_command(int argc,char **argv,bool screen_preview) {
     throw Error("invalid_request","/arguments","proposal playback cannot return to saved review notes");
   if ((note_id && (start || stop)) || (frame_override && !note_id))
     throw Error("invalid_request","/arguments","--note supplies a paused start and --frame requires --note");
-  PlayProfile profile(timings);
+  PlayProfile profile(timings,entered);
   auto p=[&] {
     PlayTimer timer(timings ? &profile.load_ms : nullptr);
     if (proposal) {
@@ -953,15 +963,20 @@ int play_command(int argc,char **argv,bool screen_preview) {
       pause=frame(*stop);
     }
   }
+  PlayTimer device_timer(timings ? &profile.device_open_ms : nullptr);
   auto flags=SDL_INIT_VIDEO|(p.audio_channels ? SDL_INIT_AUDIO : 0u);
   check(SDL_InitSubSystem(flags),"initialize preview devices");
   struct Quit { SDL_InitFlags flags; ~Quit(){SDL_QuitSubSystem(flags);} } quit{flags};
+  if (timings) std::fprintf(stderr,"play_device video_driver=%s audio_driver=%s\n",
+      SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
+      SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
   Devices devices(p,p.layouts[selected],proposal.has_value());
+  device_timer.finish();
   if (returned) {
     devices.note_font.emplace(p.layouts[selected]);
     devices.returned_note=std::move(returned);
   }
-  Player(std::move(p),devices,selected,pause,timings).run(begin,opened,loaded);
+  Player(std::move(p),devices,selected,pause,timings).run(begin,loaded);
   return 0;
 }
 }

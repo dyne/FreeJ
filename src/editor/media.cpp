@@ -53,6 +53,8 @@ using Scaler=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
   throw Error("media_error",field,std::string(operation)+": "+text);
 }
 Input open(const std::filesystem::path &path,const std::function<bool()> *cancelled=nullptr) {
+  auto *profile=PlayProfile::active;
+  PlayTimer timer(profile ? &profile->probe_ms : nullptr);
   std::error_code ec;
   if (!std::filesystem::is_regular_file(path,ec))
     throw Error("invalid_request","/file","expected a readable local regular file");
