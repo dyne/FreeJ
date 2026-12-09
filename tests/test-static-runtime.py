@@ -47,6 +47,7 @@ def verify(archive, stage, build, evidence):
     docs=stage/'share/doc/freej'
     parity=[]
     for source_dir,destination in [('frei0r/licenses','licenses'),('clay','licenses/clay'),
+                                  ('mini-yaml','licenses/mini-yaml'),
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
                                   ('editor/transitions','examples/transitions'),('editor/demo','examples/interview'),

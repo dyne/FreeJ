@@ -11,7 +11,7 @@ helpers from `../lib` in both layouts.
 `A.mov` and `B.mov` are 30 original solid-color frames at 25 fps, 32×16.
 `A.png`, `B.png` and `foreground.png` are original RGBA cards. `join.json`
 selects 15 frames of each with real source handles and a five-frame wipe.
-`join.yaml` describes the same timeline for the optional YAML importer.
+`join.yaml` describes the same timeline and opens directly in `freej edit`.
 `filter-a.json` inverts A before mixing; `filter-output.json` inverts the
 finished track. `unknown-plugin.json` intentionally fails validation.
 

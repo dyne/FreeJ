@@ -2,6 +2,7 @@
 # Exercise publishing and recovery against a disposable repository and a stub gh.
 set -euo pipefail
 scripts=$(realpath "$(dirname "$0")/../.github/scripts")
+repo=$(realpath "$scripts/../..")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cd "$work"
@@ -27,6 +28,8 @@ cp "$scripts/../../doc/"{editing-guide,scripting-picture,scripting-recipes}.md "
 printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej-edit"
 mkdir -p "$docs/skills/freej-edit/"{scripts,references}
+mkdir -p "$docs/mini-yaml"
+cp "$repo/lib/mini-yaml/LICENSE" "$docs/mini-yaml/"
 cp "$skill/SKILL.md" "$docs/skills/freej-edit/"
 cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$skill"/scripts/*.json "$docs/skills/freej-edit/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej-edit/references/"
@@ -69,7 +72,6 @@ freej/.agents/skills/freej-edit/scripts/freej_edit.py
 freej/.agents/skills/freej-edit/scripts/frei0r-use-tags.json
 freej/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py
 freej/.agents/skills/freej-edit/scripts/hatch-study.js
-freej/.agents/skills/freej-edit/scripts/import_yaml.py
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
 freej/VERSION
 freej/bin/freej
@@ -104,6 +106,7 @@ freej/examples/transitions/unknown-plugin.json
 freej/licenses/COPYING
 freej/licenses/clay/LICENSE.md
 freej/licenses/frei0r/COPYING
+freej/licenses/mini-yaml/LICENSE
 freej/licenses/spidermonkey/LICENSE
 freej/provenance/frei0r/manifest.json
 freej/provenance/frei0r/omissions.json

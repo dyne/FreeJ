@@ -1,14 +1,13 @@
-"""Check the editing CLI for people and the optional YAML import tool."""
+"""Check the editing CLI for people and native YAML projects."""
 import argparse
 import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 
-def check(cli, samples, importer):
+def check(cli, samples):
     with tempfile.TemporaryDirectory(prefix="FreeJ authoring ") as directory:
         work = Path(directory)
         for name in ("A.mov", "B.mov", "join.json", "join.yaml", "unknown-plugin.json"):
@@ -23,7 +22,7 @@ def check(cli, samples, importer):
         headings = ("Create and change a project", "Inspect a project or source",
                     "Preview an edit", "Export and check a delivery")
         positions = [help_text.index(heading) for heading in headings]
-        assert positions == sorted(positions) and "import_yaml.py" in help_text
+        assert positions == sorted(positions) and "YAML (.yaml or .yml)" in help_text
 
         plain = run(cli, "edit", "validate", "join.json", "--preset", "reference")
         assert plain.stdout == 'Valid project "two-shot-wipe" (revision 1) for the reference preset.\n'
@@ -43,49 +42,69 @@ def check(cli, samples, importer):
             cli, "edit", "validate", "broken.json", expected=2).stderr
         print("PASS grouped help, text validation and existing JSON diagnostics")
 
-        def convert(source, output, expected=0):
-            return run(sys.executable, "-B", importer, source, "-o", output, "--freej", cli, expected=expected)
-
-        output = work / "imported edit.json"
-        convert("join.yaml", output.name)
-        assert json.loads(output.read_text()) == original
-        converted_report = json.loads(run(cli, "edit", "validate", output.name, "--json").stdout)
-        assert converted_report["project"] == original
-        before = output.read_bytes()
-        assert "already exists" in convert("join.yaml", output.name, expected=1).stderr
-        assert output.read_bytes() == before
-        (work / "other").mkdir()
-        assert "beside the YAML project" in convert("join.yaml", "other/edit.json", expected=1).stderr
-        assert not (work / "other/edit.json").exists()
-
         yaml = (work / "join.yaml").read_text()
-        (work / "new id.yaml").write_text(yaml.replace("id: two-shot-wipe", "id: on"))
-        convert("new id.yaml", "new id.json")
-        assert json.loads((work / "new id.json").read_text())["id"] == "on"
+        yaml_report = json.loads(run(cli, "edit", "validate", "join.yaml", "--json").stdout)
+        assert yaml_report["project"] == original
+        details = json.loads(run(cli, "edit", "explain", "join.yaml", "--frame", "15", "--json").stdout)
+        assert details["mixers"][0]["progress_value"] == 0.5
+        run(cli, "edit", "render", "join.yaml", "-o", "yaml-edit.mkv", "--json")
+        verified = json.loads(run(cli, "edit", "verify", "join.yaml", "yaml-edit.mkv",
+                                  "--target", "technical", "--json").stdout)
+        assert verified["video"]["decoded_frames"] == 30
+        assert (work / "join.yaml").read_text() == yaml
+
+        alternate = work / "handwritten.yml"
+        alternate.write_text(yaml.replace("id: two-shot-wipe", """id: 'été #1: FreeJ''s wipe'"""))
+        report = json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)
+        assert report["project"]["id"] == "été #1: FreeJ's wipe"
+        alternate.write_text(yaml.replace("id: two-shot-wipe", 'id: "123" # keep this as text'))
+        report = json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)
+        assert report["project"]["id"] == "123"
+        alternate.write_text(yaml.replace("id: two-shot-wipe", "id: on"))
+        assert json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)["project"]["id"] == "on"
+        print("PASS native YAML agrees with JSON through validation, timeline resolution and delivery")
+
+        patch_file = work / "turn.json"
+        transition = original["transitions"][0] | {"plugin": "builtin:sleid0r_wipe-right"}
+        patch_file.write_text(json.dumps({
+            "format": "freej-edit-patch", "version": 1, "expected_revision": 1,
+            "operations": [{"op": "update_transition", "id": "wipe", "value": transition}],
+        }))
+        patched = json.loads(run(cli, "edit", "patch", alternate.name, "--patch", patch_file.name, "--json").stdout)
+        assert patched["applied"] and patched["revision"] == 2
+        assert not alternate.read_text().startswith("{")
+        assert json.loads(run(cli, "edit", "validate", alternate.name, "--json").stdout)["project"] == patched["project"]
+        created = json.loads(run(cli, "edit", "create", "new.yaml", "--video", "A.mov",
+                                   "--frames", "5:20", "--fps", "25", "--size", "32", "16", "--json").stdout)
+        assert not (work / "new.yaml").read_text().startswith("{")
+        assert json.loads(run(cli, "edit", "validate", "new.yaml", "--json").stdout)["project"] == created["project"]
+        print("PASS native create and patch write reusable YAML projects")
+
         failures = [
-            ("format: one\nformat: two\n", "Duplicate key"),
-            ("format: &name freej-edit\n", "anchors, aliases and tags"),
-            ("format: !!str freej-edit\n", "anchors, aliases and tags"),
-            ("format: one\n---\nformat: two\n", "single document"),
-            ("value: " + "[" * 65 + "null" + "]" * 65, "nesting exceeds"),
-            (yaml.replace("path: A.mov", "path: missing.mov"), "missing"),
-            (yaml.replace("sleid0r_wipe-left", "missing-effect"), "unavailable_effect /transitions/0/plugin"),
+            (yaml + "format: other\n", "invalid_yaml", "Duplicate key"),
+            (yaml + '"format": other\n', "invalid_yaml", "Duplicate key"),
+            (yaml.replace("format: freej-edit", "format: &name freej-edit"), "invalid_yaml", "anchors, aliases and tags"),
+            (yaml.replace("format: freej-edit", "format: *name"), "invalid_yaml", "anchors, aliases and tags"),
+            (yaml.replace("format: freej-edit", "format: !!str freej-edit"), "invalid_yaml", "anchors, aliases and tags"),
+            (yaml + "---\nformat: other\n", "invalid_yaml", "single YAML document"),
+            (yaml + "...\nformat: other\n", "invalid_yaml", "single YAML document"),
+            ("".join("  " * depth + "nested:\n" for depth in range(65)) + "  " * 65 + "null\n",
+             "invalid_yaml", "nesting exceeds"),
+            (yaml.replace("sleid0r_wipe-left", "missing-effect"), "unavailable_effect", "stable plugin ID"),
         ]
-        for content, diagnostic in failures:
+        for content, code, diagnostic in failures:
             (work / "invalid.yaml").write_text(content)
-            result = convert("invalid.yaml", "invalid.json", expected=1)
-            assert diagnostic in result.stderr, result.stderr
-            assert not (work / "invalid.json").exists()
-            assert not list(work.glob(".freej-yaml-*"))
-        print("PASS YAML parity, literal string, no overwrite and rejected inputs")
+            result = run(cli, "edit", "validate", "invalid.yaml", "--json", expected=2)
+            error = json.loads(result.stdout)["error"]
+            assert error["code"] == code and diagnostic in error["message"], error
+        print("PASS native YAML rejects ambiguous documents and invalid projects")
 
 
 if __name__ == "__main__":
     repo = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("freej", type=Path)
-    parser.add_argument("--runtime", type=Path, help="use the examples and importer from an extracted archive")
+    parser.add_argument("--runtime", type=Path, help="use the examples from an extracted archive")
     args = parser.parse_args()
     samples = args.runtime / "examples/transitions" if args.runtime else repo / "doc/editor-demo/transitions"
-    importer = (args.runtime or repo) / ".agents/skills/freej-edit/scripts/import_yaml.py"
-    check(args.freej.resolve(), samples, importer.resolve())
+    check(args.freej.resolve(), samples)

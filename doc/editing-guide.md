@@ -112,18 +112,18 @@ For field names and types, use the JSON Schema in `doc/editor-sequence.schema.js
 
 ## Write the same timeline in YAML
 
-Open `join.yaml` beside `join.json`. It describes the same timeline and leaves room for comments about the edit. The importer takes one YAML document with text keys and ordinary values. Use `true`, `false` and `null` for those values, and quote strings that look like numbers or booleans. Write out any values you would otherwise share with YAML anchors or aliases.
-
-The importer needs Python 3 and PyYAML. On Debian or Ubuntu, the package is `python3-yaml`. You can also install PyYAML in a Python virtual environment. From the extracted release's `examples/transitions` directory, run the following command.
+Open `join.yaml` beside `join.json`. It describes the same cut, with comments you can leave beside the fields you change. Use the same FreeJ commands and pass the YAML filename.
 
 ```sh
-python3 ../../.agents/skills/freej-edit/scripts/import_yaml.py join.yaml -o from-yaml.json --freej "$FREEJ"
-"$FREEJ" edit play from-yaml.json
+"$FREEJ" edit validate join.yaml
+"$FREEJ" edit preview join.yaml --around shot-b --context-frames 5 -o yaml-review --json
 ```
 
-In the Git checkout, use `../../../.agents/skills/freej-edit/scripts/import_yaml.py` from `doc/editor-demo/transitions`. A native CMake installation puts the importer under `share/doc/freej/skills/freej-edit/scripts/`.
+Open `yaml-review/preview.mkv`. It shows the original wipe. Try changing the plugin in a copy of `join.yaml`, then validate and preview that copy.
 
-The importer checks your project with FreeJ before saving. Choose a new JSON filename beside the YAML file so both use the same media paths. Keep editing the YAML and import it to a new filename whenever you want to audition another version. FreeJ's editor reads and works on the imported JSON.
+Use a `.yaml` or `.yml` extension and indent maps and lists as shown in the example. Write empty maps and lists as `{}` and `[]`. The reader accepts one document with unique text keys, ordinary numbers, and `true`, `false` and `null`. Quote strings that look like numbers or booleans. For text with line breaks, use a double-quoted string with `\n`. Write out values you would otherwise share with anchors, aliases or tags.
+
+`edit create` can start a new YAML project. `edit patch` and `edit append` save it back as freshly formatted YAML. Keep a copy of a hand-annotated file if you want to retain its comments. The `--json` flag still controls what FreeJ prints in the terminal.
 
 ## Compare filter placement
 

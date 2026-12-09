@@ -1,5 +1,6 @@
 #include "render.h"
 #include "local_write.h"
+#include "project_yaml.h"
 #include "cue_bindings.h"
 #include <algorithm>
 #include <cerrno>
@@ -546,7 +547,7 @@ Json apply_project_patch(const std::filesystem::path &path,const Json &request,b
     inverse.insert(inverse.begin(),std::move(undo));current=std::move(next);
   }
   std::get<Json::Object>(document.value)["revision"]=expected+1;
-  const auto bytes=document.dump()+"\n";
+  const auto bytes=project_document_text(project,document);
   if (bytes.size()>4*1024*1024) invalid("/project","patched project exceeds 4 MiB");
   auto result=load_sequence(document,project,mode);
   validate_subtitle_rasters(result);
