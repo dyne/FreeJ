@@ -14,7 +14,7 @@ q = lambda n, d=1: {"num": n, "den": d}
 
 def create(cli, root):
     root.mkdir(parents=True, exist_ok=True)
-    source = (REPO / ".agents/skills/freej-edit/scripts/fingerprint-show.js").read_text()
+    source = (REPO / ".agents/skills/freej/scripts/fingerprint-show.js").read_text()
     script = root / "export.js"
     script.write_text(source.replace('const exportPath = "";', 'const exportPath = "fingerprint.json";'))
     result = subprocess.run([cli, "-c", "-D", "1", "-s", "320x180", "-j", script], cwd=root,

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='unknown-', dir=evidence) as temporary:
     (evidence/'install.stdout').write_bytes(run.stdout)
     (evidence/'install.stderr').write_bytes(run.stderr)
     assert run.returncode == 0, run.stderr[-2000:]
-    script = root/'installed/share/doc/freej/skills/freej-edit/scripts/generate_frei0r_catalog.py'
+    script = root/'installed/share/doc/freej/skills/freej/scripts/generate_frei0r_catalog.py'
     run = subprocess.run([sys.executable, script, '--capabilities', evidence/'runtime.stdout', '--output', evidence/'generated'],
                          env=env, capture_output=True, timeout=30)
     (evidence/'generator.stdout').write_bytes(run.stdout)

@@ -221,8 +221,8 @@ Open the new `first-edit.yaml` and compare it with `join.yaml`. It has one asset
 | River at dawn, with dialogue, music, and two saved revisions | `doc/editor-demo/interview.py` and its two assets | `examples/interview/` |
 | Landscape and portrait redesign of that interview | `doc/editor-demo/design_study.py` | `examples/interview/design_study.py` |
 | Live layout gallery, inset, and animated title | `doc/editor-demo/layouts/` | `examples/layouts/` |
-| Keynote sequence, a portrait placement, and example patches | `doc/editor-demo/keynote/` | `.agents/skills/freej-edit/guide/editor-demo/keynote/` |
+| Keynote sequence, a portrait placement, and example patches | `doc/editor-demo/keynote/` | `.agents/skills/freej/guide/editor-demo/keynote/` |
 
 For River at dawn, return to the extracted `freej/` root and run `python3 examples/interview/interview.py --output review --cache review-cache` with Python 3.11 or newer. Open `review/contact-sheet.html` and compare the exit and return around the cut. The recipe saves `review/revision-1.json` and `review/revision-2.json` beside their media. With the same `FREEJ` variable, run `"$FREEJ" edit explain review/revision-1.json --frame 64` and `"$FREEJ" edit preview review/revision-1.json --around return -o return-window` to trace the decisions. The first exit is at frame 64, and the second is at 66. Listen for dialogue and music continuing across the picture cut.
 
-Use `freej edit --help` for the commands in your build. In Git, see `doc/editor.md` for the full editor reference, `doc/scripting-picture.md` for the Picture API, and `doc/scripting-recipes.md` for the recipe controls. The archive has all three in `.agents/skills/freej-edit/guide/`.
+Use `freej edit --help` for the commands in your build. In Git, see `doc/editor.md` for the full editor reference, `doc/scripting-picture.md` for the Picture API, and `doc/scripting-recipes.md` for the recipe controls. The archive has all three in `.agents/skills/freej/guide/`.

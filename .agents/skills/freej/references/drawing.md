@@ -160,19 +160,19 @@ fixed throughout.
 The shipped GeometryLayer example runs on builds without Cairo. For new
 live drawings, start from the [VectorLayer print study](#worked-two-ink-example).
 
-Set `SKILL` to the absolute path of the installed `freej-edit` directory.
+Set `SKILL` to the absolute path of the installed `freej` directory.
 A CMake install places it under
-`share/doc/freej/skills/freej-edit` in the install prefix. The static release
-has it under `.agents/skills/freej-edit` in the extracted FreeJ directory.
+`share/doc/freej/skills/freej` in the install prefix. The static release
+has it under `.agents/skills/freej` in the extracted FreeJ directory.
 The release installer also makes it available at
-`$HOME/.agents/skills/freej-edit`.
+`$HOME/.agents/skills/freej`.
 
 With the matching `freej` binary on PATH, run from any working directory.
 For example, after installing the static release with its installer:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
-SKILL="$HOME/.agents/skills/freej-edit"
+SKILL="$HOME/.agents/skills/freej"
 work=$(mktemp -d)
 cd "$work"
 freej -c -D 1 -s 320x180 -j "$SKILL/scripts/hatch-study.js"
@@ -284,7 +284,7 @@ bundled skill. Replace `/absolute/path/to/freej` with the extracted directory.
 
 ```sh
 export PATH="/absolute/path/to/freej/bin:$PATH"
-SKILL="/absolute/path/to/freej/.agents/skills/freej-edit"
+SKILL="/absolute/path/to/freej/.agents/skills/freej"
 work=$(mktemp -d)
 cd "$work"
 SDL_VIDEO_DRIVER=dummy freej -c -D 1 -s 640x360 -j "$SKILL/scripts/fingerprint-show.js"
@@ -379,7 +379,7 @@ default drawing state and replay independently. Run
 For a one-second overlay, use the installed `scripts/vector-overlay.js`.
 Run these commands from a new project directory containing a local clip
 named `footage.mov` with at least one second of picture. Set `SKILL` to the
-absolute path of the installed `freej-edit` directory and put `freej` on
+absolute path of the installed `freej` directory and put `freej` on
 PATH. Use `--video-stream` with the sequence helper if the clip has multiple
 video streams.
 

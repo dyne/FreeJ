@@ -65,7 +65,7 @@ echo("Rendered 24 live frames");
 quit();
 ```
 
-For a headless scene check on SDL3, run `SDL_VIDEO_DRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
+For a headless scene check on SDL3, run `SDL_VIDEODRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
 
 For a seeded VectorLayer drawing, run the
 [two-ink print study](drawing.md#worked-two-ink-example).
@@ -77,6 +77,16 @@ to the grade. The historic port, image and vertigo filter in
 `examples/javascript/freej_equalizer.js` are site-specific.
 
 For shared typography and palette roles, see [Design an edit with Impeccable](design.md).
+
+## Choose live sources and controls
+
+| Need | FreeJ entry point |
+| --- | --- |
+| Play a movie or add a still | Load a movie with `MovieLayer` and a still with `ImageLayer`. Attach the layer to the target `Screen` and start it. When driving the ordinary live stack, set placement and blit mode on the layer. |
+| Use a live camera | Check the build's capture layer and open the device on the host. On Linux, check V4L2 support and the usable device path before scripting the composition. |
+| Generate picture or text | Use `GeneratorLayer` for installed frei0r sources, `TextLayer` for text and captions, and `VectorLayer` or `GeometryLayer` for drawn art. See [layers and controls](layers.md). |
+| React to keys or an external controller | Register a `KeyboardController`, `MidiController`, or `OscController` supported by the build with `register_controller()`. Rehearse on the intended device or port. The installed JavaScript examples include `keyboard.js`, `midi.js`, and `osc_test.js`. |
+| React to live audio | Choose a PipeWire port and use the [live audio controls](layers.md#follow-live-sound) to map audio measurements to a filter or mix. Check the input and gain on the host. |
 
 ## Record a live performance
 
@@ -90,3 +100,8 @@ last tick. For sound, set the constructor's audio quality and bitrate
 and attach the live collector using `encoder.add_audio(audio)` before registration.
 Use `freej edit probe take.ogg --json` to check the captured streams before
 using the take as a sequence asset.
+
+To stream a live show with the supported Ogg/Theora and streaming build
+features, use the installed `stream.js` example. Configure the destination,
+mount, and account for the actual server before starting the encoder.
+Call `stop_stream()` when the show ends.

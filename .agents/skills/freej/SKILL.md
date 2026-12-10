@@ -1,30 +1,58 @@
 ---
-name: freej-edit
-description: Edit FreeJ sequences and live shows with TextLayer captions and subtitles, VectorLayer, choreography, keyframes, frei0r effects, audio-reactive controls, and verified delivery.
+name: freej
+description: Use whenever FreeJ is mentioned, including live video mixing, VJ shows, scripting, drawing, captions and subtitles, effects, capture, streaming, footage editing, and file rendering.
 ---
 
-# Edit with FreeJ
+# FreeJ
 
-Start with the [editing guide](guide/editing-guide.md). It distinguishes saved
-sequences from JavaScript shows, locates the files in Git and the archive,
-and walks through the two-shot wipe, filter placement, and live and saved recipes.
+Locate the user's executable, such as `bin/freej` in an extracted release.
+Run `freej -h` for live options and `freej edit --help` for saved-edit commands.
+Use `freej edit capabilities` for that build’s effects, controls, and delivery
+presets. The generated frei0r index and reference live beside this skill.
+Use the [FreeJ guide](guide/editing-guide.md) to choose between a live show
+and a saved sequence.
 
-1. Locate the user's executable. An extracted static release has `bin/freej`.
-   Run `freej edit --help` and `freej edit capabilities` against those
-   exact bytes. Use its effect IDs, kinds, supported contexts and parameter
-   domains. Installation generates `references/frei0r-index.md` and the complete
-   `references/frei0r-reference.md` beside this skill from that binary.
-2. Probe each input with `freej edit probe FILE`. Select absolute stream
-   indices. Use `--video-stream I --frames START:END` for VFR presentation
-   intervals. Read `freej edit schema sequence` before authoring a project.
-3. Keep source paths relative to the project and times as integer rational
-   pairs. Validate, inspect frames before/at/after the join, and audition its
-   picture and sound. Use fresh output destinations.
-4. Review picture and sound in FreeJ while editing. For a delivery file,
-   render the saved revision and verify it against the same project, inputs,
-   preset and layout. Report skips explicitly.
+## Run FreeJ live
+
+Open media with `freej FILE` or run a show with `freej -j show.js`.
+Use [live JavaScript](references/scripting.md#drive-a-live-show-with-javascript)
+to create layers, attach them to a screen, start their workers, and advance
+the scene. Check the [live sources and controls](references/scripting.md#choose-live-sources-and-controls)
+on the performance machine. Use the [recording and streaming guide](references/scripting.md#record-a-live-performance)
+for encoder setup. For an existing script, confirm its working directory and
+the host features it needs before changing the show.
+
+## Choose the next task
+
+- [Choreography](references/choreography.md) covers motion direction, eased
+  entrances, staggered accents, reduced motion and saved keyframes.
+- [Layers and frei0r controls](references/layers.md): draw with VectorLayer,
+  add generators, filter or mix layers, and drive parameters from time or sound.
+- [Captions and subtitles](references/design.md#animate-spoken-words-in-live-captions)
+  covers timed TextLayer highlights, including active-word effects.
+- [Design](references/design.md) covers typography, safe areas, Clay layouts, and portrait adaptation.
+- [Drawing](references/drawing.md) covers atomic VectorLayer redraw, distance-based paths and
+  [motion controls](references/drawing.md#animate-paths-and-styles),
+  [isolated filters and glow](references/drawing.md#filter-part-of-a-vectorlayer),
+  [saved cues](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay),
+  and [direct RGBA export](references/drawing.md#export-a-transparent-frame).
+  Use the [hatch study](references/drawing.md#run-the-installed-hatch-study)
+  or [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show)
+  for existing drawing recipes.
+- [Timeline and cuts](references/timeline.md) covers trims, transitions,
+  transforms, dialogue routing, and undo for saved edits.
+- [Filter placement and automation](references/automation.md) covers clip,
+  track, and master effects, keyframes, and soundtrack reactions.
+- [Python helpers](references/scripting.md#automate-a-file-edit-from-python)
+  cover batch authoring and imported timing. Set `SKILL` to this directory
+  and `FREEJ_BIN` to the chosen executable when needed.
 
 ## Start from the media
+
+For a saved edit, probe inputs with `freej edit probe FILE` and select
+absolute stream indices. Use frame ranges for VFR presentation intervals.
+Check `freej edit schema sequence`. Keep source paths project-relative,
+use rational times, and validate before preview or render.
 
 Copy the shipped `interview.mov` beside the new edit, then run:
 
@@ -37,37 +65,9 @@ freej edit preview rough.yaml --screen
 ```
 
 Create adds `.yaml` to an extensionless name. Append defaults to the track end.
-Use `--at NUM/DEN` for an exact position. Save the fields under `inverse` as a
-patch and run `freej edit patch rough.yaml --patch undo.yaml`.
-Apply undo against its returned revision. Create never
-overwrites. See [native assembly](guide/editor.md#create-a-sequence-from-local-media)
-and [append and undo](guide/editor.md#append-a-clip-with-undo). To author the
-sequence by hand, use the [three-second interview project](references/timeline.md#start-a-sequence-from-a-probed-asset).
-
-## Choose the next task
-
-- [Timeline and cuts](references/timeline.md): trims, transitions, transforms,
-  dialogue routing, patch proposals and inverse recovery.
-- [Filter placement and automation](references/automation.md): clip versus
-  finished picture, titles, keyframes, captions and soundtrack reactions.
-- [Choreography](references/choreography.md) covers motion direction, eased
-  entrances, staggered accents, reduced motion and saved keyframes.
-- [Layers and frei0r controls](references/layers.md): draw with VectorLayer,
-  add generators, filter or mix layers, and drive parameters from time or sound.
-- [JavaScript host and Python helpers](references/scripting.md): live faders,
-  composite recipes and generated edits. Set `SKILL` to this directory;
-  Python helpers accept the chosen executable through `FREEJ_BIN`.
-- [Captions and subtitles](references/design.md#animate-spoken-words-in-live-captions)
-  covers timed TextLayer highlights, including active-word effects.
-- [Design](references/design.md) covers typography, safe areas, Clay layouts, and portrait adaptation.
-- [Drawing](references/drawing.md) covers atomic VectorLayer redraw, distance-based paths and
-  [motion controls](references/drawing.md#animate-paths-and-styles),
-  [isolated filters and glow](references/drawing.md#filter-part-of-a-vectorlayer),
-  [saved cues](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay),
-  and [direct RGBA export](references/drawing.md#export-a-transparent-frame).
-  Use the [hatch study](references/drawing.md#run-the-installed-hatch-study)
-  or [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show)
-  for existing drawing recipes.
+Use `--at NUM/DEN` for an exact position. For undo, save the returned inverse
+patch and apply it against its revision. See [append and undo](guide/editor.md#append-a-clip-with-undo)
+or the [hand-authored interview](references/timeline.md#start-a-sequence-from-a-probed-asset).
 
 ## Review and deliver
 
@@ -79,9 +79,6 @@ including edits generated by scripts. Use the same `--layout NAME` for review,
 explain, swatch, preview, render and verify. See the [keynote walkthrough](guide/editor.md#assemble-and-revise-the-keynote)
 and its [editable projects](guide/editor-demo/keynote).
 
-`freej edit preview PROJECT --screen` opens that player. Rehearse a trusted
-local script with `freej edit preview --show show.js --screen`; native recording
-and streaming are disabled, while scripts retain ordinary program access.
 For files and complete delivery:
 
 ```sh

@@ -12,7 +12,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 repo = Path(__file__).resolve().parents[2]
-source_skill = repo / ".agents/skills/freej-edit"
+source_skill = repo / ".agents/skills/freej"
 scripts = source_skill / "scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(scripts))
@@ -23,9 +23,11 @@ def check_skill_tree(skill, allowed_root):
     entry = skill / "SKILL.md"
     _, meta, body = entry.read_text().split("---\n", 2)
     fields = dict(line.split(": ", 1) for line in meta.splitlines())
-    assert fields["name"] == skill.name == "freej-edit"
-    assert "FreeJ sequences" in fields["description"] and len(fields["description"]) < 200
-    assert body.index("guide/editing-guide.md") < body.index("## Start from the media")
+    assert fields["name"] == skill.name == "freej"
+    triggers = fields["description"]
+    assert triggers.startswith("Use whenever FreeJ is mentioned") and len(triggers) < 200
+    assert all(topic in triggers for topic in ("live video mixing", "captions", "subtitles", "footage editing", "file rendering"))
+    assert body.index("guide/editing-guide.md") < body.index("## Run FreeJ live") < body.index("## Start from the media")
     assert len(body.splitlines()) < 120
     guide = skill / "guide/editor.md"
     for doc in [entry, guide, skill / "guide/editing-guide.md", *sorted((skill / "references").glob("*.md"))]:

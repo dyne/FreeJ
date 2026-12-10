@@ -21,7 +21,7 @@ from test_play import (LAYOUT_FOOTER, await_title, capture_window, check_window_
                        key, playback_environment, run, x11, xlib)
 
 
-SOURCE_SKILL = Path(__file__).resolve().parents[2] / ".agents/skills/freej-edit"
+SOURCE_SKILL = Path(__file__).resolve().parents[2] / ".agents/skills/freej"
 ASSETS = ("keynote.mkv", "slide.mkv", "DejaVuSans.ttf", "glossary.srt",
           "portrait-layout/upper.png", "portrait-layout/lower.png")
 PAUSE = "Sequence 00:00:13.000 | Slide source 01:36:10.000 | Paused"

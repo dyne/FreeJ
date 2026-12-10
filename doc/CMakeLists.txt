@@ -52,22 +52,22 @@ if(Perl_FOUND AND html_template_status STREQUAL "0")
     add_subdirectory(scripting)
 endif()
 
-set(freej_editor_skill "${CMAKE_INSTALL_DOCDIR}/skills/freej-edit")
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit"
+set(freej_skill "${CMAKE_INSTALL_DOCDIR}/skills/freej")
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/skills"
     FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js"
     PATTERN "*.json"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
-install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_editor_skill}/guide")
-install(DIRECTORY editor-demo/keynote DESTINATION "${freej_editor_skill}/guide/editor-demo"
+install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_skill}/guide")
+install(DIRECTORY editor-demo/keynote DESTINATION "${freej_skill}/guide/editor-demo"
     FILES_MATCHING PATTERN "*.json")
 
 # Generate from the exact executable, including rejected embedded descriptors.
 # Running during install also supports production builds of only target freej.
 if(FREEJ_FREI0R_BUNDLED)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(FREEJ_CATALOG_GENERATOR "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py")
-    set(FREEJ_CATALOG_TAGS "${PROJECT_SOURCE_DIR}/.agents/skills/freej-edit/scripts/frei0r-use-tags.json")
+    set(FREEJ_CATALOG_GENERATOR "${PROJECT_SOURCE_DIR}/.agents/skills/freej/scripts/generate_frei0r_catalog.py")
+    set(FREEJ_CATALOG_TAGS "${PROJECT_SOURCE_DIR}/.agents/skills/freej/scripts/frei0r-use-tags.json")
     set(FREEJ_CATALOG_OUTPUT "${PROJECT_BINARY_DIR}/doc/frei0r-catalog")
     set(FREEJ_CATALOG_PRODUCER "")
     if(EXISTS "${FREEJ_FREI0R_BUNDLE}/plugins.json")
