@@ -2,7 +2,7 @@
 
 #ifdef WITH_LUNASVG
 
-#include "rgba_pixels.h"
+#include "svg_pixels.h"
 
 #include <factory.h>
 

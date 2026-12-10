@@ -31,10 +31,12 @@ function(freej_add_lunasvg)
     add_subdirectory("${source}" "${CMAKE_CURRENT_BINARY_DIR}/lunasvg" EXCLUDE_FROM_ALL)
 
     set(notice_dir "${CMAKE_INSTALL_DOCDIR}/lunasvg")
-    install(FILES "${source}/LICENSE" DESTINATION "${notice_dir}" RENAME LunaSVG-LICENSE)
-    install(FILES "${source}/plutovg/LICENSE" DESTINATION "${notice_dir}" RENAME PlutoVG-LICENSE)
+    install(FILES "${source}/LICENSE" DESTINATION "${notice_dir}" RENAME LunaSVG-LICENSE
+        COMPONENT lunasvg-notices)
+    install(FILES "${source}/plutovg/LICENSE" DESTINATION "${notice_dir}" RENAME PlutoVG-LICENSE
+        COMPONENT lunasvg-notices)
     install(FILES "${source}/plutovg/source/FTL.TXT" "${vendor_dir}/NOTICE"
-        DESTINATION "${notice_dir}")
+        DESTINATION "${notice_dir}" COMPONENT lunasvg-notices)
     if(FREEJ_STRICT_STATIC)
         install(TARGETS lunasvg plutovg ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
         install(FILES "${source}/include/lunasvg.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/freej/lunasvg")

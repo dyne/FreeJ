@@ -8,29 +8,17 @@ sdk=$(realpath -- "$1")
 engine=$(realpath -- "$2")
 work=$(realpath -- "$3")
 output=$(realpath -m -- "$4")
-graphics=$work/graphics/install
 headers=("$engine"/include/mozjs-*)
 libraries=("$engine"/lib/libmozjs-*-wasi.a)
-exports=()
 
-for symbol in freej_init freej_source freej_load freej_frame freej_frame_input freej_error freej_inventory; do
-    exports+=("-Wl,--export=$symbol")
-done
-
-compiler=("$sdk/bin/clang++")
-if cache=$(command -v ccache); then compiler=("$cache" "${compiler[@]}"); fi
-objects=()
-for source in wasm/scene vector_painter geo_path; do
-    object="$work/${source##*/}-web.o"
-    "${compiler[@]}" -c -std=c++20 -O2 -fno-exceptions -DXP_UNIX \
-        -isystem "${headers[0]}" -I "$work/source/include" -I "$work" \
-        -I "$graphics/include/cairo" -I "$repo/src" -I "$repo/src/include" \
-        "$repo/src/$source.cpp" -o "$object"
-    objects+=("$object")
-done
-
-"$sdk/bin/clang++" -mexec-model=reactor "${objects[@]}" \
-    "${libraries[0]}" "$work/bundle/libfrei0r-bundle-static.a" \
-    "$graphics/lib/libcairo.a" "$graphics/lib/libpixman-1.a" "$graphics/lib/libgavl.a" \
-    -lwasi-emulated-process-clocks -lwasi-emulated-getpid -lwasi-emulated-signal -lwasi-emulated-mman \
-    -lsetjmp -Wl,--strip-debug,-z,stack-size=2097152 "${exports[@]}" -o "$output"
+launchers=()
+if cache=$(command -v ccache); then
+    launchers+=("-DCMAKE_C_COMPILER_LAUNCHER=$cache" "-DCMAKE_CXX_COMPILER_LAUNCHER=$cache")
+fi
+cmake -S "$repo/src/wasm" -B "$work/web" -G Ninja \
+    "-DCMAKE_TOOLCHAIN_FILE=$sdk/share/cmake/wasi-sdk-p1.cmake" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_DOCDIR=licenses \
+    "-DSMOKE_BUILD=$work" "-DMOZJS_INCLUDE=${headers[0]}" "-DMOZJS_LIBRARY=${libraries[0]}" \
+    "${launchers[@]}"
+cmake --build "$work/web" --parallel "${FREEJ_CI_JOBS:-4}"
+cp -- "$work/web/freej-web.wasm" "$output"

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animate and recolor an SVG in FreeJ</title>
+<style>
+  canvas { display: block; width: min(100%, 240px); height: auto; touch-action: none; background: #141d2a; }
+</style>
+<h1>Animate and recolor an SVG</h1>
+<p>Play the scene, then click the square to change its color.</p>
+<canvas id="output" width="320" height="192" aria-label="Rotating bolt and a recolorable square"></canvas>
+<p>
+  <button id="play" type="button">Play</button>
+  <button id="stop" type="button">Stop</button>
+  <output id="status">Ready</output>
+</p>
+<script id="scene" type="application/freej+javascript" src="./retained-svg.js"></script>
+<script type="module">
+  import { createFreejPlayer } from '../player.mjs'
+
+  const get = id => document.getElementById(id)
+  const status = get('status')
+  const player = createFreejPlayer(get('output'), get('scene'), {
+    pointer: true,
+    onFrame() { status.value = 'Playing' },
+    onError(error) { status.value = error.message }
+  })
+
+  get('play').onclick = () => player.play()
+  get('stop').onclick = () => { player.stop(); status.value = 'Stopped' }
+  window.addEventListener('pagehide', () => player.stop(), { once: true })
+</script>
+</html>
