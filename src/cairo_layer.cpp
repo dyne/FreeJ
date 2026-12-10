@@ -30,6 +30,7 @@
 #include <factory.h>
 #include <cstring>
 #include "vector_painter.h"
+#include "vector_effect_group.h"
 #include "rgba_pixels.h"
 
 // our objects are allowed to be created trough the factory engine
@@ -186,6 +187,11 @@ std::unique_ptr<VectorPainter> CairoLayer::begin_drawing(bool clear_first, bool 
   auto drawing = std::make_unique<VectorPainter>(scratch_, inherit_style ? cairo : nullptr);
   if (!drawing->ok()) return {};
   return drawing;
+}
+
+VectorEffectGroup &CairoLayer::effect_group() {
+  if (!effect_group_) effect_group_ = std::make_unique<VectorEffectGroup>();
+  return *effect_group_;
 }
 
 bool CairoLayer::publish_drawing(const VectorPainter &drawing) {
