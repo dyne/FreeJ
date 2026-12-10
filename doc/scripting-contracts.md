@@ -531,3 +531,78 @@ returns a JavaScript object with resolved role defaults, format overrides,
 cue overrides and palette colors. Format is landscape, portrait or square.
 The installed freej-edit skill includes `scripts/design_text.js`, which
 applies these values to a TextLayer and reports live rendering differences.
+
+## Animate timed words with TextLayer
+
+`setCaption(words, style)` lays out one caption phrase and returns
+`[width, height]` in pixels. Each word has `text`, `begin`, and `end`.
+Use seconds or rational times such as `{num: 6, den: 25}`. Keep the intervals
+in order and disjoint. Call `captionAt(time)` with the playback position
+for each frame. It returns the zero-based active word index, or `-1` in a
+gap or outside the phrase. The phrase is transparent before the first
+word and at or after the last word's end. Seeking backwards uses the same
+layout and recomputes the highlight from the requested time.
+
+Save this as `caption.js` and run `freej -s 360x640 -j caption.js`. For footage
+in a show, add the TextLayer above the video and pass the video's playback
+position to `captionAt()`.
+
+```javascript
+const caption = new TextLayer();
+caption.font("sans:bold");
+caption.size(42);
+add_layer(caption);
+caption.set_blit("SRCALPHA");
+caption.start();
+
+const words = [
+    {text: "Watch", begin: 0.00, end: 0.52},
+    {text: "every", begin: 0.52, end: 0.96},
+    {text: "word.", begin: 0.96, end: 1.65},
+];
+const [w, h] = caption.setCaption(words, {
+    width: 332,
+    color: 0xffffffff,
+    outline: 3,
+    outlineColor: 0x10121aff,
+    highlight: {color: 0xffe26aff, background: 0x252044f4, scale: 1.18}
+});
+caption.set_position(14, get_height() - h - 90);
+
+const fps = 25;
+set_fps(fps);
+for (let frame = 0; frame < 60; ++frame) {
+    caption.captionAt({num: frame, den: fps});
+    run(0);
+}
+quit();
+```
+
+| To customize | Set |
+| --- | --- |
+| Base and completed words | Set `color`, optional `spokenColor`, and `outline` in pixels with `outlineColor`. All colors are packed `0xRRGGBBAA`. Set the layer font and size before calling `setCaption()`. |
+| Placement within the caption | Set `width`, `align` (`left`, `center`, or `right`), `gap`, or `lineGap`. The layout wraps at word boundaries. Set `breakBefore: true` on a word to start a line. Use `direction: "rtl"` for right-to-left word order with a HarfBuzz-enabled SDL_ttf. Each word is shaped individually. |
+| Active word | Set `highlight.color`, `background`, `padding`, `radius`, `underline`, or `underlineWidth`. Use `scale` for the peak size and `duration` for the pop in seconds. Use `scale: 1` for steady highlighting. Neighboring words keep their positions. |
+
+To filter just the active word, add an `effect` to `highlight`. It accepts an
+installed unary frei0r `plugin`, its typed `controls`, and the same `tint`,
+`padding`, and `opacity` options as VectorLayer effect groups. For example,
+use this behind the sharp word for a colored halo.
+
+```javascript
+effect: {
+    plugin: "builtin:IIRblur", controls: {p1: 0.3},
+    tint: 0x40a0ffff, padding: 18, opacity: 0.7,
+}
+```
+
+Set `placement: "replace"` inside the effect options to use the filtered
+ink in place of the sharp fill. The filter starts from the active glyphs
+on a transparent surface and runs once per evaluated sample. The other
+words and the highlight badge stay outside that input. Use
+`freej edit capabilities --json` to check the plugin ID and its controls.
+
+This workflow uses word timestamps supplied by the script. Import the
+timings from your captioning workflow and pass each short phrase to
+`setCaption()`. A prepared caption keeps its font and layout through
+playback. To change either, prepare the phrase again.

@@ -1,19 +1,12 @@
 #include "vector_effect_group.h"
 #ifdef WITH_CAIRO
 
-#include "rgba_pixels.h"
 #include "vector_painter.h"
-#include <frei0r_freej.h>
-#include <stdexcept>
-
-unsigned VectorEffectGroup::padded_size(unsigned size, unsigned padding) {
-  return (size + 2 * padding + 7) & ~7u;
-}
 
 std::unique_ptr<VectorPainter> VectorEffectGroup::begin(unsigned width, unsigned height, unsigned padding,
                                                         cairo_t *style, bool mask) {
-  const int w = padded_size(width, padding), h = padded_size(height, padding);
-  if (!w || !h || w > max_dimension || h > max_dimension) return {};
+  const int w = IsolatedEffect::padded_size(width, padding), h = IsolatedEffect::padded_size(height, padding);
+  if (!w || !h || w > IsolatedEffect::max_dimension || h > IsolatedEffect::max_dimension) return {};
   auto &surface = mask ? mask_ : color_;
   if (!surface || cairo_image_surface_get_width(surface.get()) != w ||
       cairo_image_surface_get_height(surface.get()) != h)
@@ -31,55 +24,13 @@ std::unique_ptr<VectorPainter> VectorEffectGroup::begin(unsigned width, unsigned
 
 void VectorEffectGroup::filter(const std::string &plugin, const freej_edit::Json &controls, double seconds, double opacity,
                                std::optional<std::uint32_t> tint) {
-  if (effect_.plugin == plugin)
-    freej_edit::script_parameters(effect_, controls);
-  else
-    effect_ = freej_edit::script_effect(plugin, controls, 1);
-
+  effect_.configure(plugin, controls);
   auto *surface = color_.get();
   const unsigned width = cairo_image_surface_get_width(surface), height = cairo_image_surface_get_height(surface);
-  auto instance = freej_edit::effect_instance(effect_, width, height);
-  if (!instance) throw std::runtime_error("could not construct VectorLayer group filter");
-  freej_edit::effect_parameters(effect_, *instance, {});
-
   cairo_surface_flush(surface);
-  auto *data = cairo_image_surface_get_data(surface);
-  const auto stride = cairo_image_surface_get_stride(surface);
-  input_.resize(std::size_t(width) * height);
-  auto *bytes = reinterpret_cast<std::uint8_t *>(input_.data());
-  for (unsigned y = 0; y < height; ++y) {
-    const auto *row = reinterpret_cast<const std::uint32_t *>(data + std::size_t(y) * stride);
-    for (unsigned x = 0; x < width; ++x, bytes += 4) {
-      // The frei0r adapter expects straight BGRA bytes. Coverage filters use
-      // opaque grayscale because some plugins (including IIRblur) copy alpha.
-      if (tint) {
-        bytes[0] = bytes[1] = bytes[2] = row[x] >> 24;
-        bytes[3] = 255;
-      } else {
-        const auto pixel = freej_pixels::unassociate(row[x]);
-        bytes[0] = pixel;
-        bytes[1] = pixel >> 8;
-        bytes[2] = pixel >> 16;
-        bytes[3] = pixel >> 24;
-      }
-    }
-  }
-
-  const Frei0rFrame input{input_.data(), width, height};
-  const auto *pixels = instance->process_frames_at(seconds, &input, 1);
-  if (!pixels) throw std::runtime_error("VectorLayer group filter did not produce a frame");
-  const auto *output = reinterpret_cast<const std::uint8_t *>(pixels);
-  for (unsigned y = 0; y < height; ++y) {
-    auto *row = reinterpret_cast<std::uint32_t *>(data + std::size_t(y) * stride);
-    for (unsigned x = 0; x < width; ++x, output += 4) {
-      const auto pixel = tint
-        ? (*tint >> 8) | (std::uint32_t((output[2] * (*tint & 255) + 127) / 255) << 24)
-        : std::uint32_t(output[3]) << 24 | std::uint32_t(output[2]) << 16 |
-          std::uint32_t(output[1]) << 8 | output[0];
-      const auto alpha = static_cast<std::uint32_t>((pixel >> 24) * opacity + 0.5);
-      row[x] = freej_pixels::associate((pixel & 0x00ffffff) | (alpha << 24));
-    }
-  }
+  auto *pixels = reinterpret_cast<std::uint32_t *>(cairo_image_surface_get_data(surface));
+  const auto stride = cairo_image_surface_get_stride(surface) / sizeof(*pixels);
+  effect_.apply(pixels, stride, width, height, seconds, opacity, tint, true);
   cairo_surface_mark_dirty(surface);
 }
 

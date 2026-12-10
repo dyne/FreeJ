@@ -25,8 +25,83 @@
 
 #if defined WITH_TEXTLAYER
 #include <text_layer.h>
+#include "text_caption.h"
+#include <js/JSON.h>
 
 DECLARE_CLASS("TextLayer", txt_layer_class);
+
+namespace {
+
+JS(txt_layer_set_caption);
+JS(txt_layer_caption_at);
+
+bool caption_json(JSContext *cx, JS::HandleValue value, freej_edit::Json &result) {
+  JS::RootedValue input(cx, value);
+  JS::RootedString encoded(cx);
+  struct Writer { JSContext *cx; JS::RootedString &out; } writer{cx, encoded};
+  auto write = [](const char16_t *chars, uint32_t length, void *data) {
+    auto &writer = *static_cast<Writer *>(data);
+    if (length > 128 * 1024) {
+      JS_ReportErrorASCII(writer.cx, "TextLayer caption input exceeds 128 KiB");
+      return false;
+    }
+    writer.out = JS_NewUCStringCopyN(writer.cx, chars, length);
+    return bool(writer.out);
+  };
+  if (!JS_Stringify(cx, &input, nullptr, JS::UndefinedHandleValue, write, &writer)) return false;
+  if (!encoded) JS_ERROR("TextLayer caption expects JSON-compatible data");
+  std::string source;
+  if (!js_get_string(cx, JS::StringValue(encoded), source)) return false;
+  result = freej_edit::Json::parse(source);
+  return true;
+}
+
+JS(txt_layer_set_caption) {
+  GET_LAYER(TextLayer);
+  if (argc < 1 || argc > 2 || !argv[0].isObject())
+    JS_ERROR("setCaption requires an array of timed words and optional styling");
+  try {
+    freej_edit::Json words, style = freej_edit::Json::Object{};
+    if (!caption_json(cx, argv[0], words) ||
+        (argc == 2 && !argv[1].isUndefined() && !caption_json(cx, argv[1], style)))
+      return false;
+
+    JS::RootedObject result(cx, JS::NewArrayObject(cx, 2));
+    if (!result) return false;
+    const auto [width, height] = lay->set_caption(words, style);
+    JS::RootedValue w(cx, JS::Int32Value(width)), h(cx, JS::Int32Value(height));
+    if (!JS_SetElement(cx, result, 0, w) || !JS_SetElement(cx, result, 1, h)) return false;
+    rval.setObject(*result);
+    return true;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+  } catch (const std::exception &error) {
+    JS_ReportErrorUTF8(cx, "%s", error.what());
+  }
+  return false;
+}
+
+JS(txt_layer_caption_at) {
+  GET_LAYER(TextLayer);
+  if (argc != 1 || !(argv[0].isNumber() || argv[0].isObject()))
+    JS_ERROR("captionAt requires a time in seconds or a rational time");
+  try {
+    freej_edit::Json time;
+    if (argv[0].isNumber())
+      time = argv[0].toNumber();
+    else if (!caption_json(cx, argv[0], time))
+      return false;
+    rval.setInt32(lay->caption_at(freej_text::caption_time(time)));
+    return true;
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+  } catch (const std::exception &error) {
+    JS_ReportErrorUTF8(cx, "%s", error.what());
+  }
+  return false;
+}
+
+} // namespace
 
 
 ////////////////////////////////
@@ -35,6 +110,8 @@ JSFunctionSpec txt_layer_methods[] = {
   ENTRY_METHODS(txt_layer_class)  ,
   //   name            native                  nargs
   JS_FN("print", (js_method<txt_layer_print, &txt_layer_class>), 1, 0),
+  JS_FN("setCaption", (js_method<txt_layer_set_caption, &txt_layer_class>), 1, 0),
+  JS_FN("captionAt", (js_method<txt_layer_caption_at, &txt_layer_class>), 1, 0),
   JS_FN("color", (js_method<txt_layer_color, &txt_layer_class>), 3, 0),
   JS_FN("font", (js_method<txt_layer_font, &txt_layer_class>), 1, 0),
   JS_FN("size", (js_method<txt_layer_size, &txt_layer_class>), 1, 0),

@@ -28,6 +28,10 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <layer.h>
+#include <utility>
+
+namespace freej_edit { struct Json; }
+namespace freej_text { class Caption; }
 
 
 class TextLayer: public Layer {
@@ -45,6 +49,8 @@ class TextLayer: public Layer {
   // current settings
 
   void write(const char *str);
+  std::pair<int, int> set_caption(const freej_edit::Json &words, const freej_edit::Json &style);
+  int caption_at(double seconds);
   void set_fgcolor(int r, int g, int b);
   void set_bgcolor(int r, int g, int b);
   bool set_font(const char *path, int sz);
@@ -62,9 +68,10 @@ class TextLayer: public Layer {
   TTF_Font *font;
   char *fontfile;
   char *fontname;
-  std::shared_ptr<SDL_Surface> surf;
+  std::shared_ptr<SDL_Surface> surf, pending_surface;
+  std::unique_ptr<freej_text::Caption> caption;
 
-  void _display_text(std::shared_ptr<SDL_Surface> newsurf);
+  void stage_text(std::shared_ptr<SDL_Surface> surface);
   char *_get_fontfile(const char *name);
 
    // allow to use Factory on this class
