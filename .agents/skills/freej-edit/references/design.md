@@ -101,10 +101,21 @@ the live text layer renders differently. Check live output at its actual
 screen size. A paused or reduced-motion design variant can omit the picture's
 audio reaction while keeping the same text roles.
 
-For live captions that follow spoken words, use TextLayer's
-[`setCaption()` and `captionAt()`](../guide/scripting-contracts.md#animate-timed-words-with-textlayer).
-Pass timed words from your captioning workflow and choose the highlight ink,
-badge, underline, pop, or an isolated filter for the active word.
+## Animate spoken words in live captions
+
+Set the TextLayer font and size, add the layer above the footage, and select
+`SRCALPHA` for transparent compositing. Pass one subtitle phrase at a time
+to `setCaption()` as ordered `{text, begin, end}` words from your captioning
+workflow. Use the returned dimensions to place the phrase. On each tick,
+call `captionAt()` with the footage's playback time. It switches the active
+word in place and supports backwards seeks.
+
+Start with an outline and one highlight color for legibility on footage.
+Add a background badge, underline, or pop animation as needed. Use
+`highlight.effect` for a filter that receives only the active glyphs. Set
+`highlight.scale: 1` for steady highlighting. Use the
+[runnable caption example](../guide/scripting-picture.md#animate-timed-words-with-textlayer)
+for the full options and timing contract.
 
 ## Shape a text and image composition
 
