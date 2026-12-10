@@ -75,6 +75,7 @@ freej/.agents/skills/freej-edit/scripts/frei0r-use-tags.json
 freej/.agents/skills/freej-edit/scripts/generate_frei0r_catalog.py
 freej/.agents/skills/freej-edit/scripts/hatch-study.js
 freej/.agents/skills/freej-edit/scripts/start_sequence.py
+freej/.agents/skills/freej-edit/scripts/vector-overlay.js
 freej/VERSION
 freej/bin/freej
 freej/examples/editing-guide.md

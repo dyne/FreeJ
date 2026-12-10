@@ -2,23 +2,16 @@
 
 ## Draw with VectorLayer
 
-Prefer `new VectorLayer(width, height)` for live drawing with Cairo.
-Check `typeof VectorLayer === "function"` in the chosen FreeJ host. Draw with
-`fillRect(x, y, width, height)` or build a path with `beginPath()`, `moveTo()`,
-`lineTo()`, `quadraticCurveTo()`, `bezierCurveTo()`, `arc()` and
-`closePath()`. See [curves and contours](drawing.md#draw-curves-and-contours-with-vectorlayer)
-for a compound fill. Use `set_color(r,g,b,a)` for the
-current color, or pass RGBA to `fill()` or `stroke()`. Channels are 0–255.
-Set `lineWidth` in pixels and use radians for arc angles and rotation.
-`save()` and `restore()` bracket local drawing transforms.
+Use `new VectorLayer(width, height)` in a Cairo-enabled build. For an animated
+overlay, draw one complete frame with `layer.draw()`. For a filtered subset
+of that drawing, send its commands to `g.effectGroup()`.
+See [VectorLayer drawing and saved cues](drawing.md#draw-and-save-a-moving-vectorlayer-overlay)
+and [filtering part of a layer](drawing.md#filter-part-of-a-vectorlayer).
 
-The surface keeps its marks across frames. Repaint the background and begin a
-new path when redrawing a shape. For movement in the ordinary layer stack,
-call `layer.set_position(x,y)` each frame. A Picture node reading the layer sees
-its input pixels before screen placement. Use
-[`Picture.filter(screen, …)`](../guide/scripting-picture.md) to grade the
-composed screen. Prefer [VectorLayer atomic redraw and saved cues](drawing.md#redraw-and-save-with-vectorlayer)
-for overlays and saved drawings on builds with those APIs.
+Call `layer.set_position(x,y)` to move the layer in the ordinary stack.
+A Picture node reading the layer sees its pixels before screen placement.
+Use [`Picture.filter(screen, …)`](../guide/scripting-picture.md) to grade
+the composed screen.
 
 ## Add a frei0r generator
 
