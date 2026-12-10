@@ -13,7 +13,7 @@ headers=("$engine"/include/mozjs-*)
 libraries=("$engine"/lib/libmozjs-*-wasi.a)
 exports=()
 
-for symbol in freej_init freej_source freej_load freej_frame freej_error freej_inventory; do
+for symbol in freej_init freej_source freej_load freej_frame freej_frame_input freej_error freej_inventory; do
     exports+=("-Wl,--export=$symbol")
 done
 

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeJ pointer input and playback</title>
+<style>
+  canvas { display: block; width: min(100%, 480px); height: auto; touch-action: none; background: #141d2a; }
+</style>
+<h1>FreeJ pointer input and playback</h1>
+<p>Play the scene, then move or tap on the canvas. A click changes the circle's color.</p>
+<canvas id="output" width="320" height="192" aria-label="Interactive FreeJ circle"></canvas>
+<p>
+  <button id="play" type="button">Play / resume</button>
+  <button id="pause" type="button">Pause</button>
+  <button id="stop" type="button">Stop</button>
+  <label><input id="loop" type="checkbox" checked> Loop every 3 seconds</label>
+</p>
+<p><button id="center" type="button">Send a click to the center</button></p>
+<p><output id="status">Ready</output></p>
+<script id="scene" type="application/freej+javascript">
+  let x = 160, y = 96, alternate = false
+  const pressed = new Set()
+  function scene(frame, seconds) {
+    for (const event of frame.pointerEvents) {
+      x = event.x
+      y = event.y
+      if (event.type === 'pointerdown') pressed.add(event.pointerId)
+      if (event.type === 'pointerup' || event.type === 'pointercancel') pressed.delete(event.pointerId)
+      if (event.type === 'click') alternate = !alternate
+    }
+    return frame.vector(g => {
+      g.color(0x141d2aff)
+      g.fillRect(0, 0, frame.width, frame.height)
+      g.color(alternate ? 0xf29d54ff : 0x37c8bcff)
+      g.circle_fill(x, y, (pressed.size ? 27 : 18) + 5 * Math.sin(seconds * 2 * Math.PI / 3))
+    })
+  }
+</script>
+<script type="module">
+  import { createFreejPlayer } from '../player.mjs'
+
+  const get = id => document.getElementById(id)
+  const status = get('status')
+  const player = createFreejPlayer(get('output'), get('scene'), {
+    pointer: true,
+    duration: 3,
+    loop: get('loop').checked,
+    onFrame() { status.value = 'Playing' },
+    onEnded() { status.value = 'Ended' },
+    onError(error) { status.value = error.message }
+  })
+
+  get('play').onclick = () => player.play()
+  get('pause').onclick = () => { player.pause(); status.value = 'Paused' }
+  get('stop').onclick = () => { player.stop(); status.value = 'Stopped' }
+  get('loop').onchange = event => player.setLoop(event.target.checked)
+  get('center').onclick = () => player.sendPointer({ type: 'click', x: 160, y: 96 })
+  window.addEventListener('pagehide', () => player.stop(), { once: true })
+</script>
+</html>

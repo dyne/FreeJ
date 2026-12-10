@@ -48,9 +48,32 @@ function scene(frame, time) {
 `, 16, 16)
 stale.frame(0)
 assert.throws(() => stale.frame(1), /layer from the current frame/)
+
+const interactive = await makeRuntime()
+interactive.load(`
+function scene(frame) {
+  const [down, click] = frame.pointerEvents;
+  return frame.vector(g => {
+    if (!down) return;
+    if (down.type !== "pointerdown" || down.pointerType !== "touch" ||
+        down.pointerId !== 3 || down.button !== 0 || down.buttons !== 1 ||
+        click.type !== "click" || click.x !== 4.5 || click.y !== 8)
+      throw Error("Unexpected pointer input");
+    g.color(0xff0000ff);
+    g.fillRect(click.x - 0.5, click.y, 3, 3);
+  });
+}
+`, 16, 16)
+const pointerFrame = interactive.frame(0, [
+  { type: 'pointerdown', x: 4.5, y: 8, pointerType: 'touch', pointerId: 3, button: 0, buttons: 1 },
+  { type: 'click', x: 4.5, y: 8, pointerType: 'touch', pointerId: 3, button: 0, buttons: 0 }
+])
+assert.deepEqual(pixel(pointerFrame, 5, 9), [255, 0, 0, 255])
+assert.deepEqual(pixel(interactive.frame(1), 5, 9), [0, 0, 0, 0])
+
 const emblem = await makeRuntime()
 emblem.load(await readFile(join(root, 'examples/liquid-emblem.js'), 'utf8'), 160, 120)
 const opening = emblem.frame(1.7)
 assert.notDeepEqual(emblem.frame(4.5), opening)
 assert.deepEqual(emblem.frame(10.7), opening)
-console.log('PASS WASI scene API, 172 effects, parameters, compositing, filter changes and emblem loop')
+console.log('PASS WASI scene API, 172 effects, parameters, compositing, filter changes, pointer input and emblem loop')
