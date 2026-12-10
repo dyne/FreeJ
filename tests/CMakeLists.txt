@@ -7,6 +7,13 @@ if(FREEJ_WITH_LUNASVG)
     target_link_libraries(svg-upstream-contract PRIVATE lunasvg::lunasvg)
     add_test(NAME svg-upstream-contract COMMAND svg-upstream-contract
         "${CMAKE_CURRENT_SOURCE_DIR}/svg" "${CMAKE_CURRENT_SOURCE_DIR}/editor/fonts/DejaVuSans.ttf")
+    add_executable(svg-document-parts svg/document-parts.cpp)
+    target_link_libraries(svg-document-parts PRIVATE freej_svg_document)
+    add_test(NAME svg-document-parts COMMAND svg-document-parts "${CMAKE_CURRENT_SOURCE_DIR}/svg")
+    add_executable(svg-document-render svg/document-render.cpp)
+    target_link_libraries(svg-document-render PRIVATE freej_svg_document lunasvg::lunasvg)
+    add_test(NAME svg-document-render COMMAND svg-document-render
+        "${CMAKE_CURRENT_SOURCE_DIR}/svg" "${CMAKE_CURRENT_SOURCE_DIR}/editor/fonts/DejaVuSans.ttf")
 endif()
 add_test(NAME mozjs-inputs COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test-mozjs-inputs.sh")
 add_test(NAME musl-inputs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-musl-inputs.py")

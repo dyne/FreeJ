@@ -69,6 +69,10 @@ target_link_libraries(libfreej
     PUBLIC freej_dependencies
     PRIVATE freej_ccvt freej_sdl_gfx freej_movie_decoder freej_editor)
 if(FREEJ_WITH_LUNASVG)
+    add_library(freej_svg_document STATIC EXCLUDE_FROM_ALL svg_document.cpp)
+    set_target_properties(freej_svg_document PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(freej_svg_document PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(freej_svg_document PRIVATE lunasvg::lunasvg plutovg::plutovg)
     target_link_libraries(libfreej PRIVATE lunasvg::lunasvg)
 endif()
 
