@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeJ WASI scene examples</title>
+<h1>FreeJ scenes</h1>
+<section>
+  <h2>Inline scene</h2>
+  <canvas id="inline-output" width="320" height="192" aria-label="Inline FreeJ scene"></canvas>
+  <p><button data-play="inline">Play inline scene</button> <output id="inline-status"></output></p>
+  <script id="inline" type="application/freej+javascript">
+    function scene(frame, time) {
+      const background = frame.vector(g => {
+        g.color(0x141d2aff)
+        g.fillRect(0, 0, frame.width, frame.height)
+      })
+      const circle = frame.vector(g => {
+        g.circle_fill(160, 96, 44 + 12 * Math.sin(time * 3), 0x37c8bcff)
+      })
+      return frame.over(background, Math.floor(time) % 2 ? frame.filter(circle, 'invert0r') : circle)
+    }
+  </script>
+</section>
+<section>
+  <h2>Same-origin scene file</h2>
+  <canvas id="external-output" width="320" height="192" aria-label="External FreeJ scene"></canvas>
+  <p><button data-play="external">Play scene file</button> <output id="external-status"></output></p>
+  <script id="external" type="application/freej+javascript" src="./scene.js"></script>
+</section>
+<script type="module" src="./player-example.mjs"></script>
+</html>
