@@ -57,6 +57,9 @@
 #include "engine/frame_step.h"
 #include "engine/frame_storage.h"
 #include "media/movie_registration.h"
+#ifdef WITH_LUNASVG
+#include "lunasvg_layer.h"
+#endif
 
 void fsigpipe (int Sig);
 int got_sigpipe;
@@ -75,6 +78,10 @@ static void init_factory() {
     freej_media::register_movie_layer();
     Factory<Layer>::set_default_classtype("GeneratorLayer","ff_f0r");
     Factory<Layer>::set_default_classtype("ImageLayer","sdl");
+#ifdef WITH_LUNASVG
+    register_lunasvg_layer();
+    Factory<Layer>::set_default_classtype("SVGLayer", "lunasvg");
+#endif
 #ifdef WITH_UNICAP
     Factory<Layer>::set_default_classtype("CamLayer", "unicap");
 #endif

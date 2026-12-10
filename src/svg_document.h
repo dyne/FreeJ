@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -15,6 +16,8 @@ namespace freej {
 // Retained renderer state for one host. The owning host serializes access.
 class SvgDocument {
 public:
+    static constexpr std::size_t maxXmlBytes = std::numeric_limits<int>::max();
+
     struct Handle {
         std::uint64_t generation = 0;
         std::size_t slot = 0;

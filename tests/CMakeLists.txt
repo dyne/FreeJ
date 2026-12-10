@@ -1,4 +1,16 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(native-profile-factory native-profile-factory.cpp)
+if(FREEJ_STRICT_STATIC)
+    freej_link_static_profile(native-profile-factory)
+else()
+    target_link_libraries(native-profile-factory PRIVATE libfreej)
+endif()
+add_test(NAME native-profile-factory COMMAND native-profile-factory
+    "${CMAKE_CURRENT_SOURCE_DIR}/svg/renderer-contract.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/svg/malformed.svg")
+set_tests_properties(native-profile-factory PROPERTIES TIMEOUT 15
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+
 if(FREEJ_WITH_LUNASVG)
     add_executable(svg-renderer-link svg/renderer-link.cpp)
     target_link_libraries(svg-renderer-link PRIVATE lunasvg::lunasvg plutovg::plutovg)
@@ -336,6 +348,12 @@ freej_engine_test(frei0r-policy-test editor/frei0r-policy-test.cpp)
 target_include_directories(frei0r-policy-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 set_tests_properties(edit-clock PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 freej_engine_test(lifetime-test show-replay/lifetime-test.cpp)
+if(FREEJ_WITH_LUNASVG)
+    freej_engine_test(svg-show-replay show-replay/svg-show-replay.cpp)
+    target_include_directories(svg-show-replay PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    set_tests_properties(svg-show-replay PROPERTIES TIMEOUT 20
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+endif()
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
 add_executable(picture-driver show-replay/picture-driver.cpp)
