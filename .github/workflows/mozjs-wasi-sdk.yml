@@ -27,11 +27,20 @@ jobs:
   sdk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    container:
+      image: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+    defaults:
+      run:
+        shell: bash
     env:
       FREEJ_CI_JOBS: '4'
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
     steps:
+      - name: Provision SDK producer tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates ccache clang cmake curl gh git lld llvm m4 make ninja-build pkgconf python3 xz-utils
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -46,11 +55,6 @@ jobs:
             exit 0
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Provision SDK producer tools
-        if: steps.candidate.outputs.tag != ''
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential ca-certificates ccache clang cmake curl lld llvm m4 make ninja-build pkgconf python3 xz-utils
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         if: steps.candidate.outputs.tag != ''
         with:
