@@ -2,7 +2,7 @@ import { ConsoleStdout, File, OpenFile, WASI } from '@bjorn3/browser_wasi_shim'
 
 // The same scene contract runs in a browser worker and in Node's WASI host.
 const shell = String.raw`
-function __freejRender(time, width, height) {
+function __freejRender(time, width, height, input) {
   const ops = [
     "clear","color","beginPath","moveTo","lineTo","quadraticCurveTo","bezierCurveTo",
     "closePath","rect","arc","fill","stroke","fillRect","circle_fill","translate",
@@ -27,6 +27,7 @@ function __freejRender(time, width, height) {
                         inputs.map(layerId), Object.entries(controls)));
   const frame = Object.freeze({
     width, height,
+    pointerEvents: input === undefined ? [] : JSON.parse(input),
     vector(draw) {
       const commands = [];
       const g = Object.fromEntries(ops.map(name => [name, (...args) => {
@@ -86,10 +87,19 @@ export async function createSceneRuntime(module, host) {
       if (!wasm.freej_load()) throw new Error(text(wasm.freej_error()))
       size = width * height * 4
     },
-    frame(seconds) {
+    frame(seconds, pointerEvents = []) {
       if (!size) throw new Error('Load a scene before drawing.')
       if (!Number.isFinite(seconds)) throw new TypeError('Expected a finite scene time.')
-      const offset = wasm.freej_frame(seconds)
+      let offset
+      if (pointerEvents.length) {
+        const input = encoder.encode(JSON.stringify(pointerEvents))
+        const address = wasm.freej_source(input.length)
+        if (!address) throw new RangeError('Pointer input exceeds the 2 MiB limit.')
+        new Uint8Array(wasm.memory.buffer, address, input.length).set(input)
+        offset = wasm.freej_frame_input(seconds)
+      } else {
+        offset = wasm.freej_frame(seconds)
+      }
       if (!offset) throw new Error(text(wasm.freej_error()))
       return new Uint8ClampedArray(wasm.memory.buffer, offset, size).slice()
     }

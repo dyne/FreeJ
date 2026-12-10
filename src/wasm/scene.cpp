@@ -1,4 +1,4 @@
-// WASI scene reactor. The host supplies source text, time, and a canvas.
+// WASI scene reactor. The host supplies source text, time, and pointer input.
 #include "rgba_pixels.h"
 #include "vector_painter.h"
 
@@ -394,14 +394,25 @@ extern "C" int freej_load() {
   return 1;
 }
 
-extern "C" const uint8_t *freej_frame(double time) {
+static const uint8_t *render_frame(double time, bool with_input) {
   auto *cx = scene->cx;
   JSAutoRealm realm(cx, scene->global);
   JS::RootedValue render(cx), result(cx);
-  JS::RootedValueArray<3> args(cx);
+  JS::RootedValueArray<4> args(cx);
   args[0].setDouble(time);
   args[1].setInt32(scene->width);
   args[2].setInt32(scene->height);
+  args[3].setUndefined();
+  if (with_input) {
+    auto *input = JS_NewStringCopyUTF8N(cx, JS::UTF8Chars(scene->source.data(), scene->source.size()));
+    scene->source.clear();
+    if (!input) {
+      scene->error = "could not read frame input";
+      scene->read_error();
+      return nullptr;
+    }
+    args[3].setString(input);
+  }
   scene->error = "scene must return a layer";
   scene->nodes = scene->effects = 0;
   scene->time = time;
@@ -421,6 +432,15 @@ extern "C" const uint8_t *freej_frame(double time) {
   for (uint32_t i = 0; i < scene->size; ++i)
     freej_pixels::pack_rgba(scene->rgba.data() + i * 4, (*rendered)[i]);
   return scene->rgba.data();
+}
+
+extern "C" const uint8_t *freej_frame(double time) {
+  return render_frame(time, false);
+}
+
+// The host writes UTF-8 input to the freej_source buffer before drawing.
+extern "C" const uint8_t *freej_frame_input(double time) {
+  return render_frame(time, true);
 }
 
 extern "C" const char *freej_error() {

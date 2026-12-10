@@ -16,6 +16,8 @@ python3 -m http.server 8000
 
 Open `http://localhost:8000/examples/`. The page has a scene from an inert
 HTML script element and a scene fetched from a file on the same origin.
+The <a href="./examples/controls.html">interactive example</a> uses mouse and touch input,
+page controls, and a timed loop.
 The liquid emblem scene is also included as `examples/liquid-emblem.js`.
 
 Node 24 runs the same scene without a native FreeJ installation:
@@ -56,12 +58,93 @@ For a file, change the inert script element to:
 <script id="show" type="application/freej+javascript" src="/scenes/show.js"></script>
 ```
 
-`playFreej(canvas, scene, {fps, onFrame, onError})` also accepts
+`playFreej(canvas, scene, options)` also accepts
 `{text: "..."}` or `{url: "..."}` as its scene argument. URLs resolve against
-the page and must match its scheme, hostname and port. Default playback is
-25 FPS. Call `stop()` to end the worker.
+the page and must match its scheme, hostname and port. It starts immediately.
 Scene JavaScript runs in SpiderMonkey. The page supplies time and presents
 completed frames on its canvas.
+
+## Control playback from your page
+
+Use `createFreejPlayer(canvas, scene, options)` to start only when your app
+calls `play()`. Both constructors return the same controls. They work with
+page buttons, a framework component, or calls from your own JavaScript.
+
+```js
+import { createFreejPlayer } from "./player.mjs";
+
+const canvas = document.querySelector("#output");
+const player = createFreejPlayer(canvas, {url: "./scenes/show.js"}, {
+  fps: 25,
+  duration: 8,
+  loop: true,
+  onEnded: () => console.log("Finished")
+});
+
+document.querySelector("#play").onclick = () => player.play();
+document.querySelector("#pause").onclick = () => player.pause();
+document.querySelector("#stop").onclick = () => player.stop();
+document.querySelector("#loop").onchange = event => player.setLoop(event.target.checked);
+window.addEventListener("pagehide", () => player.stop(), {once: true});
+```
+
+| Option or control | Behavior |
+| --- | --- |
+| `play()` | Starts a fresh scene after construction or stop. Resumes the current scene and time after a pause. |
+| `pause()` | Freezes the displayed frame and scene clock. Keeps the worker and scene state for resume. |
+| `stop()` | Releases the worker and resets playback. The last displayed frame stays on the canvas. |
+| `fps` | Target frame rate from 1 to 60. Defaults to 25. |
+| `duration` | A positive duration in seconds. Omit it for continuous playback. |
+| `loop`, `setLoop(enabled)` | Loop across the duration, or let playback end there. Defaults to false. Looping requires a duration. The clock wraps to the start, and scene variables and effect state carry over. |
+| `onFrame(seconds)` | Called after each frame is painted, with the time passed to the scene. |
+| `onEnded()` | Called when a timed scene finishes with looping disabled. |
+| `onError(error)` | Called when scene loading or rendering fails. Defaults to `console.error`. |
+
+## Send mouse and touch input
+
+Enable `pointer: true` to forward canvas Pointer Events from a mouse, pen, or
+touchscreen. Put any border or padding on a wrapper so the canvas bounds match
+its drawing area. Use `touch-action: none` on the canvas if it should consume
+touch gestures that would normally scroll the page.
+
+```js
+import { playFreej } from "./player.mjs";
+
+const player = playFreej(document.querySelector("#output"), {url: "./scenes/show.js"}, {
+  pointer: true
+});
+
+// The page can also send an action from a button or another control.
+document.querySelector("#center").onclick = () =>
+  player.sendPointer({type: "click", x: 160, y: 96});
+```
+
+The scene receives events in `frame.pointerEvents`, in arrival order, once
+per frame. The actions are `pointerdown`, `pointermove`, `pointerup`,
+`pointercancel`, and `click`. The `x` and `y` coordinates are in canvas pixels
+from the top left, even when CSS scales the canvas. Events also carry the
+browser's `pointerId`, `pointerType` (`"mouse"`, `"pen"`, `"touch"`, or
+`""`), `button`, and `buttons`. For manual input these fields default to
+`0`, `""`, `-1`, and `0`. Manual events work independently of the
+`pointer` option. `sendPointer()` returns false while stopped or paused.
+Consecutive moves from the same pointer are combined. The queue keeps up
+to 256 events and drops the oldest if full.
+
+```js
+let x = 160, y = 96, color = 0x37c8bcff;
+function scene(frame, seconds) {
+  for (const event of frame.pointerEvents) {
+    x = event.x;
+    y = event.y;
+    if (event.type === "click")
+      color = color === 0x37c8bcff ? 0xf29d54ff : 0x37c8bcff;
+  }
+  return frame.vector(g => {
+    g.color(color);
+    g.circle_fill(x, y, 18 + 5 * Math.sin(seconds * 2));
+  });
+}
+```
 
 ## Scene API and layers
 

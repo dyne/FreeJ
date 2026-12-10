@@ -136,6 +136,70 @@ try {
   await until(() => evaluate(`document.querySelector('.live-demo [role=status]').textContent === 'Playing'`))
   assert.equal(await evaluate(`document.querySelector('.live-demo canvas').getContext('2d').getImageData(0,0,1,1).data[3]`), 255)
   console.log('PASS browser canvas, inline script, same-origin script file, cross-origin rejection and VitePress demo')
+
+  await visit('freej-live/examples/controls.html', '#play')
+  assert.equal(await evaluate(`document.querySelector('#status').value`), 'Ready')
+  await evaluate(`document.querySelector('#play').click()`)
+  await until(() => evaluate(`document.querySelector('#status').value === 'Playing'`))
+  const colorAt = (x, y) => evaluate(`Array.from(document.querySelector('#output').getContext('2d')
+    .getImageData(${x}, ${y}, 1, 1).data).join(',')`)
+  const point = (x, y) => evaluate(`(() => {
+    const canvas = document.querySelector('#output')
+    const bounds = canvas.getBoundingClientRect()
+    return { x: bounds.left + ${x} * bounds.width / canvas.width,
+             y: bounds.top + ${y} * bounds.height / canvas.height }
+  })()`)
+  const mouse = await point(80, 48)
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse })
+  await until(async () => await colorAt(80, 48) === '55,200,188,255')
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse, button: 'left', clickCount: 1 })
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 })
+  await until(async () => await colorAt(80, 48) === '242,157,84,255')
+  const touch = await point(240, 144)
+  await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch] })
+  await until(async () => await colorAt(240, 144) === '242,157,84,255')
+  await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await until(async () => await colorAt(240, 144) === '55,200,188,255')
+  await evaluate(`document.querySelector('#center').click()`)
+  await until(async () => await colorAt(160, 96) === '242,157,84,255')
+
+  const paused = await evaluate(`document.querySelector('#pause').click();
+    document.querySelector('#output').toDataURL()`)
+  assert.equal(await evaluate(`document.querySelector('#status').value`), 'Paused')
+  await delay(150)
+  assert.equal(await evaluate(`document.querySelector('#output').toDataURL()`), paused)
+  await evaluate(`document.querySelector('#play').click()`)
+  await until(() => evaluate(`document.querySelector('#output').toDataURL() !== ${JSON.stringify(paused)}`))
+  await evaluate(`document.querySelector('#stop').click(); document.querySelector('#play').click()`)
+  await until(async () => await colorAt(160, 96) === '55,200,188,255')
+  await evaluate(`document.querySelector('#stop').click()`)
+  console.log('PASS packaged controls example, CSS-scaled mouse and touch input, manual click, pause, resume and restart')
+
+  await evaluate(`(async () => {
+    const {createFreejPlayer} = await import('../player.mjs')
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 16
+    window.times = []
+    window.ends = 0
+    window.playback = createFreejPlayer(canvas, {text: 'function scene(frame) { return frame.vector(() => {}) }'}, {
+      duration: 0.35, loop: true,
+      onFrame(seconds) { times.push(seconds) },
+      onEnded() { ends++ }
+    })
+    playback.play()
+  })()`)
+  await until(() => evaluate(`times.some((seconds, index) => index > 0 && seconds < times[index - 1])`))
+  const timing = await evaluate(`({
+    startsAtZero: times[0] === 0,
+    belowDuration: times.every(seconds => seconds >= 0 && seconds < 0.35),
+    ends
+  })`)
+  assert.deepEqual(timing, { startsAtZero: true, belowDuration: true, ends: 0 })
+  await evaluate(`playback.setLoop(false)`)
+  await until(() => evaluate(`ends === 1`))
+  assert.equal(await evaluate(`times.at(-1)`), 0.35)
+  assert.equal(await evaluate(`playback.sendPointer({type: 'click', x: 4, y: 4})`), false)
+  console.log('PASS timed playback, clock wrap, live loop toggle and natural end')
 } finally {
   socket?.close()
   if (browser.exitCode === null && browser.pid) {

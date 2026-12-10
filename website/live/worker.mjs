@@ -13,7 +13,7 @@ self.onmessage = async ({ data }) => {
       runtime.load(data.source, data.width, data.height)
       self.postMessage({ type: 'ready' })
     } else if (data.type === 'frame') {
-      const pixels = runtime.frame(data.seconds)
+      const pixels = runtime.frame(data.seconds, data.pointerEvents)
       self.postMessage({ type: 'frame', pixels }, [pixels.buffer])
     }
   } catch (error) {
