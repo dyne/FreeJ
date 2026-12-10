@@ -34,6 +34,10 @@
 #include <limits>
 #include <new>
 
+#ifdef WITH_LUNASVG
+#include "lunasvg_layer_js.h"
+#endif
+
 const JSClassOps freej_wrapper_ops = {};
 bool stop_script;
 void js_sigint_handler(int) { stop_script = true; }
@@ -178,6 +182,9 @@ void *js_get_native(JSContext *, JS::Value value, const JSClass *base) {
 #endif
 #ifdef WITH_CAIRO
     {&vector_layer_class, &layer_class},
+#endif
+#ifdef WITH_LUNASVG
+    {&svg_layer_class, &layer_class},
 #endif
     {&js_kbd_ctrl_class, &js_ctrl_class},
     {&js_mouse_ctrl_class, &js_ctrl_class},

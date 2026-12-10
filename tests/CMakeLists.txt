@@ -356,6 +356,13 @@ if(FREEJ_WITH_LUNASVG)
 endif()
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
+if(FREEJ_WITH_LUNASVG)
+    add_test(NAME svg-js-lifetime COMMAND freej-script-test svg-js-lifetime)
+    add_test(NAME svg-js-animation COMMAND freej-script-test svg-js-animation)
+    set_tests_properties(svg-js-lifetime svg-js-animation PROPERTIES TIMEOUT 20
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/svg"
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+endif()
 add_executable(picture-driver show-replay/picture-driver.cpp)
 target_include_directories(picture-driver PRIVATE "${PROJECT_SOURCE_DIR}/src/include")
 if(FREEJ_STRICT_STATIC)

@@ -73,7 +73,7 @@ if(FREEJ_WITH_LUNASVG)
     set_target_properties(freej_svg_document PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(freej_svg_document PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(freej_svg_document PRIVATE lunasvg::lunasvg plutovg::plutovg)
-    target_sources(libfreej PRIVATE lunasvg_layer.cpp)
+    target_sources(libfreej PRIVATE lunasvg_layer.cpp lunasvg_layer_js.cpp)
     target_link_libraries(libfreej PRIVATE freej_svg_document lunasvg::lunasvg plutovg::plutovg)
 endif()
 
