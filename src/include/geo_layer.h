@@ -44,6 +44,7 @@ class GeoDrawing {
   static constexpr std::size_t max_marks = 65536;
   bool append(Mark mark);
   bool stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t color);
+  bool stroke_prefix(const GeoPath &path, GeoPath::Sample tip, GeoPath::Point offset, uint32_t color);
   std::size_t mark_count() const { return marks_.size(); }
   bool paint(SDL_Surface *surface) const;
  private:

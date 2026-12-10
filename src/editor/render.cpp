@@ -151,7 +151,7 @@ std::filesystem::path destination(const Project &p,const std::filesystem::path &
       if (std::filesystem::equivalent(final,p.project_path.parent_path()/subtitle.path,ec))
         throw Error("invalid_request","/output","output must not replace an attached SRT");
     for (const auto &cue:p.geometry_cues)
-      if (std::filesystem::equivalent(final,p.project_path.parent_path()/cue.path,ec))
+      if (cue.input && std::filesystem::equivalent(final,p.project_path.parent_path()/cue.path,ec))
         throw Error("invalid_request","/output","output must not replace a pinned geometry cue");
     for (const auto &layout:p.layouts) {
       if (layout.scene) for (const auto &input:layout.scene->inputs)

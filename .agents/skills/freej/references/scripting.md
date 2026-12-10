@@ -1,7 +1,10 @@
 # Script FreeJ
 
-Use `freej edit` for saved sequences and `freej -j` for live shows. Use an
-external script for batch authoring or importing timing from another tool.
+Use `freej -j` for live JavaScript and
+[direct `freej edit` commands](edit-cli.md) for saved sequences and video
+delivery. Author YAML scores as native sequences and open them with
+`freej edit play`. Start with [native cue bindings](edit-cli.md#animate-a-path-in-yaml).
+For precomputed artwork from several shows, [export and compose their cues](edit-cli.md#compose-cues-exported-by-javascript).
 
 ## Run the installed fader and composites
 
@@ -13,6 +16,9 @@ when changing an example. Use equal-sized inputs within plugin geometry limits.
 Dispose output nodes before their inputs when replacing a show.
 
 ## Automate a file edit from Python
+
+Use these helpers for batch authoring, imported timing, or when the user asks
+for automation. For a one-off edit or render, run the native CLI directly.
 
 Set `SKILL` to this skill's directory. The starter can assemble a batch
 from separate picture and sound assets. It probes the streams, places the
@@ -34,7 +40,13 @@ python3 -c 'from freej_edit import edit; print(edit("capabilities")["profile"])'
 
 Use `edit(command, *args, binary=..., cwd=...)` for [editor reports](../SKILL.md#report-formats-and-patch-recovery) that a Python script needs to parse. Pass arguments as separate strings or paths. The helper requests `--json` and returns the parsed object. Catch `EditError` to inspect `report["error"]` and `returncode`. Keep large analyze and validate reports on disk and extract the fields needed for the decision. Launch `freej edit play PROJECT` directly for interactive review.
 
-For a custom edit, compute rational times with Python fractions.Fraction, generate a fresh sequence or patch as JSON, validate it, audition a representative interval and render. A score, MIDI event list, external transcript or a hand-authored beat grid can supply time/value pairs. Convert each time to project seconds, order and deduplicate keys, and apply the parameter domain from capabilities. Use imported word alignments with matching media digest and stream for protected cuts. The editor consumes the resulting data. External project scripts execute under the caller's interpreter.
+For automated timing, compute rational times with Python fractions.Fraction
+and generate a sequence or patch as JSON. A score, MIDI event list, external
+transcript, or hand-authored beat grid can supply time/value pairs. Convert
+each time to project seconds, order and deduplicate keys, and apply the
+parameter domain from capabilities. Use imported word alignments with matching
+media digest and stream for protected cuts. Then use the
+[native delivery workflow](edit-cli.md#render-a-video).
 
 The packaged interview recipe shows an entire edit in Python, including generating titles, dialogue ducking, split/trim patches, music-driven brightness, A/B previews and delivery verification. In the static archive run `python3 examples/interview/interview.py --output review --cache review-cache` from the extracted freej directory. In a source checkout read doc/editor-demo/interview.py. Review the four join windows in contact-sheet.html. A scripted run can measure audio and verify a file; describe a listening judgment only after someone auditions the result.
 
@@ -65,7 +77,7 @@ echo("Rendered 24 live frames");
 quit();
 ```
 
-For a headless scene check on SDL3, run `SDL_VIDEODRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. This draws a live scene. For an exact media file, generate a project or keyframes and use edit render.
+For a headless scene check on SDL3, run `SDL_VIDEODRIVER=dummy freej -c -D 1 -s 80x60 -j show.js` and check its completion message. Scripted startup quit returns status 1. For a video file, build a saved edit using clips, keyframes, or exported cues and run `freej edit render`.
 
 For a seeded VectorLayer drawing, run the
 [two-ink print study](drawing.md#worked-two-ink-example).

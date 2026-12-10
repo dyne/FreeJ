@@ -7,6 +7,8 @@
 
 namespace freej_edit {
 namespace {
+constexpr std::int64_t path_reveal_version=1;
+
 [[noreturn]] void bad(const std::string &message) {
   throw Error("invalid_geometry_cue", "/geometry_cues", message);
 }
@@ -25,6 +27,35 @@ std::int64_t integer(const Json &v, std::int64_t low, std::int64_t high) {
   if (!i || *i<low || *i>high) bad("integer outside geometry cue bounds");
   return *i;
 }
+Rational cue_time(const Json &v, std::int64_t min_num) {
+  fields(v,{"num","den"});
+  return {integer(v.at("num"),min_num,INT64_MAX),integer(v.at("den"),1,INT64_MAX)};
+}
+
+Rational load_file_binding(GeometryCueBinding &b, const Json &entry, const std::filesystem::path &directory) {
+  b.path=text(entry.at("path"));
+  const std::filesystem::path relative(b.path);
+  if (relative.is_absolute() || relative.generic_string()!=b.path) bad("expected canonical project-relative cue path");
+  for (const auto &part:relative) if (part=="." || part==".." || part.empty()) bad("cue path contains a dot or empty component");
+  const auto path=directory/relative;
+  if (std::filesystem::weakly_canonical(path)!=path) bad("cue path may not traverse symlinks");
+  b.input=std::make_shared<ReviewInput>(path);
+  b.cue=std::make_shared<GeometryCue>(load_geometry_cue(b.input->opened_path(),text(entry.at("sha256"))));
+  b.input->verify();
+  fields(entry.at("range"),{"start","end"});
+  b.first=integer(entry.at("range").at("start"),0,b.cue->frames()-1);
+  b.end=integer(entry.at("range").at("end"),b.first+1,b.cue->frames());
+  b.cadence=cue_time(b.cue->document.at("cadence"),1);
+  if (text(entry.at("fit"))!="fit") bad("supported cue placement is fit");
+  const auto *layers=std::get_if<Json::Array>(&entry.at("layers").value);
+  if (!layers || layers->empty() || layers->size()>b.cue->layers()) bad("expected selected cue layer indices");
+  for (const auto &layer:*layers) {
+    const auto n=integer(layer,0,b.cue->layers()-1);
+    if (!b.layers.empty() && std::size_t(n)<=b.layers.back()) bad("select unique cue layers in saved order");
+    b.layers.push_back(n);
+  }
+  return b.at+Rational(b.end-b.first)*Rational(b.cadence.den,b.cadence.num);
+}
 }
 
 std::optional<std::int64_t> GeometryCueBinding::frame_at(Rational time) const {
@@ -35,45 +66,48 @@ std::optional<std::int64_t> GeometryCueBinding::frame_at(Rational time) const {
   return frame;
 }
 
+std::optional<double> GeometryCueBinding::progress_at(Rational time) const {
+  if (time<at) return {};
+  if (!(time<reveal_finish)) return 1.0;
+  // The difference may have a denominator too wide for a stored Rational.
+  const auto elapsed_num=__int128(time.num)*at.den-__int128(at.num)*time.den;
+  const auto elapsed_den=__int128(time.den)*at.den;
+  return std::clamp((double(elapsed_num)/double(elapsed_den)) /
+      (double(reveal_duration.num)/reveal_duration.den),0.0,1.0);
+}
+
 void load_geometry_cues(Project &p, std::set<std::string> &ids,bool infer_duration) {
   if (!p.document.has("geometry_cues")) return;
   const auto *entries=std::get_if<Json::Array>(&p.document.at("geometry_cues").value);
   if (!entries || entries->size()>16) bad("expected at most 16 geometry cue bindings");
   std::size_t bytes=0;
   for (const auto &entry:*entries) {
-    fields(entry,{"id","path","sha256","at","range","layers","fit"});
+    const bool reveal=entry.has("reveal");
+    if (reveal) {
+      fields(entry,{"id","version","at","duration","reveal"});
+      if (integer(entry.at("version"),1,INT64_MAX)!=path_reveal_version)
+        bad("unsupported path reveal version");
+    } else {
+      fields(entry,{"id","path","sha256","at","range","layers","fit"});
+    }
     GeometryCueBinding b;
     b.id=text(entry.at("id"));
     if (!ids.insert(b.id).second) bad("IDs must be globally unique");
-    b.path=text(entry.at("path"));
-    const std::filesystem::path relative(b.path);
-    if (relative.is_absolute() || relative.generic_string()!=b.path) bad("expected canonical project-relative cue path");
-    for (const auto &part:relative) if (part=="." || part==".." || part.empty()) bad("cue path contains a dot or empty component");
-    const auto path=p.project_path.parent_path()/relative;
-    if (std::filesystem::weakly_canonical(path)!=path) bad("cue path may not traverse symlinks");
-    b.input=std::make_shared<ReviewInput>(path);
-    b.cue=std::make_shared<GeometryCue>(load_geometry_cue(b.input->opened_path(),text(entry.at("sha256"))));
-    b.input->verify();
+    b.at=cue_time(entry.at("at"),0);
+    Rational finish;
+    if (reveal) {
+      b.reveal_duration=cue_time(entry.at("duration"),1);
+      b.reveal_finish=b.at+b.reveal_duration;
+      finish=b.reveal_finish;
+      b.cue=std::make_shared<GeometryCue>(parse_path_reveal(entry.at("reveal")));
+      b.layers={0};
+    } else {
+      finish=load_file_binding(b,entry,p.project_path.parent_path());
+    }
     bytes+=b.cue->document.dump().size();
     if (bytes>16*1024*1024) bad("bound cues exceed 16 MiB");
-    fields(entry.at("at"),{"num","den"});
-    b.at=Rational(integer(entry.at("at").at("num"),0,INT64_MAX),integer(entry.at("at").at("den"),1,INT64_MAX));
-    fields(entry.at("range"),{"start","end"});
-    b.first=integer(entry.at("range").at("start"),0,b.cue->frames()-1);
-    b.end=integer(entry.at("range").at("end"),b.first+1,b.cue->frames());
-    const auto &rate=b.cue->document.at("cadence");
-    b.cadence=Rational(std::get<std::int64_t>(rate.at("num").value),std::get<std::int64_t>(rate.at("den").value));
-    const auto finish=b.at+Rational(b.end-b.first)*Rational(b.cadence.den,b.cadence.num);
     if (!infer_duration && p.finish<finish)
       bad("cue interval must fit inside the sequence duration");
-    if (text(entry.at("fit"))!="fit") bad("supported cue placement is fit");
-    const auto *layers=std::get_if<Json::Array>(&entry.at("layers").value);
-    if (!layers || layers->empty() || layers->size()>b.cue->layers()) bad("expected selected cue layer indices");
-    for (const auto &layer:*layers) {
-      const auto n=integer(layer,0,b.cue->layers()-1);
-      if (!b.layers.empty() && std::size_t(n)<=b.layers.back()) bad("select unique cue layers in saved order");
-      b.layers.push_back(n);
-    }
     if (infer_duration && p.finish<finish) p.finish=finish;
     p.geometry_cues.push_back(std::move(b));
   }
@@ -82,6 +116,19 @@ void load_geometry_cues(Project &p, std::set<std::string> &ids,bool infer_durati
 Json geometry_cue_report(const Project &p, std::optional<Rational> time) {
   Json::Array entries;
   for (const auto &b:p.geometry_cues) {
+    if (const auto &reveal=b.cue->reveal) {
+      const auto progress=time ? b.progress_at(*time) : std::optional<double>();
+      if (time && !progress) continue;
+      Json::Object entry{{"id",b.id},{"type","path_reveal"},{"version",path_reveal_version},{"path_id",reveal->name},
+          {"at",b.at.json()},{"duration",b.reveal_duration.json()},{"sha256",b.cue->digest}};
+      if (progress) {
+        const auto tip=reveal->path.sample(*progress).point;
+        entry.emplace("progress",*progress);
+        entry.emplace("endpoint",Json::Object{{"x",tip.x},{"y",tip.y}});
+      }
+      entries.emplace_back(std::move(entry));
+      continue;
+    }
     const auto frame=time ? b.frame_at(*time) : std::optional<std::int64_t>();
     if (time && !frame) continue;
     Json::Object entry{{"id",b.id},{"path",b.path},{"sha256",b.cue->digest},
@@ -98,7 +145,7 @@ Json geometry_cue_report(const Project &p, std::optional<Rational> time) {
 
 void check_geometry_cue_inputs(const Project &p) {
   for (const auto &binding:p.geometry_cues)
-    if (digest_file(p.project_path.parent_path()/binding.path)!=binding.cue->digest)
+    if (binding.input && digest_file(p.project_path.parent_path()/binding.path)!=binding.cue->digest)
       throw Error("media_error","/geometry_cues","geometry cue changed during delivery or preview");
 }
 
@@ -106,10 +153,11 @@ void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
     freej_engine::Frame &frame, Rational time, const std::function<void()> &check, bool transparent) {
   using Surface=std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>;
   for (const auto &b:p.geometry_cues) {
-    const auto index=b.frame_at(time);
-    if (!index) continue;
-    if (check) check();
     const auto &cue=*b.cue;
+    const auto progress=cue.reveal ? b.progress_at(time) : std::optional<double>();
+    const auto index=cue.reveal ? std::optional<std::int64_t>() : b.frame_at(time);
+    if (!index && !progress) continue;
+    if (check) check();
     Surface surface(SDL_CreateSurface(cue.width,cue.height,SDL_PIXELFORMAT_ARGB8888),SDL_DestroySurface);
     if (!surface) throw Error("unavailable_capability","/geometry_cues","could not allocate cue canvas");
     SDL_Rect destination{0,0,layout.width,layout.height};
@@ -141,8 +189,11 @@ void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
         }
       } else
 #endif
-      if (!cue.drawing(*index,layer).paint(surface.get()))
-        throw Error("media_error","/geometry_cues","could not rasterize geometry cue");
+      {
+        const auto drawing=progress ? cue.reveal->drawing(*progress) : cue.drawing(*index,layer);
+        if (!drawing.paint(surface.get()))
+          throw Error("media_error","/geometry_cues","could not rasterize geometry cue");
+      }
       for (int y=0;y<destination.h;++y) {
         if (check && y%64==0) check();
         const int sy=std::min(cue.height-1,int((std::int64_t(2*y+1)*cue.height)/(2*destination.h)));

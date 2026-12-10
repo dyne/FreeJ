@@ -120,10 +120,16 @@ without changing the readable hold.
 
 ## Bake the cue into a saved edit
 
+Deliver YAML motion as a standard FreeJ sequence that opens with
+`freej edit play`. For a path drawing on with a marker at its tip, use
+the [inline reveal](edit-cli.md#animate-a-path-in-yaml) and set its timing in
+the sequence. For clip motion, use native sequence controls and keyframes.
+
 For a video clip carrying the overlay, [place it in a named layout](design.md#adapt-a-saved-sequence-to-a-named-box)
 at the resting bounds. Bake the sampled position offset and opacity into
-`transform.controls`. Use the same cadence in the sequence. Insert this
-before `quit()` in the show to print the title's controls as JSON.
+`transform.controls`. Use the same cadence in the sequence. If the motion
+comes from an existing show, run this authoring helper before `quit()`
+to print the title's controls as data for the sequence.
 
 ```javascript
 function bakeClipControls(sample, rest, startFrame = 0) {
