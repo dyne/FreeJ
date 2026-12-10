@@ -251,6 +251,40 @@ digest checks. The `freej-edit` drawing guide includes a runnable
 frames can also use trim windows, dashes, nested affine transforms, clips,
 opacity groups, alpha masks, mask blur, and gradients.
 
+### Filter part of a live VectorLayer
+
+Use `frame.effectGroup({plugin, controls, opacity, padding, time, tint, mask}, draw)`
+inside a synchronous `VectorLayer.draw()` callback. The group starts
+transparent, inherits the current ink, stroke style and transform, and
+has a fresh path. `draw` receives its own temporary drawing target.
+Earlier layers and earlier marks on the frame stay out of the filter input.
+After filtering, FreeJ composites the result over the frame with source-over.
+The surrounding clip still applies, and the complete frame publishes when
+the outer draw succeeds.
+
+- `plugin` is an installed one-input frei0r ID from `freej edit capabilities`.
+  `controls` is an optional object of typed `pN` values. `time` is in seconds
+  and defaults to zero. Each call creates a fresh plugin instance.
+- `opacity` scales the filtered result from 0 to 1 and defaults to 1. The
+  adapter passes straight alpha to the filter and associates the result
+  before handing it back to Cairo.
+- `tint` is optional packed `0xRRGGBBAA`. With a tint, the engine passes
+  input coverage as opaque grayscale, then uses the filtered red channel
+  as coverage for the tint. Use this with filters such as `builtin:IIRblur`
+  that leave alpha unchanged. The blur can spread outside the original stroke.
+- `padding` adds transparent pixels on each side before rounding up to the
+  filter's multiple-of-eight dimensions. It defaults to 16, accepts integers
+  from 0 to 128, and must leave the padded canvas at or below 2048 per side.
+- `mask` is an optional synchronous drawing callback. Its alpha constrains
+  the filtered output. Leave it out to let the halo spread.
+
+Nested effect groups are rejected. A callback error, a rejected drawing
+operation, or a filter failure leaves the previous frame visible. Live
+plugin groups are a scripting API. For saved vector cues, use
+`beginGroup`, `beginMask`, `blurMask(radius)`, `endMask` and `endGroup`, or
+generate those commands with `lib/vector-glow.js`. The glow helper keeps
+both halo gains independent of the sharp core's opacity.
+
 ### Put a geometry cue over footage
 
 Add an optional `geometry_cues` array to a version-2 sequence. To place the

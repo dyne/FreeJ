@@ -39,51 +39,24 @@ function drawSeal(layer) {
 }
 ```
 
-Keep the coordinates or drawing function if you want to paint the shape
-again. Paint the first image before starting the layer. The Cairo surface
-retains its pixels, so repaint a known background when redrawing and give
-the engine a tick to publish the update before sampling it. See the
-[two-layer show](layers.md#run-a-two-layer-show).
+Keep the geometry or drawing function for reuse across frames. Draw moving
+overlays with the atomic callback below.
 
 ## Reveal a stroke by distance
 
-On builds with `VectorLayer.path()`, create a path once with `moveTo()`,
-`lineTo()`, `bezierCurveTo()` and `closePath()`. `path.length()` reports its
-measured pixel length. Pass progress from 0 to 1 as `end` to
-`layer.stroke(path, {end, color})` and use `path.pointAt(end)` for a moving
-tip. Advance progress linearly for a constant-speed trace or ease it to
-emphasize the start or arrival. The stroke and tip use the same path measure.
-
-On each redraw, `layer.clear(0)` resets the surface to transparent. Draw the
-stroke and any tip for that frame, then advance the show. Use the measured
-path for a handwritten signature, a trace following a border, or an accent
-that draws on behind a title. See [Choreography](choreography.md) for staging
-and tying the reveal to the picture.
+Create a path once with `layer.path()`. Within an atomic redraw, use
+`g.stroke(path, {end, color})` with normalized progress and
+`path.pointAt(end)` for the tip. Use linear progress for a constant-speed
+trace or ease it to emphasize the start or arrival. See
+[measured paths and trim](#animate-paths-and-styles) and
+[choreography](choreography.md) for staging the motion.
 
 ## Redraw and save with VectorLayer
 
-Check the methods on a VectorLayer instance in the FreeJ binary that will
-run the show. For a live transparent overlay, prefer `layer.draw(callback)`
-when `typeof layer.draw === "function"`. Clear the scoped drawing target
-to transparent first, then draw the entire overlay for that frame in the
-same synchronous callback. The finished overlay replaces the previous
-frame after the callback succeeds. Use the same pattern for a moving mask,
-a cursor trail that fades out, or an outline that follows a panel.
-On builds with `clear(0)`, use the direct redraw in
-[Reveal a stroke by distance](#reveal-a-stroke-by-distance) for a frame-driven
-show. Use GeometryLayer's `draw()` if the build lacks VectorLayer atomic
-publication and the overlay needs that guarantee.
-
-For a saved drawing, prefer the vector cue workflow when the build exposes
-`layer.exportCue` and `layer.cueFrame`. Author the resolved frame commands
-using that build's vector cue schema, including the canvas, cadence, layer
-order, clear and drawing commands. Export with `layer.exportCue(path, JSONtext)`
-to a fresh project-relative path and retain the returned SHA-256. Use
-`layer.cueFrame(path, SHA256, frameIndex, layerIndex)` with a matching canvas
-for standalone readback. For sequence playback and delivery,
-[bind the cue over footage](#place-a-cue-over-footage) and validate with the
-editor binary that will render it. Compare a representative live frame
-with the saved preview at the same cadence before building a longer cue.
+Use [atomic draw and cue export](#draw-and-save-a-moving-vectorlayer-overlay)
+for transparent overlays, trails, and masks. Check for these methods in the
+FreeJ build running the show. Use GeometryLayer for existing cues or older
+builds requiring atomic redraw.
 
 ## Use GeometryLayer for existing cues and compatibility
 
@@ -541,11 +514,55 @@ In a live script, call `layer.rgba("straight")` or
 time with `layer.draw()`, then read the result. If you request pixels from
 inside the callback, you get the previous complete frame.
 
+## Filter part of a VectorLayer
+
+Inside `layer.draw()`, put only the marks the filter should see in
+`g.effectGroup(options, callback)`. FreeJ starts the group transparent,
+filters its pixels, and composites the result at that point in drawing order.
+Draw the sharp core afterward. Use `mask` only when the filtered result needs
+to be contained inside a region.
+
+```javascript
+function petal(g) {
+    g.beginPath();
+    g.moveTo(32, 90);
+    g.bezierCurveTo(85, 10, 170, 5, 245, 90);
+    g.lineWidth = 3;
+    g.lineCap = "round";
+    g.stroke();
+}
+function redraw(seconds, haloGain, coreOpacity) {
+    layer.draw(g => {
+        g.clear();
+        for (const [amount, tint, gain] of [[0.38, 0x4488ffff, 0.6],
+                                           [0.20, 0x99ccffff, 0.8]]) {
+            g.effectGroup({
+                plugin: "builtin:IIRblur", controls: {p1: amount},
+                tint, opacity: gain * haloGain, padding: 32, time: seconds,
+            }, petal);
+        }
+        g.beginGroup();
+        g.color(0xf0fbffff);
+        petal(g);
+        g.endGroup(coreOpacity);
+    });
+}
+```
+
+Look up the installed one-input filter ID and its `pN` controls with
+`freej edit capabilities`. With `tint`, the group filters coverage and colors
+it with packed RGBA. This lets IIRblur spread the halo because its normal
+output copies input alpha. For color effects, omit `tint` to use the plugin's
+straight RGBA result. See the [effect group API](../guide/editor.md#filter-part-of-a-live-vectorlayer)
+for padding, opacity, and output masks.
+
 ## Add a stroke glow
 
-Load `include("lib/vector-glow.js")` and pass a list of Cairo path commands
-to `VectorGlow.stroke()`. The recipe takes the same stroke mask for each
-halo, blurs it at two radii, tints each result, and draws the sharp core last.
+For glow that also plays in saved cues, load `include("lib/vector-glow.js")`.
+`VectorGlow.stroke(pathCommands, options)` returns ordinary drawing commands
+for two tinted halos and a sharp core. Run those commands on the draw target,
+or save them after a clear in a vector cue. Keep geometry and timing in
+JavaScript.
 
 ```javascript
 const marks = VectorGlow.stroke([
@@ -563,9 +580,6 @@ layer.draw(g => {
 });
 ```
 
-Animate `wideGain` and `narrowGain` independently of `coreOpacity`. Save
-the same command array after a clear in a vector cue to replay the glow
-without the show script. The underlying `blurMask(radius)` command works
-inside an alpha mask and blurs coverage in canvas pixels using two
-separable box passes. Increase canvas padding to keep the outer halo
-inside the rendered overlay.
+Set `wideGain` and `narrowGain` independently of `coreOpacity`. The engine
+handles mask blur, tint compositing, and atomic publication. Leave room on
+the canvas for the outer halo.

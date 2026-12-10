@@ -57,18 +57,15 @@ sequence by hand, use the [three-second interview project](references/timeline.m
 - [JavaScript host and Python helpers](references/scripting.md): live faders,
   composite recipes and generated edits. Set `SKILL` to this directory;
   Python helpers accept the chosen executable through `FREEJ_BIN`.
-- [Design](references/design.md): typography, safe areas, Clay layouts and
-  portrait adaptation. [Drawing](references/drawing.md): prefer VectorLayer
-  for live drawing, transparent redraws and saved cues. Check the build's
-  drawing APIs before choosing a fallback. See the
-  [hatch study](references/drawing.md#run-the-installed-hatch-study)
-  and [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show).
-  [Vector overlay](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay):
-  atomically draw, save, and replay transparent Cairo cues over footage.
-  [Path animation](references/drawing.md#animate-paths-and-styles) covers
-  distance, trim, stroke styles, groups, masks, and motion controls.
-  See [transparent frame export](references/drawing.md#export-a-transparent-frame)
-  and the [stroke glow recipe](references/drawing.md#add-a-stroke-glow).
+- [Design](references/design.md) covers typography, safe areas, Clay layouts, and portrait adaptation.
+- [Drawing](references/drawing.md) covers atomic VectorLayer redraw, distance-based paths and
+  [motion controls](references/drawing.md#animate-paths-and-styles),
+  [isolated filters and glow](references/drawing.md#filter-part-of-a-vectorlayer),
+  [saved cues](references/drawing.md#draw-and-save-a-moving-vectorlayer-overlay),
+  and [direct RGBA export](references/drawing.md#export-a-transparent-frame).
+  Use the [hatch study](references/drawing.md#run-the-installed-hatch-study)
+  or [fingerprint show](references/drawing.md#play-the-installed-fingerprint-show)
+  for existing drawing recipes.
 
 ## Review and deliver
 
