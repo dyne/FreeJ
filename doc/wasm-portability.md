@@ -201,12 +201,24 @@ python3 -B tests/mozjs_wasi_sdk.py unpack \
 bash tests/mozjs-wasi-smoke.sh "$sdk" "$work/relocated" "$work/smoke"
 ```
 
-The smoke test also links the portable frei0r bundle into the same WASI
-module as SpiderMonkey. A script enumerates exactly 161 linked descriptors
-and calls `invert0r` with a known pixel result. The bundle runs its own
-registry and consumer checks. The pinned frei0r source classifies 12 additional
-plugins as dependent on Cairo, OpenCV, GAVL, or OpenGL/EGL. Its static
-registry also excludes `colgate` and `ndvi` under its dynamic-loading
-classification. This SDK and its test programs cover the engine and portable
-plugins. The FreeJ CLI, native show bindings and media adapters require
-separate porting work.
+The smoke test links 172 CPU frei0r plugins into the same WASI module as
+SpiderMonkey and runs the upstream registry and consumer checks. The build
+includes the Cairo and GAVL effects. Its target build recipe classifies
+`colgate` as a C effect and `ndvi` as a Cairo effect. The inventory excludes
+`facebl0r` and `facedetect` (OpenCV) and `shadert0y` (OpenGL/EGL).
+
+The nightly also packages `freej-vector-replay.wasm`, a headless replay of
+the liquid emblem. Run it with a WASI Preview 1 runtime, for example
+`wasmtime run freej-vector-replay.wasm`. The same animation function runs in
+SpiderMonkey and draws through FreeJ's `VectorPainter`. The replay compares
+frames at fixed times, verifies the nine-second loop, and checks the pixels
+as it adds and removes two frei0r Invert0r passes. The native script test
+runs the same drawing with `VectorLayer.draw()` and checks pixels published
+by the layer worker as its filter chain changes.
+
+To run the interactive original with the filter changes in a native FreeJ
+build with Cairo and Invert0r, use
+`freej -c -s 640x640 -j tests/show-replay/liquid-emblem-live.js`.
+The WASI replay covers the shared drawing, scripting and filter kernels.
+The FreeJ CLI, SDL window, keyboard controller and media adapters still
+require native builds.

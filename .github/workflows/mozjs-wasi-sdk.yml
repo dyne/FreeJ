@@ -14,7 +14,16 @@ on:
       - 'tests/mozjs-probe/engine.lock'
       - 'tests/mozjs-probe/wasi.lock'
       - 'tests/native-ci.lock'
+      - 'tests/wasi-graphics*'
       - 'tests/show-replay/wasi-js-probe.cpp'
+      - 'tests/show-replay/wasi-vector-probe.cpp'
+      - 'tests/show-replay/liquid-emblem-live.js'
+      - 'tests/show-replay/liquid-emblem-wasi.js'
+      - 'src/vector_painter.cpp'
+      - 'src/vector_painter.h'
+      - 'src/geo_path.cpp'
+      - 'src/include/geo_path.h'
+      - 'src/rgba_pixels.h'
 
 permissions:
   contents: read
@@ -40,7 +49,7 @@ jobs:
       - name: Provision SDK producer tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates ccache clang cmake curl gh git lld llvm m4 make ninja-build pkgconf python3 xz-utils
+          apt-get install -y --no-install-recommends autotools-dev build-essential ca-certificates ccache clang cmake curl gh git lld llvm m4 make meson ninja-build pkgconf python3 xz-utils
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -77,6 +86,12 @@ jobs:
           name: mozjs-sdk-wasm32-wasip1
           path: ${{ runner.temp }}/mozjs-sdk-wasm32-wasip1.tar.xz
           if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.candidate.outputs.tag != ''
+        with:
+          name: freej-wasi-vector-replay
+          path: ${{ runner.temp }}/wasi-smoke/freej-vector-replay.wasm
+          if-no-files-found: error
 
   publish:
     needs: sdk
@@ -91,10 +106,16 @@ jobs:
         with:
           name: mozjs-sdk-wasm32-wasip1
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: freej-wasi-vector-replay
+          path: ${{ runner.temp }}
       - name: Attest the tested SDK
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/mozjs-sdk-wasm32-wasip1.tar.xz
+          subject-path: |
+            ${{ runner.temp }}/mozjs-sdk-wasm32-wasip1.tar.xz
+            ${{ runner.temp }}/freej-vector-replay.wasm
       - name: Publish the tested dependency release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +124,7 @@ jobs:
           version=${TAG#mozjs-wasi-sdk-}
           version=${version%-*}
           gh release create "$TAG" "$RUNNER_TEMP/mozjs-sdk-wasm32-wasip1.tar.xz" \
+            "$RUNNER_TEMP/freej-vector-replay.wasm" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "SpiderMonkey $version WASI SDK" \
-            --notes "Standalone SpiderMonkey for wasm32-wasip1. Includes the shell, static library, headers, input locks and license notices."
+            --notes "Standalone SpiderMonkey for wasm32-wasip1, with its shell, library, headers, locks and notices. The FreeJ vector replay module exercises the shared Cairo painter and 172 CPU frei0r plugins without GL or OpenCV."

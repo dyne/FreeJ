@@ -42,6 +42,18 @@ bool invert(JSContext *cx, unsigned argc, JS::Value *vp) {
 }
 
 int main() {
+  for (const char *id : {"cairogradient", "colgate", "ndvi", "rgbparade", "scale0tilt", "vectorscope"}) {
+    if (!f0r_bundle_plugin_by_id(id)) {
+      std::fprintf(stderr, "missing CPU-only plugin %s\n", id);
+      return 1;
+    }
+  }
+  for (const char *id : {"facebl0r", "facedetect", "shadert0y"}) {
+    if (f0r_bundle_plugin_by_id(id)) {
+      std::fprintf(stderr, "unexpected OpenCV or GL plugin %s\n", id);
+      return 1;
+    }
+  }
   if (!JS_Init()) return 1;
   struct Shutdown { ~Shutdown() { JS_ShutDown(); } } shutdown;
   std::unique_ptr<JSContext, decltype(&JS_DestroyContext)> cx(JS_NewContext(32 * 1024 * 1024), JS_DestroyContext);
@@ -53,7 +65,7 @@ int main() {
   if (!JS::InitRealmStandardClasses(cx.get()) ||
       !JS_DefineFunction(cx.get(), global, "pluginCount", count, 0, 0) ||
       !JS_DefineFunction(cx.get(), global, "invert", invert, 0, 0)) return 1;
-  static const char source[] = "pluginCount() === 161 && invert() === 0xffefdfbf";
+  static const char source[] = "pluginCount() === 172 && invert() === 0xffefdfbf";
   JS::SourceText<mozilla::Utf8Unit> script;
   if (!script.init(cx.get(), source, std::strlen(source), JS::SourceOwnership::Borrowed)) return 1;
   JS::CompileOptions compile(cx.get());

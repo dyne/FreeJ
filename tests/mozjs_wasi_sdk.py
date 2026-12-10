@@ -21,7 +21,11 @@ ASSET = "mozjs-sdk-wasm32-wasip1.tar.xz"
 RECIPES = (
     "tests/mozjs-inputs.sh", "tests/mozjs_sdk.py", "tests/mozjs-wasi-build.sh",
     "tests/mozjs-wasi-smoke.sh", "tests/mozjs_wasi_sdk.py",
-    "tests/show-replay/wasi-js-probe.cpp", "tests/native-ci.lock", WORKFLOW,
+    "tests/show-replay/wasi-js-probe.cpp", "tests/native-ci.lock", "tests/wasi-graphics.lock",
+    "tests/wasi-graphics-build.sh", "tests/wasi-graphics-patches.py",
+    "tests/show-replay/wasi-vector-probe.cpp", "tests/show-replay/liquid-emblem-live.js",
+    "tests/show-replay/liquid-emblem-wasi.js", "src/vector_painter.cpp", "src/vector_painter.h",
+    "src/geo_path.cpp", "src/include/geo_path.h", "src/rgba_pixels.h", WORKFLOW,
 )
 
 
