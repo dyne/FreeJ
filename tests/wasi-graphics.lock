@@ -1,0 +1,4 @@
+# Static CPU-only graphics libraries for the FreeJ WASI build.
+a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239 https://www.cairographics.org/releases/pixman-0.46.4.tar.xz
+445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb https://www.cairographics.org/releases/cairo-1.18.4.tar.xz
+51aaac41391a915bd9bad07710957424b046410a276e7deaff24a870929d33ce https://downloads.sourceforge.net/project/gmerlin/gavl/1.4.0/gavl-1.4.0.tar.gz

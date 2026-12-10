@@ -170,3 +170,55 @@ The bounded Actions job runs the native and WebAssembly comparison on
 The tested scope ends at one ordered frame tick and this deterministic
 static effect. Native layer lifetimes, codecs, sockets, devices, scripts and
 frontends remain with their native adapters.
+
+## Reusable SpiderMonkey WASI SDK
+
+The [SpiderMonkey WASI nightly](../.github/workflows/mozjs-wasi-sdk.yml)
+builds the pinned Firefox source for `wasm32-wasip1`. Every new set of
+inputs produces a separate attested dependency prerelease with
+`mozjs-sdk-wasm32-wasip1.tar.xz`. The archive contains the WASI shell,
+embeddable static library, JSAPI headers, build configuration, input locks
+and license notices. The workflow unpacks the archive into a new directory
+before testing the shell and linking a JSAPI consumer.
+
+To retrieve and verify the SDK for the current checkout, use an authenticated
+GitHub CLI with attestation support:
+
+```sh
+python3 -B tests/mozjs_wasi_sdk.py fetch /path/to/new/mozjs-wasi
+```
+
+A Linux x86-64 producer can recreate the SDK with the pinned inputs:
+
+```sh
+work=/path/to/new/wasi-build
+bash tests/mozjs-wasi-build.sh "$work"
+sdk="$work/toolchain/wasi-sdk"
+python3 -B tests/mozjs_wasi_sdk.py pack \
+  "$work/source" "$work/obj" "$sdk" "$work/stage" "$work/mozjs-sdk-wasm32-wasip1.tar.xz"
+python3 -B tests/mozjs_wasi_sdk.py unpack \
+  "$work/mozjs-sdk-wasm32-wasip1.tar.xz" "$work/relocated"
+bash tests/mozjs-wasi-smoke.sh "$sdk" "$work/relocated" "$work/smoke"
+```
+
+The smoke test links 172 CPU frei0r plugins into the same WASI module as
+SpiderMonkey and runs the upstream registry and consumer checks. The build
+includes the Cairo and GAVL effects. Its target build recipe classifies
+`colgate` as a C effect and `ndvi` as a Cairo effect. The inventory excludes
+`facebl0r` and `facedetect` (OpenCV) and `shadert0y` (OpenGL/EGL).
+
+The nightly also packages `freej-vector-replay.wasm`, a headless replay of
+the liquid emblem. Run it with a WASI Preview 1 runtime, for example
+`wasmtime run freej-vector-replay.wasm`. The same animation function runs in
+SpiderMonkey and draws through FreeJ's `VectorPainter`. The replay compares
+frames at fixed times, verifies the nine-second loop, and checks the pixels
+as it adds and removes two frei0r Invert0r passes. The native script test
+runs the same drawing with `VectorLayer.draw()` and checks pixels published
+by the layer worker as its filter chain changes.
+
+To run the interactive original with the filter changes in a native FreeJ
+build with Cairo and Invert0r, use
+`freej -c -s 640x640 -j tests/show-replay/liquid-emblem-live.js`.
+The WASI replay covers the shared drawing, scripting and filter kernels.
+The FreeJ CLI, SDL window, keyboard controller and media adapters still
+require native builds.

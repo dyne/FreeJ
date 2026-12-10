@@ -345,6 +345,12 @@ if(FREEJ_WITH_CAIRO)
     add_test(NAME freej-script-vector-atomic COMMAND freej-script-test vector-atomic)
     set_tests_properties(freej-script-vector-path freej-script-vector-atomic
         PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    if(FREEJ_STRICT_STATIC)
+        add_test(NAME freej-script-liquid-emblem COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/test-liquid-emblem.py"
+            "$<TARGET_FILE:freej-script-test>")
+        set_tests_properties(freej-script-liquid-emblem PROPERTIES TIMEOUT 35)
+    endif()
 endif()
 add_test(NAME freej-layer-formats COMMAND freej-script-test layer-formats
     "${CMAKE_CURRENT_SOURCE_DIR}/editor/fixtures/legacy-layout/source.mkv")

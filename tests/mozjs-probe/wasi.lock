@@ -1,0 +1,4 @@
+# WASI SDK 34.0 for Linux x86_64 (WASI Preview 1).
+b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz
+# Target standard library for the Rust 1.95.0 host compiler in engine.lock.
+86e5b6d98c7520bb9c3ad4f8cbbbf14beaf230b0f06b437db398e3c4f7dae43e https://static.rust-lang.org/dist/2026-04-16/rust-std-1.95.0-wasm32-wasip1.tar.xz
