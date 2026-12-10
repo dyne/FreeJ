@@ -22,6 +22,8 @@ for name in plugins manifest provenance omissions; do
     printf '{}\n' > "$docs/frei0r/$name.json"
 done
 mkdir -p "$docs/editor/transitions"
+mkdir -p "$docs/examples/svg"
+cp "$repo/doc/editor-demo/svg/bolt-washer.js" "$repo/website/live/examples/bolt-washer.svg" "$docs/examples/svg/"
 cp -a "$scripts/../../doc/editor-demo/transitions/." "$docs/editor/transitions/"
 rm "$docs/editor/transitions/generate-assets.py"
 cp "$scripts/../../doc/"{editing-guide,scripting-picture,scripting-recipes}.md "$docs/"
@@ -67,6 +69,7 @@ freej/.agents/skills/freej/references/frei0r-inventory.json
 freej/.agents/skills/freej/references/frei0r-reference.md
 freej/.agents/skills/freej/references/layers.md
 freej/.agents/skills/freej/references/scripting.md
+freej/.agents/skills/freej/references/svg.md
 freej/.agents/skills/freej/references/timeline.md
 freej/.agents/skills/freej/scripts/design_text.js
 freej/.agents/skills/freej/scripts/fingerprint-show.js
@@ -89,6 +92,8 @@ freej/examples/layouts/layouts.js
 freej/examples/lib/param.js
 freej/examples/scripting-picture.md
 freej/examples/scripting-recipes.md
+freej/examples/svg/bolt-washer.js
+freej/examples/svg/bolt-washer.svg
 freej/examples/transitions/A.mov
 freej/examples/transitions/A.png
 freej/examples/transitions/B.mov

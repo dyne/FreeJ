@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 100 50">
+  <g id="bolt" transform="translate(30 25)">
+    <path class="shank" fill="#f3b84b" d="M10 -3H24V3H10Z"/>
+    <path id="washer" fill="#39c0b9" fill-rule="evenodd"
+          d="M-11 0A11 11 0 1 0 11 0A11 11 0 1 0 -11 0Z
+             M-5 0A5 5 0 1 0 5 0A5 5 0 1 0 -5 0Z"/>
+  </g>
+  <path id="square" fill="#6271d9" d="M76 18H92V32H76Z"/>
+</svg>

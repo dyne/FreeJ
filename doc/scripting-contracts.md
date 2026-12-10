@@ -40,6 +40,19 @@ For a live music response, call `audio.fft()` once per update and then
 of the 16 values returned by `audio.get_harmonic(i)` for indices 0 through 15.
 Reading it preserves the current smoothing state.
 
+### Retained SVG artwork
+
+Use `new SVGLayer(width, height)` or `new LunaSvgLayer(width, height)` in
+builds with LunaSVG. Open an SVG once, keep its named group or element handles,
+and set an absolute pose for each frame. The bundled bolt and washer show is
+under `examples/svg` in the static package and `share/doc/freej/examples/svg`
+under a CMake install prefix. From that directory, run
+`freej -s 320x192 -j bolt-washer.js` with that build on PATH.
+
+The installed documentation includes the complete API in
+`skills/freej/references/svg.md` alongside this file. It covers IDs, anonymous
+elements, transforms, paint, bounds, and picking.
+
 ### GeometryLayer contours
 
 | Method | Points | Drawing |
