@@ -53,6 +53,10 @@
 #include <impl_layers.h>
 #include <linklist.h>
 
+#ifdef WITH_LUNASVG
+#include "lunasvg_layer_js.h"
+#endif
+
 Context *global_environment;
 
 namespace {
@@ -218,6 +222,13 @@ bool JsExecutionContext::init_class() {
     layer_methods,
     nullptr);
   object_proto = layer_object; // following registrations inherit from parent class Layer
+
+#ifdef WITH_LUNASVG
+  svg_node_prototype_.init(cx);
+  svg_text_prototype_.init(cx);
+  if (!register_svg_layer(cx, obj, object_proto, &svg_node_prototype_, &svg_text_prototype_))
+    return false;
+#endif
 
   REGISTER_CLASS("GeometryLayer",
     geometry_layer_class,

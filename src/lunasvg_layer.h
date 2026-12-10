@@ -29,6 +29,14 @@ public:
     std::shared_ptr<const freej::SvgDocument::Frame> render_element(
         freej::SvgDocument::Handle part, freej::SvgDocument::Target target);
 
+    // The binding reads or edits native values here, then publishes them to JS
+    // after releasing the drawing lock. The callback must never call JS.
+    template<typename Operation>
+    void with_svg_document(Operation operation) {
+        std::lock_guard lock(drawing_mutex_);
+        if (document_)
+            operation(*document_);
+    }
 private:
     bool replace_document(std::string_view xml, const char *filename);
     void *feed() override;

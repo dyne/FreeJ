@@ -33,3 +33,39 @@ Matrices use the six SVG affine coefficients. `localMatrix` reads the transform 
 Bounds are available in element, parent, or intrinsic viewport coordinates. Picking uses the intrinsic viewport and returns the topmost element whose paint bounds hit, so a transparent hole can still pick that element. Stretch fills the target and contain centers the viewport with transparent margins. Pixel hit testing inverts that fit and excludes the margins. An element snapshot fits the part's parent-space paint bounds and paints the selected element or subtree in isolation.
 
 Snapshots are immutable, target-sized straight RGBA with a byte stride of four times the width. Layout is deferred until a geometry observation or raster needs it. A whole-frame read at the cached size and fit shares the previous snapshot until a successful edit or replacement. The parse, layout and raster counters expose this behavior independently of snapshot lifetime.
+
+## Native JavaScript animation
+
+The native `SVGLayer` and `LunaSvgLayer` constructors share the Layer interface. `open(path)` and `loadSVG(xml)` return a boolean. Selection and traversal preserve authored order and return the same wrapper for a part within the layer's current document generation. A missing singular lookup yields `null`. An ambiguous `byId` and any access to a node after document replacement or close throw.
+
+`hasAttribute`, `getAttribute`, and `supportsAttribute` let a script inspect an element before editing it. `getAttribute` returns the renderer's string value or `null`. `setAttribute(name, value)` and `setAttributes(attributes)` accept strings and finite numbers, with numbers interpreted in SVG user units where applicable. A batch takes a plain object with own enumerable data properties and applies only after validating every entry. `setFill`, `setStroke`, `setStrokeWidth`, `setOpacity`, and `setVisible` edit presentation attributes. The opacity helper takes a number from 0 to 1. Set `data` on a `#text` child to change its text. `applyStyleSheet(css)` uses the renderer's CSS precedence. Mutation methods return `true` on success and throw for unsupported or invalid edits.
+
+The matrix getters return plain objects with numeric `a`, `b`, `c`, `d`, `e`, and `f` fields, or `null` where the node has no matrix in that space. `setMatrix(a, b, c, d, e, f)` replaces the transform. Relative `translate(x, y)`, `rotate(degrees[, cx, cy])`, `scale(x, y)`, and `shear(x, y)` post-multiply it. The pivot defaults to the local origin. `resetToAuthoredTransform()` restores the loaded pose. Both constructors provide `rotationMatrix`, `multiplyMatrices`, and `invertMatrix` helpers. Inversion returns `null` for a singular matrix.
+
+`bounds("element")` reports untransformed paint bounds and is the default. `bounds("parent")` includes the renderer's local placement. `bounds("global")` includes ancestor transforms and the root viewBox mapping into the intrinsic viewport. Bounds are plain objects with `x`, `y`, `width`, and `height`. `hitTest(x, y)` takes intrinsic viewport coordinates and tests paint bounds, including transparent holes. The topmost matching element wins. `viewportPoint(x, y)` maps layer pixels through the layer's contain fit and returns `{x, y}` or `null` outside the artwork viewport. `hitTestPixels(x, y)` combines the two operations. Pixel coordinates are relative to the SVG layer before any screen placement.
+
+`node.renderElement(width, height[, fit])` renders only that element and its subtree, fitted to its parent-space paint bounds. Fit defaults to `"contain"` and also accepts `"stretch"`. The snapshot has `width`, `height`, `stride`, `alpha: "straight"`, and a separate `Uint8Array` named `pixels`. Rows run from top to bottom. Editing the array leaves the artwork intact.
+
+Capture the authored transform once and compose a fresh rotation each frame. Multiplying `rest` by `rotation` applies the local rotation first, then the authored transform. Changing the callback's elapsed time directly produces the same pose for that time, even when frames are replayed in reverse.
+
+```js
+const layer = new SVGLayer(640, 360);
+if (!layer.open("artwork.svg") || !add_layer(layer)) throw Error("Cannot open artwork");
+
+const bolt = layer.byId("bolt");
+const rest = bolt.authoredMatrix();
+
+function pose(elapsedSeconds) {
+    const rotation = SVGLayer.rotationMatrix(45 * elapsedSeconds, 6, 4);
+    const {a, b, c, d, e, f} = SVGLayer.multiplyMatrices(rest, rotation);
+    bolt.setMatrix(a, b, c, d, e, f);
+}
+
+const trigger = new TriggerController();
+const started = Date.now();
+trigger.frame = function () {
+    pose((Date.now() - started) / 1000);
+    return true;
+};
+register_controller(trigger);
+```

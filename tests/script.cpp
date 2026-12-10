@@ -253,6 +253,135 @@ void layer_formats(const char *movie_path) {
 #endif
 }
 
+#ifdef WITH_LUNASVG
+void svg_js_lifetime() {
+    Context context;
+    require(context.js != nullptr, "initialize SVG script interpreter");
+    auto *screen = attach_screen(context);
+    auto collect = [&] {
+        context.js->with_owner([&] {
+            JSContext *cx = context.js->global_context;
+            JsRealmScope realm(*context.js->global_runtime);
+            JS::PrepareForFullGC(cx);
+            JS::NonIncrementalGC(cx, JS::GCOptions::Shrink, JS::GCReason::API);
+        });
+    };
+    evaluate(context, R"JS(
+        function check(value, message) { if (!value) throw Error(message); }
+        function throws(callback, pattern) {
+            try { callback(); } catch (error) {
+                check(pattern.test(String(error)), String(error));
+                return;
+            }
+            throw Error("expected exception matching " + pattern);
+        }
+        var svg = new SVGLayer(80, 40);
+        var explicit = new LunaSvgLayer(80, 40);
+        check(SVGLayer.prototype === LunaSvgLayer.prototype, "constructors share a prototype");
+        check(svg instanceof Layer && explicit instanceof SVGLayer && svg instanceof LunaSvgLayer,
+              "both constructors share Layer inheritance");
+        throws(() => new SVGLayer(0, 40), /dimensions/);
+        throws(() => new LunaSvgLayer(80, 4.5), /dimensions/);
+        throws(() => new SVGLayer(65536, 40), /dimensions/);
+        check(svg.w === 80 && svg.h === 40, "native dimensions");
+        svg.name = "artwork";
+        svg.activate();
+        check(svg.name === "artwork", "existing Layer name property");
+        check(svg.root === null && svg.byId("missing") === null && svg.query("rect") === null,
+              "no document yields no match");
+        check(svg.queryAll("rect").length === 0, "no document yields an empty array");
+        check(svg.open("renderer-contract.svg") && explicit.open("renderer-contract.svg"),
+              "load through both constructors");
+        check(add_layer(svg), "register the loaded artwork as a Layer");
+        check(svg.filename === "renderer-contract.svg", "existing filename property");
+        var root = svg.root;
+        var bolt = svg.byId("bolt");
+        var label = svg.byId("label").children[0];
+        var sibling = svg.query(".sibling");
+        var [first, second] = svg.queryAll(".sibling");
+        check(root.kind === "svg" && root.id === "fixture" && root.parent === null, "root and ID");
+        check(bolt === svg.query("#bolt") && bolt.parent === svg.byId("rig"), "canonical hierarchy");
+        check(bolt.children.length === 3 && bolt.children[0] === svg.byId("washer") &&
+              bolt.children[1] === first && bolt.children[2] === second && sibling === first,
+              "authored match and child order");
+        check(first !== second && first.id === null && second.id === null &&
+              first.kind === "path" && second.kind === "path", "distinct anonymous paths");
+        check(label.kind === "#text" && label.id === null && label.data === "K" &&
+              label.parent.id === "label" && label.children.length === 0 && !("data" in bolt),
+              "narrow text access");
+        check(svg.byId("Bolt") === null && svg.query(".absent") === null &&
+              svg.queryAll(".absent").length === 0, "exact ID and missing matches");
+        check(svg.byId("stamp").children.length === 0, "use descendants are not authored parts");
+        check(explicit.byId("bolt") !== bolt && explicit.root !== root, "layer-local wrappers");
+        throws(() => explicit.byId(bolt), /string/);
+        throws(() => svg.query.call({}, "path"), /SVGLayer/);
+        throws(() => svg.loadSVG.call(new GeometryLayer(8, 8), "<svg/>"), /SVGLayer/);
+        throws(() => Object.getOwnPropertyDescriptor(SVGLayer.prototype, "root").get.call({}),
+               /SVGLayer/);
+        var nodeParent = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(bolt), "parent").get;
+        var textData = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(label), "data").get;
+        throws(() => nodeParent.call(svg), /SVG node/);
+        throws(() => textData.call(bolt), /text node/);
+    )JS", "SVG wrapper selection and inheritance");
+    require(screen->layers.len() == 1, "register native SVG layer on the existing screen");
+    collect();
+    evaluate(context, R"JS(
+        check(svg.root === root && svg.byId("bolt") === bolt && label.data === "K",
+              "stable wrapper identity and text after GC");
+        check(!svg.open("malformed.svg"), "file with an unterminated attribute is rejected");
+        check(!svg.open("missing.svg"), "missing file is rejected");
+        check(!svg.loadSVG("<svg><rect width='7"), "XML with an unterminated attribute is rejected");
+        check(svg.root === root && bolt.kind === "g" && label.data === "K",
+              "failed reload preserves the generation");
+        check(svg.open("duplicate-ids.svg"), "duplicate fixture loads");
+        throws(() => svg.byId("duplicate"), /ambiguous SVG id/);
+        check(svg.queryAll("#duplicate").length === 2, "CSS still matches both authored IDs");
+        throws(() => bolt.kind, /stale/);
+        throws(() => label.data, /stale/);
+        check(explicit.byId("bolt").kind === "g", "replacement is isolated to its own layer");
+        var duplicateRoot = svg.root;
+        check(svg.loadSVG('<svg width="20" height="10"><g id="bolt"/></svg>'),
+              "load replacement XML bytes");
+        check(svg.byId("bolt") !== bolt && svg.byId("bolt").parent === svg.root &&
+              svg.root !== duplicateRoot, "new generation creates distinct wrappers");
+        throws(() => duplicateRoot.children, /stale/);
+        var last = svg.byId("bolt");
+        svg.close();
+        check(svg.root === null && svg.queryAll("*").length === 0, "close retires the document");
+        throws(() => last.parent, /stale/);
+        check(svg.open("renderer-contract.svg") && svg.byId("bolt") !== last, "reopen after close");
+        var survivor = (() => {
+            const temporary = new LunaSvgLayer(20, 10);
+            check(temporary.loadSVG('<svg width="20" height="10"><g id="retained"/></svg>'),
+                  "load a temporary owner");
+            return temporary.byId("retained");
+        })();
+    )JS", "SVG generation replacement and close");
+    collect();
+    evaluate(context, "check(survivor.id === 'retained' && survivor.parent.kind === 'svg',"
+                      " 'node keeps its layer owner across GC');",
+             "SVG borrowed owner survives GC");
+    std::puts("PASS svg-js-lifetime: constructor, selection, GC, replacement, close and receiver contracts");
+}
+
+void svg_js_animation() {
+    Context context;
+    require(context.js != nullptr, "initialize SVG replay interpreter");
+    attach_screen(context);
+    context.poll_events = true;
+    std::ifstream input("js-animation.js");
+    require(static_cast<bool>(input), "open SVG script replay fixture");
+    const std::string source(std::istreambuf_iterator<char>{input}, {});
+    evaluate(context, source, "SVG animation fixture");
+    for (int time : {0, 1, 2, 2, 1, 0}) {
+        evaluate(context, "elapsedSeconds = " + std::to_string(time), "set replay elapsed time");
+        context.cafudda(0);
+    }
+    evaluate(context, "verifyReplay()", "compare fixed-time SVG script replay");
+    std::puts("PASS svg-js-animation: frames=6 clock=0,1,2,2,1,0 edits, picking, matrices and pixels verified");
+}
+#endif
+
 void scene() {
     FixtureDirectory directory;
     // Two opaque pixels, top-left TGA origin, physical BGRA bytes.
@@ -2181,6 +2310,16 @@ int scroller(const char *filename) {
 
 int main(int argc, char **argv) {
     try {
+#ifdef WITH_LUNASVG
+        if (argc == 2 && std::string(argv[1]) == "svg-js-lifetime") {
+            svg_js_lifetime();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 2 && std::string(argv[1]) == "svg-js-animation") {
+            svg_js_animation();
+            return EXIT_SUCCESS;
+        }
+#endif
         if (argc == 2 && std::string(argv[1]) == "entrypoints") {
             entrypoints();
             console_session();

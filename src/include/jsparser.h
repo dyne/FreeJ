@@ -74,6 +74,11 @@ public:
     JsParser *owner_parser() const { return parser; }
     JSObject *global() const { return obj; }
     std::weak_ptr<void> picture_lifetime() const { return picture_lifetime_; }
+#ifdef WITH_LUNASVG
+    JSObject *svg_node_prototype(bool text) const {
+        return text ? svg_text_prototype_ : svg_node_prototype_;
+    }
+#endif
 private:
     template <class T>
     struct Binding {
@@ -97,6 +102,10 @@ private:
     JsParser  *parser;
     JSContext *cx;
     JS::PersistentRootedObject obj;
+#ifdef WITH_LUNASVG
+    JS::PersistentRootedObject svg_node_prototype_;
+    JS::PersistentRootedObject svg_text_prototype_;
+#endif
     unsigned active_entries_ = 0;
     bool counted_ = false;
     std::atomic<bool> stop_requested_{false};
