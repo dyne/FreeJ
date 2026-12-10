@@ -35,6 +35,9 @@ if [[ -d $docs/spidermonkey/provenance ]]; then
     cp -a -- "$docs/spidermonkey/provenance" "$runtime/provenance/spidermonkey"
 fi
 cp -a -- "$docs/clay" "$docs/mini-yaml" "$runtime/licenses/"
+if [[ -d $docs/lunasvg ]]; then
+    cp -a -- "$docs/lunasvg" "$runtime/licenses/"
+fi
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
 rm -rf -- "$runtime/licenses/spidermonkey/provenance"

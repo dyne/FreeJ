@@ -1,4 +1,13 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(FREEJ_WITH_LUNASVG)
+    add_executable(svg-renderer-link svg/renderer-link.cpp)
+    target_link_libraries(svg-renderer-link PRIVATE lunasvg::lunasvg plutovg::plutovg)
+    add_test(NAME svg-renderer-link COMMAND svg-renderer-link)
+    add_executable(svg-upstream-contract svg/upstream-contract.cpp)
+    target_link_libraries(svg-upstream-contract PRIVATE lunasvg::lunasvg)
+    add_test(NAME svg-upstream-contract COMMAND svg-upstream-contract
+        "${CMAKE_CURRENT_SOURCE_DIR}/svg" "${CMAKE_CURRENT_SOURCE_DIR}/editor/fonts/DejaVuSans.ttf")
+endif()
 add_test(NAME mozjs-inputs COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test-mozjs-inputs.sh")
 add_test(NAME musl-inputs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-musl-inputs.py")
 add_test(NAME edit-layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_layout.py" "$<TARGET_FILE:freej>")

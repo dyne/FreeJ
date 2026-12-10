@@ -39,6 +39,7 @@
 #cmakedefine WITH_CAIRO 1
 #cmakedefine WITH_CWIID 1
 #cmakedefine WITH_GD 1
+#cmakedefine WITH_LUNASVG 1
 #cmakedefine WITH_MIDI 1
 #cmakedefine WITH_OPENCV 1
 #cmakedefine WITH_OPENGL 1

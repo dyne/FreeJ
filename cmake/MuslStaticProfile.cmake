@@ -41,6 +41,11 @@ endif()
 list(APPEND freej_packages FREI0R_BUNDLE)
 foreach(pkg IN LISTS freej_packages)
     foreach(name IN LISTS ${pkg}_STATIC_LIBRARIES)
+        # FFmpeg's SVG decoder uses LunaSVG. When the retained renderer is
+        # enabled, its pinned targets satisfy both callers.
+        if(FREEJ_WITH_LUNASVG AND name MATCHES "^(lunasvg|plutovg)$")
+            continue()
+        endif()
         unset(musl_archive)
         unset(musl_archive CACHE)
         if(name STREQUAL "frei0r-bundle-static")
@@ -69,11 +74,12 @@ foreach(archive IN LISTS FREEJ_STATIC_ARCHIVES)
     get_filename_component(name "${archive}" NAME)
     list(APPEND FREEJ_STATIC_PC_LIBS "\${libdir}/freej-sdk/${name}")
 endforeach()
-list(APPEND FREEJ_STATIC_PC_LIBS ${FREI0R_BUNDLE_STATIC_LDFLAGS_OTHER} -pthread -lm -ldl -lrt -Wl,--end-group)
+list(APPEND FREEJ_STATIC_PC_LIBS ${freej_static_renderer_pc}
+    ${FREI0R_BUNDLE_STATIC_LDFLAGS_OTHER} -pthread -lm -ldl -lrt -Wl,--end-group)
 function(freej_link_static_profile target)
     target_link_options(${target} PRIVATE -static -pthread "LINKER:--wrap=dlopen")
     target_link_options(${target} PRIVATE ${FREI0R_BUNDLE_STATIC_LDFLAGS_OTHER})
     target_link_libraries(${target} PRIVATE
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,libfreej>"
-        "$<LINK_GROUP:RESCAN,freej_mozjs,${FREEJ_STATIC_ARCHIVES},m,dl,rt>")
+        "$<LINK_GROUP:RESCAN,freej_mozjs,${FREEJ_STATIC_ARCHIVES},${freej_static_link_tail}>")
 endfunction()

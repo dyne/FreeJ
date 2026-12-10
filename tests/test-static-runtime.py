@@ -48,6 +48,7 @@ def verify(archive, stage, build, evidence):
     parity=[]
     for source_dir,destination in [('frei0r/licenses','licenses'),('clay','licenses/clay'),
                                   ('mini-yaml','licenses/mini-yaml'),
+                                  ('lunasvg','licenses/lunasvg'),
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
                                   ('editor/transitions','examples/transitions'),('editor/demo','examples/interview'),
@@ -61,6 +62,13 @@ def verify(archive, stage, build, evidence):
                  'licenses/spidermonkey/licenses.json','examples/transitions/LICENSE-CC0.txt',
                  'examples/interview/LICENSE-DejaVu.txt','examples/layouts/LICENSE-DejaVu.txt']:
         assert (runtime/name).is_file() and (runtime/name).stat().st_size>0,name
+    pc=(stage/'lib/pkgconfig/freej.pc').read_text()
+    capabilities=next(line.removeprefix('capabilities=') for line in pc.splitlines()
+                      if line.startswith('capabilities=')).split()
+    if 'lunasvg' in capabilities:
+        for notice in ('LunaSVG-LICENSE','PlutoVG-LICENSE','FTL.TXT','NOTICE'):
+            path=runtime/'licenses/lunasvg'/notice
+            assert path.is_file() and path.stat().st_size>0,notice
     # Engine notices include build-specific licenses and materialized source notices.
     for path in (docs/'spidermonkey').rglob('*'):
         relative=path.relative_to(docs/'spidermonkey')

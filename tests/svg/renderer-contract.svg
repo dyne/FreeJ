@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="fixture" width="240" height="120" viewBox="0 0 120 60">
+  <defs id="definitions">
+    <rect id="tile" width="5" height="5" fill="#800080"/>
+    <rect id="alternate-tile" width="5" height="5" fill="#ffff00"/>
+    <linearGradient id="shade">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <clipPath id="window">
+      <rect x="80" y="8" width="10" height="12"/>
+    </clipPath>
+  </defs>
+  <g id="rig" transform="translate(6 4)">
+    <g id="bolt" transform="translate(4 3)">
+      <path id="washer" data-part="washer-metadata" fill="#204060" fill-rule="evenodd"
+            transform="translate(1 1)" d="M0 0H12V12H0Z M3 3H9V9H3Z"/>
+      <path class="sibling" fill="#e02020" d="M16 1H20V5H16Z"/>
+      <path class="sibling" fill="#20e020" d="M22 1H26V5H22Z"/>
+    </g>
+  </g>
+  <path id="solidWasher" transform="translate(35 8)" fill="#204060" fill-rule="nonzero"
+        d="M0 0H12V12H0Z M3 3H9V9H3Z"/>
+  <rect id="alphaBottom" x="54" y="8" width="12" height="12" fill="#ff0000" opacity="0.5"/>
+  <rect id="alphaTop" x="60" y="8" width="12" height="12" fill="#0000ff" opacity="0.5"/>
+  <rect id="gradient" x="80" y="8" width="20" height="12" fill="url(#shade)" clip-path="url(#window)"/>
+  <use id="stamp" href="#tile" x="10" y="32"/>
+  <text id="label" x="30" y="42" font-family="DejaVu Sans" font-size="10">K</text>
+  <rect id="palette" class="swatch" x="52" y="32" width="12" height="8" fill="#ff0000" style="fill:#204060"/>
+</svg>

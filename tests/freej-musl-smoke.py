@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from musl_link_map import inspect_bundle_map
@@ -64,7 +65,14 @@ block = ninja.split('build src/freej: CXX_EXECUTABLE_LINKER', 1)[1].split('\n\n'
 link_statement = re.search(r'(?m)^  LINK_LIBRARIES = (.*)$', block)
 assert link_statement and link_statement[1].count(str(archive)) == 1, 'merged engine linked more than once'
 assert link_statement[1].count(str(bundle_archive)) == 1, 'portable bundle not linked exactly once'
-target_archives = sorted(set(re.findall(r'(?m)^LOAD (/.+\.a)$', text)))
+if '#define WITH_LUNASVG 1' in (build / 'config.h').read_text().splitlines():
+    inputs = [build / value for value in shlex.split(link_statement[1])]
+    for path in (build / 'lunasvg/liblunasvg.a', build / 'lunasvg/plutovg/libplutovg.a'):
+        selected = [value.resolve() for value in inputs if value.name == path.name]
+        assert selected == [path], f'{path.name} did not resolve once to the pinned renderer: {selected}'
+        assert f'{path.relative_to(build)}(' in text, f'No linked member from {path}'
+target_archives = sorted({str((build / value).resolve())
+                          for value in re.findall(r'(?m)^LOAD (.+\.a)$', text)})
 for value in target_archives:
     path = Path(value).resolve()
     assert (path.is_relative_to(sdk) or path.is_relative_to(engine / 'stage')
