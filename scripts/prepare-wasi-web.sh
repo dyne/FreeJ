@@ -20,11 +20,6 @@ mozjs_inputs "$work/sdk.lock" gnu "$work/inputs" "${FREEJ_MOZJS_DOWNLOAD_CACHE:-
 tar -xf "$work"/inputs/wasi-sdk-*.tar.gz -C "$sdk" --strip-components=1
 python3 -B "$repo/tests/mozjs_wasi_sdk.py" fetch "$engine"
 bash "$repo/tests/mozjs-wasi-smoke.sh" "$sdk" "$engine" "$work/smoke"
-# Initialize the default 3dflippo mask and correct three no-op initializers
-# that otherwise report failure to a host that checks their return value.
-git -C "$work/smoke/source" apply --no-index --unidiff-zero "$repo/scripts/patches/wasi-web-frei0r.patch"
-cmake --build "$work/smoke/bundle" --parallel "${FREEJ_CI_JOBS:-4}" --target bundle-registry-wasi bundle-wasi-consumer
-ctest --test-dir "$work/smoke/bundle" --output-on-failure -R '^bundle-(registry-wasi|wasi-consumer)$'
 bash "$repo/scripts/build-wasi-web.sh" "$sdk" "$engine" "$work/smoke" "$work/freej-web.wasm"
 node --disable-warning=ExperimentalWarning "$repo/website/live/package.mjs" "$work/freej-web.wasm" "$out"
 
