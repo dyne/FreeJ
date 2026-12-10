@@ -29,6 +29,7 @@
 #include <jutils.h>
 #include <jsparser_data.h>
 #include "sdl_pixels.h"
+#include "text_caption.h"
 #include "include/text_layout.h"
 #include <stdexcept>
 #include <filesystem>
@@ -163,6 +164,8 @@ void TextLayer::close() {
   std::lock_guard<Layer> lock(*this);
   clear_frame();
   surf.reset();
+  pending_surface.reset();
+  caption.reset();
   if (font)
     TTF_CloseFont(font);
   font = nullptr;
@@ -267,12 +270,25 @@ bool TextLayer::set_fontsize(int sz) {
   return rv;
 }
 
-void TextLayer::_display_text(std::shared_ptr<SDL_Surface> newsurf) {
+void TextLayer::stage_text(std::shared_ptr<SDL_Surface> surface) {
   std::lock_guard<Layer> lock(*this);
-  clear_frame();
-  geo.init(newsurf->w, newsurf->h, 32);
-  need_crop = true;
-  surf = std::move(newsurf);
+  // A fast or paused script may submit several complete samples before the
+  // next worker tick. Retain the newest surface and keep the published frame.
+  pending_surface = std::move(surface);
+}
+
+std::pair<int, int> TextLayer::set_caption(const freej_edit::Json &words, const freej_edit::Json &style) {
+  auto prepared = std::make_unique<freej_text::Caption>(font, fgcolor, words, style);
+  const auto size = prepared->size();
+  caption = std::move(prepared);
+  return size;
+}
+
+int TextLayer::caption_at(double seconds) {
+  if (!caption) throw std::runtime_error("TextLayer.captionAt requires a caption");
+  auto sample = caption->sample(seconds);
+  if (sample.surface) stage_text(std::move(sample.surface));
+  return sample.word;
 }
 
 void TextLayer::write(const char *str) {
@@ -291,16 +307,23 @@ void TextLayer::write(const char *str) {
 	return;
   }
   std::shared_ptr<SDL_Surface> converted(SDL_ConvertSurface(tmp.get(), freej_pixel_format()), SDL_DestroySurface);
-  if (converted)
-    deferred_calls->add_job(NewClosure(this, &TextLayer::_display_text, converted));
-
+  if (converted) {
+    if (caption) caption->invalidate();
+    stage_text(std::move(converted));
+  }
 }
 
 void *TextLayer::feed() {
-	if(!surf)
-		return NULL;
-	else
-		return surf->pixels;
+  std::lock_guard<Layer> lock(*this);
+  if (pending_surface) {
+    if (geo.w != pending_surface->w || geo.h != pending_surface->h) {
+      clear_frame();
+      geo.init(pending_surface->w, pending_surface->h, 32);
+      need_crop = true;
+    }
+    surf = std::move(pending_surface);
+  }
+  return surf ? surf->pixels : nullptr;
 }
 
 #endif

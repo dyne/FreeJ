@@ -17,7 +17,7 @@ add_library(freej_editor OBJECT ../lib/clay/clay.c editor/layout.cpp editor/json
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp
     editor/video_index.cpp editor/preview_index.cpp
-    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp vector_painter.cpp vector_effect_group.cpp editor/cue_bindings.cpp editor/create.cpp
+    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp vector_painter.cpp vector_effect_group.cpp isolated_effect.cpp editor/cue_bindings.cpp editor/create.cpp
     editor/project_yaml.cpp ../lib/mini-yaml/Yaml.cpp)
 file(RELATIVE_PATH freej_editor_font "${CMAKE_INSTALL_FULL_BINDIR}"
     "${CMAKE_INSTALL_FULL_DOCDIR}/editor/layouts/DejaVuSans.ttf")
@@ -39,7 +39,7 @@ add_library(libfreej ${engine_library_type}
     filter.cpp filter_instance.cpp parameter.cpp
     plugin.cpp plugger.cpp frei0r.cpp
     jutils.cpp fastmemcpy.cpp cpu_accel.cpp logging.cpp color.cpp ringbuffer.cpp
-    image_layer.cpp generator_layer.cpp geo_layer.cpp geo_path.cpp text_layer.cpp cairo_layer.cpp
+    image_layer.cpp generator_layer.cpp geo_layer.cpp geo_path.cpp text_layer.cpp text_caption.cpp cairo_layer.cpp
     audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
     xscreensaver_layer.cpp xgrab_layer.cpp opencv_cam_layer.cpp
     audio_pipewire.cpp audio_collector.cpp convertvid.cpp

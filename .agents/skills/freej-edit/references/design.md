@@ -101,6 +101,11 @@ the live text layer renders differently. Check live output at its actual
 screen size. A paused or reduced-motion design variant can omit the picture's
 audio reaction while keeping the same text roles.
 
+For live captions that follow spoken words, use TextLayer's
+[`setCaption()` and `captionAt()`](../guide/scripting-contracts.md#animate-timed-words-with-textlayer).
+Pass timed words from your captioning workflow and choose the highlight ink,
+badge, underline, pop, or an isolated filter for the active word.
+
 ## Shape a text and image composition
 
 Use a layout when the relationship between elements matters. Put a photo and a

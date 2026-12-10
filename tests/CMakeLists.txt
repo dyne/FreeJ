@@ -233,6 +233,13 @@ if(FREEJ_WITH_CAIRO)
         "$<TARGET_FILE:freej-script-test>" "$<IF:$<BOOL:${FREEJ_FREI0R_BUNDLED}>,ON,OFF>")
     set_tests_properties(edit-vector-effect-groups PROPERTIES TIMEOUT 40)
 endif()
+if(FREEJ_WITH_TEXT)
+    add_test(NAME edit-text-caption COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_text_caption.py"
+        "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/editor/fonts/DejaVuSans.ttf"
+        "$<IF:$<BOOL:${FREEJ_FREI0R_BUNDLED}>,ON,OFF>")
+    set_tests_properties(edit-text-caption PROPERTIES TIMEOUT 40)
+endif()
 add_executable(editor-resolve-driver editor/resolve-driver.cpp)
 add_executable(editor-review-driver editor/review-driver.cpp)
 add_executable(editor-delivery-snapshot-driver editor/delivery-snapshot-driver.cpp)

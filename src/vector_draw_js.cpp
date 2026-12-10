@@ -339,8 +339,8 @@ bool effect_group(JSContext *cx, DrawingScope &scope, JS::HandleObject options, 
   if (!group_controls(cx, options, controls)) return false;
 
   const unsigned width = scope.layer.geo.w, height = scope.layer.geo.h;
-  const auto w = VectorEffectGroup::padded_size(width, padding), h = VectorEffectGroup::padded_size(height, padding);
-  if (w > VectorEffectGroup::max_dimension || h > VectorEffectGroup::max_dimension)
+  const auto w = IsolatedEffect::padded_size(width, padding), h = IsolatedEffect::padded_size(height, padding);
+  if (w > IsolatedEffect::max_dimension || h > IsolatedEffect::max_dimension)
     JS_ERROR("effectGroup padded dimensions must fit within 2048 by 2048");
   constexpr std::size_t pixel_budget = 32u * 1024 * 1024;
   const auto cost = std::size_t(w) * h * (mask.isUndefined() ? 1 : 2);
