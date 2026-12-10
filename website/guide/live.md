@@ -31,3 +31,19 @@ The show measures the layout once and samples the cue by frame number. Its capti
 FreeJ embeds SpiderMonkey. Load helpers with `include(path)`, set the cadence with `set_fps`, and advance the show with `run()`. The host supplies movie, image and geometry layers. Live scripts can also use named title styles. For audio input, the historical `AudioJack` constructor takes a PipeWire port. Use `pw-link -o` to find a source on your system. [Scripting contracts](https://github.com/dyne/FreeJ/blob/master/doc/scripting-contracts.md) · [Native audio and effects](https://github.com/dyne/FreeJ/blob/master/doc/native-profiles.md)
 
 The homepage print comes from the bundled two-ink show. Its geometry layer draws fingerprint ridges in two passes over a moving paper layer. In live mode the arrow keys scrub the reveal and J/L shift the rust-coloured impression. [Drawing score and controls](https://github.com/dyne/FreeJ/blob/master/.agents/skills/freej/references/drawing.md)
+
+## Animate SVG artwork
+
+Give moving groups stable IDs in the exported SVG. In a native show, load it
+once with `new SVGLayer(width, height)` or `new LunaSvgLayer(width, height)`.
+The bolt and washer example finds a named group and an anonymous shank,
+rotates the shank about its own pivot, and changes the square's paint.
+From the extracted static package, run:
+
+```sh
+cd freej/examples/svg
+../../bin/freej -s 320x192 -j bolt-washer.js
+```
+
+The [browser version](/guide/browser#animate-svg-artwork) shows the same
+source artwork, with the transparent washer hole and links to the API.

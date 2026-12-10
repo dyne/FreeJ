@@ -19,7 +19,9 @@ HTML script element and a scene fetched from a file on the same origin.
 The <a href="./examples/controls.html">interactive example</a> uses mouse and touch input,
 page controls, and a timed loop.
 The <a href="./examples/svg.html">retained SVG example</a> rotates the named bolt in its
-embedded artwork and recolors the square when you click it.
+embedded artwork and recolors the square when you click it. Its
+<a href="./examples/bolt-washer.svg">SVG source</a> shows the anonymous shank
+and the washer's two contours under the named bolt group.
 The liquid emblem scene is also included as `examples/liquid-emblem.js`.
 
 Node 24 runs the same scene without a native FreeJ installation:
@@ -159,6 +161,7 @@ that frame. The first playback frame has time 0. A layer covers
 | Operation | Return value and arguments |
 | --- | --- |
 | `frame.vector(draw)` | A VectorLayer. The synchronous `draw(g)` callback starts with a transparent Cairo surface. |
+| `frame.svg(asset)` | An SVG layer for the current frame. Construct `new SvgAsset(xml)` once per scene and keep its editable parts. |
 | `frame.generator(id, controls = {})` | A GeneratorLayer rendered by the named frei0r generator. |
 | `frame.filter(layer, id, controls = {})` | A new layer with one frei0r filter applied to the input. Leave the call out to remove that pass. |
 | `frame.mix(id, layers, controls = {})` | A new layer produced by a two- or three-input frei0r mixer. The input array supplies the plug-in's input order. |
@@ -169,6 +172,9 @@ call slot retains its state between frames. Controls left out of later frames
 keep their previous values until the slot changes. An effect can be referred
 to by its registry ID or by prefixing it with `builtin:`. All controls use
 the stable IDs `p1`, `p2`, and so on listed below.
+
+See the <a href="./svg-reference.md">SVG layer and element reference</a> for
+part selection, paint and geometry edits, coordinate spaces, and snapshots.
 
 | Type | JavaScript value |
 | --- | --- |

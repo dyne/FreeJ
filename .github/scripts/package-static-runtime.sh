@@ -25,6 +25,7 @@ cp -a -- "$docs/scripts/javascript/lib" "$runtime/examples/lib"
 cp -a -- "$docs/editor/demo" "$runtime/examples/interview"
 cp -a -- "$docs/editor/layouts" "$runtime/examples/layouts"
 cp -a -- "$docs/editor/transitions" "$runtime/examples/transitions"
+cp -a -- "$docs/examples/svg" "$runtime/examples/svg"
 cp -- "$docs/"{editing-guide,scripting-picture,scripting-recipes}.md "$runtime/examples/"
 # Share the bundled font bytes across the two self-contained example folders.
 ln -f -- "$runtime/examples/interview/DejaVuSans.ttf" "$runtime/examples/layouts/DejaVuSans.ttf"

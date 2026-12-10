@@ -17,6 +17,24 @@ effect reference</a>. The <a :href="withBase('/freej-live/effects.json')">effect
 registry in JSON</a> lists all 172 effects and their controls. The bundle
 excludes GL and OpenCV.
 
+## Animate SVG artwork
+
+The <a :href="withBase('/freej-live/examples/svg.html')">bolt and washer scene</a>
+loads the artwork once as a `SvgAsset`. Play it and click the square to
+change its fill. The shank and washer move together under the named bolt group
+and the shank also rotates about its own pivot. The compound washer path has an
+even-odd fill rule, so its hole shows the canvas background.
+
+<img :src="withBase('/freej-live/examples/bolt-washer.svg')" width="200" height="100"
+     alt="A teal washer with a transparent center, a gold shank, and a blue square" />
+
+<<< ../live/examples/bolt-washer.svg{xml}
+
+The <a :href="withBase('/freej-live/svg-reference.md')">SVG layer and element
+reference</a> covers the browser, Node, and native APIs. See the
+[native show command](/guide/live#animate-svg-artwork) to run the same artwork
+on the mixer.
+
 ## Add your own controls
 
 Use `createFreejPlayer()` when your page controls when the scene starts.

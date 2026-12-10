@@ -1,5 +1,12 @@
 # Layers and frei0r controls
 
+## Animate retained SVG
+
+Use native `SVGLayer(width, height)` or `LunaSvgLayer(width, height)` to load
+artwork once and address its groups and parts. Use `SvgAsset` inside a browser
+or Node scene. The [SVG layer and element reference](svg.md) covers both hosts
+and shows how to run the bundled bolt and washer example.
+
 ## Draw with VectorLayer
 
 Use `new VectorLayer(width, height)` in a Cairo-enabled build. For an animated

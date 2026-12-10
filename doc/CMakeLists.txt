@@ -24,6 +24,9 @@ install(FILES editor-demo/layouts/layouts.js editor-demo/layouts/layout-show.js 
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor/layouts")
+install(FILES editor-demo/svg/bolt-washer.js
+    "${PROJECT_SOURCE_DIR}/website/live/examples/bolt-washer.svg"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples/svg")
 install(FILES editor-demo/interview.py editor-demo/design_study.py editor-demo/interview.mov editor-demo/river-bed.wav editor-demo/README.md
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/DejaVuSans.ttf"
     "${PROJECT_SOURCE_DIR}/tests/editor/fonts/LICENSE-DejaVu.txt"

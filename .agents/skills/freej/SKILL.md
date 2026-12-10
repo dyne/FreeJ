@@ -28,6 +28,8 @@ the host features it needs before changing the show.
   entrances, staggered accents, reduced motion and saved keyframes.
 - [Layers and frei0r controls](references/layers.md): draw with VectorLayer,
   add generators, filter or mix layers, and drive parameters from time or sound.
+- [SVGLayer and LunaSvgLayer](references/layers.md#animate-retained-svg) covers
+  SVG authoring, part selection, transforms and the bundled bolt and washer show.
 - [Captions and subtitles](references/design.md#animate-spoken-words-in-live-captions)
   covers timed TextLayer highlights, including active-word effects.
 - [Design](references/design.md) covers typography, safe areas, Clay layouts, and portrait adaptation.

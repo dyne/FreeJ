@@ -30,6 +30,12 @@ await build({
 })
 await writeFile(join(outdir, 'freej-web.wasm'), wasm)
 await cp(join(source, 'examples'), join(outdir, 'examples'), { recursive: true })
+const artwork = await readFile(join(source, 'examples/bolt-washer.svg'), 'utf8')
+const svgScene = await readFile(join(source, 'examples/retained-svg.js'), 'utf8')
+await writeFile(join(outdir, 'examples/retained-svg.js'),
+  'const artwork = ' + JSON.stringify(artwork) + '\n' + svgScene)
+await cp(new URL('../../.agents/skills/freej/references/svg.md', import.meta.url),
+  join(outdir, 'svg-reference.md'))
 const emblem = await readFile(new URL('../../tests/show-replay/liquid-emblem-live.js', import.meta.url), 'utf8')
 await writeFile(join(outdir, 'examples/liquid-emblem.js'),
   'const LIQUID_EMBLEM_REPLAY = true;\n' + emblem + `

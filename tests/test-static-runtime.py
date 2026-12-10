@@ -52,7 +52,8 @@ def verify(archive, stage, build, evidence):
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
                                   ('editor/transitions','examples/transitions'),('editor/demo','examples/interview'),
-                                  ('editor/layouts','examples/layouts'),('skills/freej','.agents/skills/freej')]:
+                                  ('editor/layouts','examples/layouts'),('examples/svg','examples/svg'),
+                                  ('skills/freej','.agents/skills/freej')]:
         for path in sorted((docs/source_dir).rglob('*')):
             if not path.is_file() or source_dir=='frei0r' and path.parent!=docs/source_dir:continue
             target=runtime/destination/path.relative_to(docs/source_dir)
@@ -94,6 +95,17 @@ def verify(archive, stage, build, evidence):
     version_text=(runtime/'VERSION').read_text().strip()
     assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version_text)
     assert f'freej version {version_text}   '.encode() in version.stdout+version.stderr
+    svg_example = None
+    if 'lunasvg' in capabilities:
+        example = runtime/'examples/svg'
+        command = [str(binary), '-c', '-s', '320x192', '-j', 'bolt-washer.js']
+        output = subprocess.run(command, cwd=example, env=env, capture_output=True, timeout=30)
+        (evidence/'svg-example.stdout').write_bytes(output.stdout)
+        (evidence/'svg-example.stderr').write_bytes(output.stderr)
+        # FreeJ uses exit 1 when the startup script calls quit().
+        assert output.returncode == 1, (output.returncode, output.stdout, output.stderr)
+        assert b'named group, anonymous child, bounds, picking and transparent hole verified' in output.stdout
+        svg_example = dict(command=command, cwd=str(example), environment=env, exit=output.returncode)
     caps=subprocess.run([binary,'edit','capabilities','--json'],cwd=runtime,env=env,capture_output=True,timeout=60)
     assert caps.returncode==0
     (evidence/'capabilities.json').write_bytes(caps.stdout)
@@ -168,7 +180,8 @@ echo("SAVED_RECIPES:"+JSON.stringify(saved));quit();
         sourceInstalledExtractedBytesEqual=True,elf=dict(x86_64=True,interpreter=False,needed=False),
         inventory=dict(pluginCount=len(catalog['plugins']),abiMatches=True,producerMatches=True),
         linkProof=dict(path=str(build/'musl-proof.json'),sha256=sha(build/'musl-proof.json')),
-        noticeProvenanceParity=parity,memberCount=len(members),walkthrough={k:v for k,v in walkthrough.items() if k!='artifacts'},
+        noticeProvenanceParity=parity,memberCount=len(members),svgExample=svg_example,
+        walkthrough={k:v for k,v in walkthrough.items() if k!='artifacts'},
         savedRecipes=dict(recipes=3,renderedFrames=15,swatches=3,exactDipPixels=512,commands=len(recipe_commands)))
     (evidence/'members.json').write_text(json.dumps(members,indent=2)+'\n')
     (evidence/'proof.json').write_text(json.dumps(report,indent=2)+'\n')
