@@ -1,4 +1,9 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(btrack-contract audio/btrack-contract.cpp)
+target_link_libraries(btrack-contract PRIVATE freej_btrack)
+add_test(NAME btrack-contract COMMAND btrack-contract)
+set_tests_properties(btrack-contract PROPERTIES TIMEOUT 20)
+
 add_executable(native-profile-factory native-profile-factory.cpp)
 if(FREEJ_STRICT_STATIC)
     freej_link_static_profile(native-profile-factory)

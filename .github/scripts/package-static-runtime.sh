@@ -35,7 +35,7 @@ cp -- "$docs/frei0r/"{plugins,manifest,provenance,omissions}.json "$runtime/prov
 if [[ -d $docs/spidermonkey/provenance ]]; then
     cp -a -- "$docs/spidermonkey/provenance" "$runtime/provenance/spidermonkey"
 fi
-cp -a -- "$docs/clay" "$docs/mini-yaml" "$runtime/licenses/"
+cp -a -- "$docs/btrack" "$docs/clay" "$docs/mini-yaml" "$runtime/licenses/"
 if [[ -d $docs/lunasvg ]]; then
     cp -a -- "$docs/lunasvg" "$runtime/licenses/"
 fi

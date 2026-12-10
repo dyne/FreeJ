@@ -7,3 +7,5 @@ add_library(freej_sdl_gfx OBJECT sdl_gfx/SDL_gfxPrimitives.c
 set_target_properties(freej_sdl_gfx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(freej_sdl_gfx PUBLIC sdl_gfx)
 target_link_libraries(freej_sdl_gfx PRIVATE freej_dependencies)
+
+add_subdirectory(btrack)

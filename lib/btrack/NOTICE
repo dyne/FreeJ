@@ -1,0 +1,20 @@
+FreeJ includes the core of BTrack 1.0.7 by Adam Stark, Matthew Davies
+and Mark Plumbley. Copyright (c) 2014 Queen Mary University of London.
+BTrack is distributed under the GNU General Public License, version 3
+or (at your option) any later version. See LICENSE.txt and the source headers.
+
+Upstream: https://github.com/adamstark/BTrack/tree/9d6127618a5679e9caa74c594b88f1d74f0e035f
+Commit: 9d6127618a5679e9caa74c594b88f1d74f0e035f
+
+The five core files come from upstream's src/ directory. LICENSE.txt comes
+from the repository root. File contents are unchanged. FreeJ's CMake target
+selects the FFTW backend and uses the existing FFTW3 and libsamplerate
+dependencies. The upstream build scripts, integrations and Kiss FFT are omitted.
+
+SHA-256 of the upstream files (relative to this directory)
+e787d20139c1628b2710330c3eaa3ec0a1ad1d5a9f02a789c658c48dffc829b0  BTrack.cpp
+80522a44a3b2ae0cbdf6bf592a5f9b2afcf0aff10fcd6fd91bd6f4ca5dfb8fb7  BTrack.h
+4a192fc77a7824af49edcf50101d2a4a09b0aa7894b3e603c8e3e5ea77d79c60  CircularBuffer.h
+84ff2f56d3a999fbaee09a15df02b1c47f530ed156a7faf7ddd2600247777a24  LICENSE.txt
+ff990559902e98db2da1f44e051f4c40168a3979c6681bf109fa1d16ea0500af  OnsetDetectionFunction.cpp
+8c2c7b215311854dd83f5488d6716f480850c4995ff094b455695379f8bb6834  OnsetDetectionFunction.h
