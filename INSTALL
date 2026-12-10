@@ -28,6 +28,11 @@ Use -DFREEJ_NATIVE_PROFILE=static with -DFREEJ_NATIVE_SDK and
 -DFREEJ_FREI0R_BUNDLE pointing to the locked SDKs described in the profile
 guide. The static package includes the archives needed by installed consumers.
 
+Both profiles build the vendored LunaSVG 3.5.0 and PlutoVG 1.3.1 as static
+libraries. CMake verifies the source archive locally and turns off system font
+discovery. SVG text requires an explicitly registered font. Configure with
+-DFREEJ_WITH_LUNASVG=OFF to disable the renderer.
+
 Maintaining the Linux native build
 -----------------------------------
 

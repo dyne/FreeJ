@@ -77,12 +77,12 @@ foreach(archive IN LISTS FREEJ_STATIC_ARCHIVES)
     get_filename_component(name "${archive}" NAME)
     list(APPEND FREEJ_STATIC_PC_LIBS "\${libdir}/freej-sdk/${name}")
 endforeach()
-list(APPEND FREEJ_STATIC_PC_LIBS -pthread -lm -ldl -lrt -Wl,--end-group)
+list(APPEND FREEJ_STATIC_PC_LIBS ${freej_static_renderer_pc} -pthread -lm -ldl -lrt -Wl,--end-group)
 
 function(freej_link_static_profile target)
     target_link_options(${target} PRIVATE -static -pthread
         "LINKER:--wrap=dlopen" "LINKER:--wrap=dlmopen")
     target_link_libraries(${target} PRIVATE
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,libfreej>"
-        "$<LINK_GROUP:RESCAN,freej_mozjs,${FREEJ_MOZJS_SUPPORT},${FREEJ_STATIC_ARCHIVES},m,dl,rt>")
+        "$<LINK_GROUP:RESCAN,freej_mozjs,${FREEJ_MOZJS_SUPPORT},${FREEJ_STATIC_ARCHIVES},${freej_static_link_tail}>")
 endfunction()

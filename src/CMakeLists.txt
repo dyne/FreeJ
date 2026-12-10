@@ -68,6 +68,9 @@ add_dependencies(libfreej freej_mozjs)
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
     PRIVATE freej_ccvt freej_sdl_gfx freej_movie_decoder freej_editor)
+if(FREEJ_WITH_LUNASVG)
+    target_link_libraries(libfreej PRIVATE lunasvg::lunasvg)
+endif()
 
 if(FREEJ_STRICT_STATIC)
     target_sources(libfreej PRIVATE static_loader.cpp)
