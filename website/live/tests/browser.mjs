@@ -200,6 +200,32 @@ try {
   assert.equal(await evaluate(`times.at(-1)`), 0.35)
   assert.equal(await evaluate(`playback.sendPointer({type: 'click', x: 4, y: 4})`), false)
   console.log('PASS timed playback, clock wrap, live loop toggle and natural end')
+
+  await visit('freej-live/examples/svg.html', '#play')
+  assert.equal(await evaluate(`document.querySelector('#status').value`), 'Ready')
+  await evaluate(`document.querySelector('#play').click()`)
+  await until(() => evaluate(`document.querySelector('#status').value === 'Playing'`))
+  const svgFrame = await evaluate(`document.querySelector('#output').toDataURL()`)
+  await until(() => evaluate(`document.querySelector('#output').toDataURL() !== ${JSON.stringify(svgFrame)}`))
+  assert.equal(await colorAt(96, 96), '0,0,0,0')
+  assert.equal(await colorAt(122, 96), '57,192,185,255')
+  assert.equal(await colorAt(268, 96), '98,113,217,255')
+
+  const clickAt = async (x, y) => {
+    const position = await point(x, y)
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...position, button: 'left', clickCount: 1 })
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...position, button: 'left', clickCount: 1 })
+  }
+  await clickAt(268, 96)
+  await until(async () => await colorAt(268, 96) === '242,119,107,255')
+  assert.equal(await colorAt(96, 96), '0,0,0,0')
+  assert.equal(await colorAt(122, 96), '57,192,185,255')
+  const stoppedSvg = await evaluate(`document.querySelector('#stop').click();
+    document.querySelector('#output').toDataURL()`)
+  assert.equal(await evaluate(`document.querySelector('#status').value`), 'Stopped')
+  await delay(300)
+  assert.equal(await evaluate(`document.querySelector('#output').toDataURL()`), stoppedSvg)
+  console.log('PASS packaged SVG worker, animated bolt, transparent hole, CSS-scaled picking, recolor and stop')
 } finally {
   socket?.close()
   if (browser.exitCode === null && browser.pid) {

@@ -24,6 +24,7 @@ bash "$repo/scripts/build-wasi-web.sh" "$sdk" "$engine" "$work/smoke" "$work/fre
 node --disable-warning=ExperimentalWarning "$repo/website/live/package.mjs" "$work/freej-web.wasm" "$out"
 
 mkdir -- "$out/licenses"
+cmake --install "$work/smoke/web" --prefix "$out" --component lunasvg-notices
 cp -R -- "$engine/share/licenses/mozjs" "$out/licenses/"
 cp -- "$work/smoke/source/COPYING" "$out/licenses/frei0r-COPYING"
 cp -- "$work/smoke/graphics/cairo/COPYING" "$out/licenses/cairo-COPYING"

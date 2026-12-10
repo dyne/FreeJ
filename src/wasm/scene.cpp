@@ -1,5 +1,7 @@
 // WASI scene reactor. The host supplies source text, time, and pointer input.
 #include "rgba_pixels.h"
+#include "scene_svg.h"
+#include "svg_pixels.h"
 #include "vector_painter.h"
 
 #include <algorithm>
@@ -69,6 +71,7 @@ struct Scene {
   const uint32_t width, height, size;
   JSContext *cx;
   JS::PersistentRootedObject global;
+  freej::SceneSvgAssets svg;
   std::array<std::vector<uint32_t>, max_nodes> surfaces;
   std::array<std::vector<uint32_t>, 3> filter_inputs;
   std::array<Effect, max_nodes> instances;
@@ -80,7 +83,8 @@ struct Scene {
   double time = 0;
 
   Scene(JSContext *context, uint32_t w, uint32_t h)
-      : width(w), height(h), size(w * h), cx(context), global(context), rgba(size * 4) {}
+      : width(w), height(h), size(w * h), cx(context), global(context),
+        svg({int(w), int(h), freej::SvgDocument::Fit::Contain}), rgba(size * 4) {}
 
   ~Scene() {
     for (auto &effect : instances) effect.reset();
@@ -138,6 +142,30 @@ struct Scene {
 
 std::unique_ptr<Scene> scene;
 std::string startup_error;
+
+bool svg_create(JSContext *cx, unsigned argc, JS::Value *vp) {
+  return scene->svg.create(cx, argc, vp);
+}
+
+bool svg_access(JSContext *cx, unsigned argc, JS::Value *vp) {
+  return scene->svg.access(cx, argc, vp);
+}
+
+bool svg_node(JSContext *cx, unsigned argc, JS::Value *vp) {
+  const auto args = JS::CallArgsFromVp(argc, vp);
+  if (!scene->active || argc != 1) return scene->fail("SVG rendering needs a frame and an asset");
+  auto *out = scene->output();
+  if (!out) return scene->fail("too many layers and effects in a frame");
+  const auto image = scene->svg.render(args[0]);
+  if (!image) return scene->fail("could not render SVG asset");
+  for (uint32_t y = 0; y < scene->height; ++y) {
+    const auto *row = image->pixels.data() + y * image->stride;
+    for (uint32_t x = 0; x < scene->width; ++x)
+      (*out)[y * scene->width + x] = freej_pixels::unpack_rgba(row + x * 4);
+  }
+  args.rval().setInt32(scene->nodes);
+  return true;
+}
 
 bool commands(JSContext *cx, JS::HandleValue input, VectorPainter &painter) {
   JS::RootedObject rows(cx);
@@ -355,7 +383,8 @@ extern "C" int freej_init(uint32_t width, uint32_t height) {
     return 0;
   }
   startup_error = "could not initialize SpiderMonkey";
-  if (!JS_Init()) return 0;
+  static const bool js_initialized = JS_Init();
+  if (!js_initialized) return 0;
   auto *cx = JS_NewContext(32 * 1024 * 1024);
   if (!cx) return 0;
   scene = std::make_unique<Scene>(cx, width, height);
@@ -368,7 +397,14 @@ extern "C" int freej_init(uint32_t width, uint32_t height) {
   return JS::InitRealmStandardClasses(cx) &&
          JS_DefineFunction(cx, scene->global, "__freejVector", vector_node, 1, 0) &&
          JS_DefineFunction(cx, scene->global, "__freejEffect", effect_node, 3, 0) &&
-         JS_DefineFunction(cx, scene->global, "__freejOver", over_node, 3, 0);
+         JS_DefineFunction(cx, scene->global, "__freejOver", over_node, 3, 0) &&
+         JS_DefineFunction(cx, scene->global, "__freejSvgCreate", svg_create, 1, 0) &&
+         JS_DefineFunction(cx, scene->global, "__freejSvgAccess", svg_access, 3, 0) &&
+         JS_DefineFunction(cx, scene->global, "__freejSvgNode", svg_node, 1, 0);
+}
+
+extern "C" void freej_close() {
+  scene.reset();
 }
 
 extern "C" char *freej_source(uint32_t size) {
@@ -378,6 +414,7 @@ extern "C" char *freej_source(uint32_t size) {
 }
 
 extern "C" int freej_load() {
+  if (!scene || !scene->global) return 0;
   auto *cx = scene->cx;
   JSAutoRealm realm(cx, scene->global);
   JS::CompileOptions options(cx);
@@ -395,6 +432,7 @@ extern "C" int freej_load() {
 }
 
 static const uint8_t *render_frame(double time, bool with_input) {
+  if (!scene || !scene->global) return nullptr;
   auto *cx = scene->cx;
   JSAutoRealm realm(cx, scene->global);
   JS::RootedValue render(cx), result(cx);

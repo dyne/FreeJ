@@ -2,7 +2,102 @@ import { ConsoleStdout, File, OpenFile, WASI } from '@bjorn3/browser_wasi_shim'
 
 // The same scene contract runs in a browser worker and in Node's WASI host.
 const shell = String.raw`
-function __freejRender(time, width, height, input) {
+(() => {
+  const createSvg = globalThis.__freejSvgCreate;
+  const accessSvg = globalThis.__freejSvgAccess;
+  const renderSvg = globalThis.__freejSvgNode;
+  delete globalThis.__freejSvgCreate;
+  delete globalThis.__freejSvgAccess;
+  delete globalThis.__freejSvgNode;
+
+  const assets = new WeakMap();
+  const parts = new WeakMap();
+  const assetRecord = asset => {
+    const record = assets.get(asset);
+    if (!record) throw TypeError("Expected an SVG asset from this scene");
+    return record;
+  };
+  const readAsset = (asset, op, ...args) => accessSvg(assetRecord(asset).id, null, op, ...args);
+  const partRecord = part => {
+    const record = parts.get(part);
+    if (!record) throw TypeError("Expected an SVG part from this scene");
+    return record;
+  };
+  const readPart = (part, op, ...args) => {
+    const { owner, slot } = partRecord(part);
+    return accessSvg(owner.id, slot, op, ...args);
+  };
+  const selectPart = (owner, slot) => {
+    if (slot === null) return null;
+    if (!owner.parts.has(slot)) {
+      const part = Object.freeze(Object.create(SvgPart.prototype));
+      parts.set(part, { owner, slot });
+      owner.parts.set(slot, part);
+    }
+    return owner.parts.get(slot);
+  };
+  const selectFromAsset = (asset, op, ...args) => {
+    const owner = assetRecord(asset);
+    return selectPart(owner, accessSvg(owner.id, null, op, ...args));
+  };
+  const attributeValue = value => {
+    if (typeof value === "string" || Number.isFinite(value)) return String(value);
+    throw TypeError("Expected an SVG attribute string or finite number");
+  };
+
+  class SvgPart {
+    get parent() { return selectPart(partRecord(this).owner, readPart(this, "parent")); }
+    get children() { return readPart(this, "children").map(slot => selectPart(partRecord(this).owner, slot)); }
+    get kind() { return readPart(this, "kind"); }
+    get id() { return readPart(this, "id"); }
+    get data() { return readPart(this, "data"); }
+    set data(value) { readPart(this, "setData", value); }
+    getAttribute(name) { return readPart(this, "getAttribute", name); }
+    hasAttribute(name) { return readPart(this, "hasAttribute", name); }
+    supportsAttribute(name) { return readPart(this, "supportsAttribute", name); }
+    setAttribute(name, value) { return readPart(this, "setAttribute", name, attributeValue(value)); }
+    setAttributes(map) {
+      if (!map || ![null, Object.prototype].includes(Object.getPrototypeOf(map)))
+        throw TypeError("Expected an SVG attribute map");
+      return readPart(this, "setAttributes",
+        Object.entries(map).map(([name, value]) => [name, attributeValue(value)]));
+    }
+    setFill(paint) { return readPart(this, "setFill", paint); }
+    setStroke(paint) { return readPart(this, "setStroke", paint); }
+    setStrokeWidth(width) { return readPart(this, "setStrokeWidth", width); }
+    setOpacity(opacity) { return readPart(this, "setOpacity", opacity); }
+    setVisible(visible) { return readPart(this, "setVisible", visible); }
+    localMatrix() { return readPart(this, "localMatrix"); }
+    authoredMatrix() { return readPart(this, "authoredMatrix"); }
+    parentMatrix() { return readPart(this, "parentMatrix"); }
+    globalMatrix() { return readPart(this, "globalMatrix"); }
+    setMatrix(a, b, c, d, e, f) { return readPart(this, "setMatrix", a, b, c, d, e, f); }
+    translate(x, y) { return readPart(this, "translate", x, y); }
+    rotate(degrees, cx = 0, cy = 0) { return readPart(this, "rotate", degrees, cx, cy); }
+    scale(x, y) { return readPart(this, "scale", x, y); }
+    shear(x, y) { return readPart(this, "shear", x, y); }
+    resetToAuthoredTransform() { return readPart(this, "resetToAuthoredTransform"); }
+    bounds(space = "element") { return readPart(this, "bounds", space); }
+    renderElement(width, height, fit = "contain") { return readPart(this, "renderElement", width, height, fit); }
+  }
+
+  globalThis.SvgAsset = class SvgAsset {
+    constructor(xml) { assets.set(this, { id: createSvg(xml), parts: new Map() }); }
+    get root() { return selectFromAsset(this, "root"); }
+    byId(id) { return selectFromAsset(this, "byId", id); }
+    query(selector) { return selectFromAsset(this, "query", selector); }
+    queryAll(selector) {
+      const owner = assetRecord(this);
+      return accessSvg(owner.id, null, "queryAll", selector).map(slot => selectPart(owner, slot));
+    }
+    applyStyleSheet(css) { return readAsset(this, "applyStyleSheet", css); }
+    viewportPoint(x, y) { return readAsset(this, "viewportPoint", x, y); }
+    hitTest(x, y) { return selectFromAsset(this, "hitTest", x, y); }
+    hitTestPixels(x, y) { return selectFromAsset(this, "hitTestPixels", x, y); }
+    stats() { return readAsset(this, "stats"); }
+  };
+
+globalThis.__freejRender = function(time, width, height, input) {
   const ops = [
     "clear","color","beginPath","moveTo","lineTo","quadraticCurveTo","bezierCurveTo",
     "closePath","rect","arc","fill","stroke","fillRect","circle_fill","translate",
@@ -38,6 +133,7 @@ function __freejRender(time, width, height, input) {
       if (result && typeof result.then === "function") throw Error("vector callbacks must be synchronous");
       return layer(__freejVector(commands));
     },
+    svg(asset) { return layer(renderSvg(assetRecord(asset).id)); },
     generator(id, controls = {}) { return effect(id, [], controls); },
     filter(input, id, controls = {}) { return effect(id, [input], controls); },
     mix(id, layers, controls = {}) { return effect(id, layers, controls); },
@@ -46,7 +142,8 @@ function __freejRender(time, width, height, input) {
     }
   });
   return layerId(globalThis.scene(frame, time));
-}
+};
+})();
 `
 
 const decoder = new TextDecoder()
@@ -78,13 +175,19 @@ export async function createSceneRuntime(module, host) {
           width % 8 || height % 8)
         throw new RangeError('Canvas dimensions must be multiples of 8 between 8 and 1024.')
       if (typeof source !== 'string') throw new TypeError('Expected JavaScript scene source.')
-      if (!wasm.freej_init(width, height)) throw new Error(text(wasm.freej_error()))
       const script = encoder.encode(shell + '\n' + source +
         '\n;if (typeof globalThis.scene !== "function") throw Error("Define a scene(frame, seconds) function");')
-      const offset = wasm.freej_source(script.length)
-      if (!offset) throw new RangeError('Scene source exceeds the 2 MiB limit.')
-      new Uint8Array(wasm.memory.buffer, offset, script.length).set(script)
-      if (!wasm.freej_load()) throw new Error(text(wasm.freej_error()))
+      if (size) throw new Error('Close the current scene before loading.')
+      try {
+        if (!wasm.freej_init(width, height)) throw new Error(text(wasm.freej_error()))
+        const offset = wasm.freej_source(script.length)
+        if (!offset) throw new RangeError('Scene source exceeds the 2 MiB limit.')
+        new Uint8Array(wasm.memory.buffer, offset, script.length).set(script)
+        if (!wasm.freej_load()) throw new Error(text(wasm.freej_error()))
+      } catch (error) {
+        wasm.freej_close()
+        throw error
+      }
       size = width * height * 4
     },
     frame(seconds, pointerEvents = []) {
@@ -102,6 +205,10 @@ export async function createSceneRuntime(module, host) {
       }
       if (!offset) throw new Error(text(wasm.freej_error()))
       return new Uint8ClampedArray(wasm.memory.buffer, offset, size).slice()
+    },
+    close() {
+      wasm.freej_close()
+      size = 0
     }
   }
 }

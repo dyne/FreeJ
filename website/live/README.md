@@ -18,12 +18,15 @@ Open `http://localhost:8000/examples/`. The page has a scene from an inert
 HTML script element and a scene fetched from a file on the same origin.
 The <a href="./examples/controls.html">interactive example</a> uses mouse and touch input,
 page controls, and a timed loop.
+The <a href="./examples/svg.html">retained SVG example</a> rotates the named bolt in its
+embedded artwork and recolors the square when you click it.
 The liquid emblem scene is also included as `examples/liquid-emblem.js`.
 
 Node 24 runs the same scene without a native FreeJ installation:
 
 ```sh
 node examples/render-node.mjs examples/scene.js frame.rgba 1.25
+node examples/render-node.mjs examples/retained-svg.js svg-frame.rgba 0.5
 ```
 
 The example writes one 320 × 192 frame as tightly packed straight-alpha RGBA
