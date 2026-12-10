@@ -18,7 +18,7 @@ def check(runtime, evidence):
     env = dict(PATH='/no-external-tools', HOME=str(home), LANG='C',
                SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', FREI0R_PATH='/no-external-modules')
     cli = runtime/'bin/freej'
-    refs = runtime/'.agents/skills/freej-edit/references'
+    refs = runtime/'.agents/skills/freej/references'
     guide = (runtime/'examples/editing-guide.md').read_text()
     assert guide == (refs.parent/'guide/editing-guide.md').read_text()
     work = runtime/'examples/transitions'
@@ -123,7 +123,7 @@ def check(runtime, evidence):
     first_edit = json.loads(run([cli, 'edit', 'validate', 'first-edit.yaml', '--json']))['project']
     assert len(first_edit['assets']) == len(first_edit['clips']) == 1
     from test_skill import check_skill_tree
-    check_skill_tree(runtime/'.agents/skills/freej-edit',runtime)
+    check_skill_tree(runtime/'.agents/skills/freej',runtime)
     artifacts={str(p.relative_to(runtime)):dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(),bytes=p.stat().st_size)
                for p in sorted(work.rglob('*')) if p.is_file()}
     proof=dict(commands=len(commands),swatch_frames=9,pixels_compared=8*512+2,saved_projects=4,

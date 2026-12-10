@@ -25,10 +25,10 @@ if(NOT catalog_status STREQUAL "0")
     message(FATAL_ERROR "frei0r catalog generation failed (${catalog_status}); use a runnable target executable")
 endif()
 if(FREEJ_CATALOG_INSTALL_BINARY)
-    if(IS_ABSOLUTE "@freej_editor_skill@")
-        set(catalog_destination "@freej_editor_skill@/references")
+    if(IS_ABSOLUTE "@freej_skill@")
+        set(catalog_destination "@freej_skill@/references")
     else()
-        set(catalog_destination "${CMAKE_INSTALL_PREFIX}/@freej_editor_skill@/references")
+        set(catalog_destination "${CMAKE_INSTALL_PREFIX}/@freej_skill@/references")
     endif()
     file(INSTALL DESTINATION "${catalog_destination}" TYPE FILE FILES
         "${catalog_output}/frei0r-index.md" "${catalog_output}/frei0r-reference.md"

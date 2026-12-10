@@ -29,7 +29,7 @@ cp -- "$docs/"{editing-guide,scripting-picture,scripting-recipes}.md "$runtime/e
 # Share the bundled font bytes across the two self-contained example folders.
 ln -f -- "$runtime/examples/interview/DejaVuSans.ttf" "$runtime/examples/layouts/DejaVuSans.ttf"
 mkdir -p -- "$runtime/.agents/skills"
-cp -a -- "$docs/skills/freej-edit" "$runtime/.agents/skills/"
+cp -a -- "$docs/skills/freej" "$runtime/.agents/skills/"
 cp -- "$docs/frei0r/"{plugins,manifest,provenance,omissions}.json "$runtime/provenance/frei0r/"
 if [[ -d $docs/spidermonkey/provenance ]]; then
     cp -a -- "$docs/spidermonkey/provenance" "$runtime/provenance/spidermonkey"

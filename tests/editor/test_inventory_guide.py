@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 repo = Path(__file__).resolve().parents[2]
-scripts = repo/'.agents/skills/freej-edit/scripts'
+scripts = repo/'.agents/skills/freej/scripts'
 generator = scripts/'generate_frei0r_catalog.py'
 build = Path(sys.argv[1]).resolve()
 stage = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
@@ -143,7 +143,7 @@ def main():
         if directory_provider:
             (evidence/'install-sentinel.trace').write_bytes(trace.read_bytes() if trace.exists() else b'')
             assert not trace.exists(), 'DIRECTORY installation opened the installer HOME sentinel'
-        skill = package/'share/doc/freej/skills/freej-edit'
+        skill = package/'share/doc/freej/skills/freej'
         assert (skill/'scripts/frei0r-use-tags.json').is_file()
         installed_output = root/'installed-output'
         run([sys.executable, skill/'scripts/generate_frei0r_catalog.py', '--binary', package/'bin/freej', '--output', installed_output])
@@ -189,7 +189,7 @@ def main():
                      build/'doc/generate-frei0r-catalog-Release.cmake'])
             finally:
                 env.pop('DESTDIR')
-            alternate = json.loads((relocated/'share/doc/freej/skills/freej-edit/references/frei0r-inventory.json').read_text())
+            alternate = json.loads((relocated/'share/doc/freej/skills/freej/references/frei0r-inventory.json').read_text())
             (evidence/'relocated-inventory.json').write_text(json.dumps(alternate, sort_keys=True, indent=2)+'\n')
             assert alternate['build']['executable_sha256'] == hashlib.sha256(relocated_binary.read_bytes()).hexdigest()
             assert alternate['build']['executable_sha256'] != installed_machine['build']['executable_sha256']
@@ -202,7 +202,7 @@ def main():
         from test_skill import check_skill_tree
         check_skill_tree(skill, package)
         packaging = (repo/'.github/scripts/package-static-runtime.sh').read_text()
-        assert 'cp -a -- "$docs/skills/freej-edit" "$runtime/.agents/skills/"' in packaging
+        assert 'cp -a -- "$docs/skills/freej" "$runtime/.agents/skills/"' in packaging
         passed('installed manual helper works and skill links resolve; no automatic DIRECTORY catalog' if directory_provider else
                'installed helper regenerates the same catalog; all skill links and runtime package input paths resolve')
         for name, data in generated.items():

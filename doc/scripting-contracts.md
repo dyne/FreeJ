@@ -529,5 +529,5 @@ Unicode. The one-argument form keeps the original byte-string behavior.
 `resolve_title_style(JSON.stringify(design), JSON.stringify(cue), format)`
 returns a JavaScript object with resolved role defaults, format overrides,
 cue overrides and palette colors. Format is landscape, portrait or square.
-The installed freej-edit skill includes `scripts/design_text.js`, which
+The installed `freej` skill includes `scripts/design_text.js`, which
 applies these values to a TextLayer and reports live rendering differences.

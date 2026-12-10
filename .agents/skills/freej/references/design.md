@@ -81,7 +81,7 @@ path. Launch FreeJ from the generated project directory so project-relative
 fonts resolve. The example below belongs in a FreeJ classic script:
 
 ```javascript
-// Call include("/absolute/path/to/freej-edit/scripts/design_text.js") first.
+// Call include("/absolute/path/to/freej/scripts/design_text.js") first.
 const project = JSON.parse(read_file("portrait.json", "utf-8"));
 const layer = new TextLayer();
 add_layer(layer);

@@ -51,7 +51,7 @@ def verify(archive, stage, build, evidence):
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
                                   ('editor/transitions','examples/transitions'),('editor/demo','examples/interview'),
-                                  ('editor/layouts','examples/layouts'),('skills/freej-edit','.agents/skills/freej-edit')]:
+                                  ('editor/layouts','examples/layouts'),('skills/freej','.agents/skills/freej')]:
         for path in sorted((docs/source_dir).rglob('*')):
             if not path.is_file() or source_dir=='frei0r' and path.parent!=docs/source_dir:continue
             target=runtime/destination/path.relative_to(docs/source_dir)
@@ -90,7 +90,7 @@ def verify(archive, stage, build, evidence):
     assert caps.returncode==0
     (evidence/'capabilities.json').write_bytes(caps.stdout)
     capabilities=json.loads(caps.stdout)
-    machine=json.loads((runtime/'.agents/skills/freej-edit/references/frei0r-inventory.json').read_text())
+    machine=json.loads((runtime/'.agents/skills/freej/references/frei0r-inventory.json').read_text())
     assert machine['abi_inventory']==capabilities['frei0r_inventory'] and machine['build']['executable_sha256']==binary_hash
     catalog=json.loads((runtime/'provenance/frei0r/plugins.json').read_text())
     assert {p['id'] for p in catalog['plugins']}=={p['canonical_id'] for p in machine['abi_inventory']['plugins']}

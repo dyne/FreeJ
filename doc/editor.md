@@ -246,7 +246,7 @@ to a new project-relative path. It returns the SHA-256 of the saved bytes.
 Use `VectorLayer.cueFrame(path, sha256, frame, layer)` to draw one frame
 on a matching canvas. The editor accepts both formats in the
 `geometry_cues` binding below and uses the same range, layout fit, and
-digest checks. The `freej-edit` drawing guide includes a runnable
+digest checks. The `freej` skill’s drawing guide includes a runnable
 `vector-overlay.js` example that binds a transparent cue over footage. Saved vector
 frames can also use trim windows, dashes, nested affine transforms, clips,
 opacity groups, alpha masks, mask blur, and gradients.
@@ -336,7 +336,7 @@ references.
 python3 tests/editor/keynote_fixture.py "Keynote source" --portrait
 ```
 
-Set `SKILL` to the directory containing the `freej-edit` skill's `SKILL.md`.
+Set `SKILL` to the directory containing the `freej` skill's `SKILL.md`.
 Its `guide/editor-demo/keynote` directory contains the project, scene and
 patch templates. In a checkout they are also at `doc/editor-demo/keynote`.
 With the raw files in `Keynote source`, set up a new edit directory.
@@ -664,12 +664,13 @@ comparison through a switch.
 
 ## Agent and scripting entry points
 
-Use the `freej-edit` skill to create a sequence from local media, automate
-effects and audition cuts. The checkout and static release include it under
-`.agents/skills/freej-edit`.
+The `freej` skill covers live shows, scripting, and saved edits. For editor
+work, use it to create a sequence from local media, automate effects, and
+audition cuts. The checkout and static release include it under
+`.agents/skills/freej`.
 To use it in another agent workspace, copy the complete skill folder from
 an installation or a static release and put the FreeJ binary on PATH.
-A normal installation places it in `share/doc/freej/skills/freej-edit`.
+A normal installation places it in `share/doc/freej/skills/freej`.
 
 Run `freej edit schema --json` to list the built-in contract names or
 `freej edit schema sequence --json` to retrieve a JSON Schema in the

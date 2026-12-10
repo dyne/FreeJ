@@ -191,7 +191,7 @@ def exercise(cli, root):
 def exercise_screen_show(cli, root):
     rehearsal = root / "rehearsal"
     rehearsal.mkdir()
-    fingerprint = REPO / ".agents/skills/freej-edit/scripts/fingerprint-show.js"
+    fingerprint = REPO / ".agents/skills/freej/scripts/fingerprint-show.js"
     show = rehearsal / "fingerprint-live.js"
     show.write_text(fingerprint.read_text().replace("const live = false;", "const live = true;"))
     with x11(rehearsal, os.environ.copy()) as name:

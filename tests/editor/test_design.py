@@ -10,7 +10,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 repo = Path(__file__).resolve().parents[2]
-scripts = repo / ".agents/skills/freej-edit/scripts"
+scripts = repo / ".agents/skills/freej/scripts"
 sys.path.insert(0, str(scripts))
 sys.path.insert(0, str(repo / "doc/editor-demo"))
 from design_study import make_project
