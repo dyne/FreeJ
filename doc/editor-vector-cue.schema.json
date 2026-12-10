@@ -197,6 +197,7 @@
         {"type": "array", "prefixItems": [{"const": "endMask"}], "minItems": 1, "items": false},
         {"type": "array", "prefixItems": [{"const": "useGradient"}], "minItems": 1, "items": false},
         {"type": "array", "prefixItems": [{"const": "erase"}], "minItems": 1, "items": false},
+        {"type": "array", "prefixItems": [{"const": "blurMask"}, {"type": "integer", "minimum": 0, "maximum": 128}], "minItems": 2, "items": false},
         {"type": "array", "prefixItems": [{"const": "endGroup"}, {"type": "number", "minimum": 0, "maximum": 1}], "minItems": 1, "items": false},
         {"type": "array", "prefixItems": [{"const": "beginLinearGradient"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}], "minItems": 5, "items": false},
         {"type": "array", "prefixItems": [{"const": "beginRadialGradient"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/coord"}, {"$ref": "#/$defs/radius"}], "minItems": 7, "items": false},

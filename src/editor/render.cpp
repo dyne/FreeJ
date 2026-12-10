@@ -297,9 +297,11 @@ struct Signals {
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project) {
   return delivery_source(project,false);
 }
-std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout) {
+std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout,
+    bool transparent) {
   return effect_source(project,title_source(project,layout,pre_title_effect_source(project,
-      sequence_source(project,layout,false,false),layout.width,layout.height)),layout.width,layout.height);
+      sequence_source(project,layout,false,false,transparent),layout.width,layout.height),transparent),
+      layout.width,layout.height);
 }
 namespace {
 std::shared_ptr<freej_engine::CompositionSource> source_with_audio(const Project &project,

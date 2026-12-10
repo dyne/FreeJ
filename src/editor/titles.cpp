@@ -1,4 +1,5 @@
 #include "render.h"
+#include "../rgba_pixels.h"
 #include "analysis.h"
 #include "play_profile.h"
 #include "play_progress.h"
@@ -415,6 +416,7 @@ class TitleSource final : public freej_engine::CompositionSource {
   const SequenceLayout &layout_;
   std::shared_ptr<freej_engine::CompositionSource> source_;
   SubtitleRasters caption_rasters_;
+  bool transparent_;
   freej_engine::FrameLease paint(const freej_engine::CompositionRequest &r,freej_engine::FrameLease input,
       const std::function<void()> &check) {
     std::shared_ptr<freej_engine::Frame> out;
@@ -433,8 +435,9 @@ class TitleSource final : public freej_engine::CompositionSource {
         for(int x=left;x<right;++x) {
           int sx=std::min(c.width-1,int((x-origin_x+0.5)/scale)),sy=std::min(c.height-1,int((y-origin_y+0.5)/scale));
           auto src=c.pixels[std::size_t(sy)*c.width+sx];
-          auto rgba=((src&0xffffff)<<8)|(src>>24);
-          over(out->pixels[std::size_t(y)*layout_.width+x],rgba);
+          auto &pixel=out->pixels[std::size_t(y)*layout_.width+x];
+          if (transparent_) freej_pixels::straight_over(pixel,src);
+          else over(pixel,((src&0xffffff)<<8)|(src>>24));
         }
         progress.update(y-top+1);
       }
@@ -448,8 +451,9 @@ class TitleSource final : public freej_engine::CompositionSource {
     return out ? out : input;
   }
 public:
-  TitleSource(const Project &p,const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source)
-    :project_(p),layout_(layout),source_(std::move(source)) {}
+  TitleSource(const Project &p,const SequenceLayout &layout,std::shared_ptr<freej_engine::CompositionSource> source,
+      bool transparent)
+    :project_(p),layout_(layout),source_(std::move(source)),transparent_(transparent) {}
   freej_engine::SourceSnapshot resolve(const freej_engine::CompositionRequest &r) override {return source_->resolve(r);}
   freej_engine::FrameLease prepare(const freej_engine::CompositionRequest &r,const freej_engine::SourceSnapshot &s) override {
     return paint(r,source_->prepare(r,s),{});
@@ -480,9 +484,9 @@ Json subtitle_explain(const Project &p,const SequenceLayout &layout,Rational tic
   return entries;
 }
 std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &p,const SequenceLayout &layout,
-    std::shared_ptr<freej_engine::CompositionSource> source) {
+    std::shared_ptr<freej_engine::CompositionSource> source,bool transparent) {
   if (layout.titles.empty() && !layout.subtitles) return source;
-  return std::make_shared<TitleSource>(p,layout,std::move(source));
+  return std::make_shared<TitleSource>(p,layout,std::move(source),transparent);
 }
 
 Json SubtitleCue::json() const {

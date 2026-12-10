@@ -17,7 +17,7 @@ enum class VectorOp {
   fill_rule, line_width, line_cap, push_color, pop_color,
   trim_stroke, line_join, miter_limit, line_dash, dash_offset,
   transform, clip, begin_group, end_group, begin_mask, end_mask,
-  linear_gradient, radial_gradient, gradient_stop, use_gradient, erase
+  linear_gradient, radial_gradient, gradient_stop, use_gradient, erase, blur_mask
 };
 
 struct VectorOpSpec {
@@ -52,7 +52,8 @@ private:
   bool end_group(bool mask, double opacity);
   bool trim_stroke(double start, double end, double phase);
   bool gradient_stop(double position, double rgba);
-  std::size_t path_work_ = 0, work_ = 0;
+  bool blur_mask(double radius);
+  std::size_t path_work_ = 0, work_ = 0, blur_pixels_ = 0;
   std::unique_ptr<cairo_t, decltype(&cairo_destroy)> cr_;
   unsigned depth_ = 0;
   struct Group { unsigned depth; bool mask; };

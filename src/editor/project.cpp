@@ -403,6 +403,7 @@ Preview an edit
   freej edit preview --show SHOW.js --screen
       Rehearse a trusted local script with recording and streaming disabled.
   freej edit swatch PROJECT --frame N -o DIRECTORY [--layout NAME] [--json]
+  freej edit frame PROJECT (--time N/D | --frame N) --alpha straight|premultiplied -o FILE [--layout NAME] [--json]
 
 Export and check a delivery
   freej edit render PROJECT -o FILE [--layout NAME] [--preset reference|webm-sdr] [--json]
@@ -491,7 +492,7 @@ Audio, captions, layouts and review
     std::string command=argv[1]; bool json=false;
     int stream=-1; std::int64_t first=-1,end=-1,frame=-1;
     std::string output,scheduler,around,patch,tap,analysis_settings,cache,boundary_clip,words,request_file,proposal;
-    std::string preset_option,target,attachment_id,note_id;
+    std::string preset_option,target,attachment_id,note_id,frame_time,alpha;
     std::optional<std::string> layout_id;
     bool dry_run=false,context_given=false,map=false,around_end=false;
     std::int64_t context=12;
@@ -503,7 +504,7 @@ Audio, captions, layouts and review
     for (int i=command=="verify" ? 4 : 3;i<argc;++i) {
       std::string option=argv[i];
       if (option=="--json" && !json) json=true;
-      else if ((command=="explain" || command=="swatch" || command=="preview" || command=="render" || command=="verify") &&
+      else if ((command=="explain" || command=="swatch" || command=="frame" || command=="preview" || command=="render" || command=="verify") &&
                option=="--layout" && !layout_id && i+1<argc) {
         layout_id=argv[++i];
         if (layout_id->empty()) invalid("/layout","expected a saved layout ID");
@@ -546,9 +547,16 @@ Audio, captions, layouts and review
         scheduler=argv[++i];
         if (scheduler!="live" && scheduler!="timeline") invalid("/scheduler","expected live or timeline scheduler");
       }
-      else if ((command=="render" || command=="preview" || command=="swatch" || command=="layout") && option=="-o" && output.empty() && i+1<argc)
+      else if (command=="frame" && option=="--time" && frame_time.empty() && i+1<argc) {
+        frame_time=argv[++i];
+        if (frame_time.empty()) invalid("/time","expected seconds as an integer or N/D");
+      } else if (command=="frame" && option=="--alpha" && alpha.empty() && i+1<argc) {
+        alpha=argv[++i];
+        if (alpha!="straight" && alpha!="premultiplied") invalid("/alpha","expected straight or premultiplied");
+      }
+      else if ((command=="render" || command=="preview" || command=="swatch" || command=="layout" || command=="frame") && option=="-o" && output.empty() && i+1<argc)
         output=argv[++i];
-      else if ((command=="explain" || command=="swatch" || command=="audio-tap") && option=="--frame" && frame<0 && i+1<argc)
+      else if ((command=="explain" || command=="swatch" || command=="audio-tap" || command=="frame") && option=="--frame" && frame<0 && i+1<argc)
         frame=argument(argv[++i],"/frame");
       else if (command=="probe" && option=="--video-stream" && stream<0 && i+1<argc) {
         auto value=argument(argv[++i],"/video_stream");
@@ -593,6 +601,19 @@ Audio, captions, layouts and review
     } else if (command=="patch") {
       if (patch.empty()) invalid("/patch","patch requires --patch FILE");
       result=patch_project(argv[2],patch,dry_run);
+    } else if (command=="frame") {
+      if (output.empty() || alpha.empty() || (frame<0)==frame_time.empty())
+        invalid("/arguments","frame requires one of --time or --frame, --alpha, and -o FILE");
+      std::optional<Rational> time;
+      if (!frame_time.empty()) {
+        const auto slash=frame_time.find('/');
+        const auto num=argument(frame_time.substr(0,slash),"/time");
+        const auto den=slash==std::string::npos ? 1 : argument(frame_time.substr(slash+1),"/time");
+        if (!den) invalid("/time","expected a positive denominator");
+        time.emplace(num,den);
+      }
+      auto project=picture_project();
+      result=export_rgba_frame(project,output,time ? *time : project.request(frame).begin,alpha=="premultiplied");
     } else if (command=="swatch") {
       if(frame<0 || output.empty()) invalid("/arguments","swatch requires --frame N and -o DIRECTORY");
       result=swatch(picture_project(),output,frame);

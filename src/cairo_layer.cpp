@@ -30,6 +30,7 @@
 #include <factory.h>
 #include <cstring>
 #include "vector_painter.h"
+#include "rgba_pixels.h"
 
 // our objects are allowed to be created trough the factory engine
 FACTORY_REGISTER_INSTANTIATOR(Layer, CairoLayer, VectorLayer, cairo);
@@ -100,6 +101,20 @@ void *CairoLayer::feed() {
     std::memcpy(snapshot_.data() + std::size_t(y) * geo.w, pixels + std::size_t(y) * stride, row_bytes);
   vector_pixels_straight(snapshot_.data(), snapshot_.size());
   return snapshot_.data();
+}
+
+void CairoLayer::copy_rgba(std::uint8_t *output, bool premultiplied) {
+  std::lock_guard lock(drawing_mutex_);
+  cairo_surface_flush(surf);
+  const auto *pixels = cairo_image_surface_get_data(surf);
+  const auto stride = cairo_image_surface_get_stride(surf);
+  for (int y = 0; y < geo.h; ++y) {
+    const auto *row = reinterpret_cast<const std::uint32_t *>(pixels + std::size_t(y) * stride);
+    for (int x = 0; x < geo.w; ++x, output += 4) {
+      const auto pixel = row[x];
+      freej_pixels::pack_rgba(output, premultiplied ? pixel : freej_pixels::unassociate(pixel));
+    }
+  }
 }
 
 bool CairoLayer::open(const char *file) {

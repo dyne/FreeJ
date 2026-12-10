@@ -1,4 +1,5 @@
 #include "vector_painter.h"
+#include "rgba_pixels.h"
 #ifdef WITH_CAIRO
 
 #include <algorithm>
@@ -48,6 +49,7 @@ constexpr VectorOpSpec operations[] = {
   {VectorOp::gradient_stop, "addGradientStop", 2, 2},
   {VectorOp::use_gradient, "useGradient", 0, 0},
   {VectorOp::erase, "erase", 0, 0},
+  {VectorOp::blur_mask, "blurMask", 1, 1},
 };
 
 bool in_range(double value, double minimum, double maximum) {
@@ -110,6 +112,46 @@ bool valid_matrix(cairo_t *cr) {
   for (double n : {m.xx, m.xy, m.yx, m.yy, m.x0, m.y0})
     if (!in_range(n, -1e6, 1e6)) return false;
   return true;
+}
+
+// Use transparent samples beyond the extent and rolling sums so the cost
+// is independent of the radius. Keep both passes in row order.
+void blur_mask_rows(const std::uint8_t *source, int stride, std::uint8_t *target,
+                    int width, int height, int radius) {
+  const int divisor = 2 * radius + 1;
+  for (int y = 0; y < height; ++y) {
+    const auto *from = source + std::size_t(y) * stride;
+    auto *to = target + std::size_t(y) * width;
+    int sum = 0;
+    for (int x = 0; x <= std::min(radius, width - 1); ++x) sum += from[x];
+    for (int x = 0; x < width; ++x) {
+      to[x] = (sum + divisor / 2) / divisor;
+      if (x - radius >= 0) sum -= from[x - radius];
+      if (x + radius + 1 < width) sum += from[x + radius + 1];
+    }
+  }
+}
+
+void blur_mask_columns(const std::uint8_t *source, std::uint8_t *target, int stride,
+                       int width, int height, int radius, std::vector<int> &sums) {
+  const int divisor = 2 * radius + 1;
+  std::fill(sums.begin(), sums.end(), 0);
+  for (int y = 0; y <= std::min(radius, height - 1); ++y) {
+    const auto *row = source + std::size_t(y) * width;
+    for (int x = 0; x < width; ++x) sums[x] += row[x];
+  }
+  for (int y = 0; y < height; ++y) {
+    auto *to = target + std::size_t(y) * stride;
+    for (int x = 0; x < width; ++x) to[x] = (sums[x] + divisor / 2) / divisor;
+    if (y - radius >= 0) {
+      const auto *row = source + std::size_t(y - radius) * width;
+      for (int x = 0; x < width; ++x) sums[x] -= row[x];
+    }
+    if (y + radius + 1 < height) {
+      const auto *row = source + std::size_t(y + radius + 1) * width;
+      for (int x = 0; x < width; ++x) sums[x] += row[x];
+    }
+  }
 }
 
 } // namespace
@@ -261,6 +303,36 @@ bool VectorPainter::gradient_stop(double position, double rgba) {
   last_stop_ = position;
   ++stops_;
   return cairo_pattern_status(gradient_.get()) == CAIRO_STATUS_SUCCESS;
+}
+
+bool VectorPainter::blur_mask(double amount) {
+  if (!group_count_ || !groups_[group_count_ - 1].mask ||
+      !in_range(amount, 0, 128) || amount != std::trunc(amount))
+    return false;
+  const int radius = static_cast<int>(amount);
+  if (!radius) return true;
+  auto *surface = cairo_get_group_target(context());
+  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE ||
+      cairo_image_surface_get_format(surface) != CAIRO_FORMAT_A8)
+    return false;
+  const int width = cairo_image_surface_get_width(surface), height = cairo_image_surface_get_height(surface);
+  const auto pixels = std::size_t(width) * height;
+  constexpr std::size_t budget = 64 * 1024 * 1024;
+  if (pixels > budget - blur_pixels_) return false;
+  blur_pixels_ += pixels;
+  if (!pixels) return true;
+
+  std::vector<std::uint8_t> scratch(pixels);
+  std::vector<int> sums(width);
+  cairo_surface_flush(surface);
+  auto *mask = cairo_image_surface_get_data(surface);
+  const int stride = cairo_image_surface_get_stride(surface);
+  for (int pass = 0; pass < 2; ++pass) {
+    blur_mask_rows(mask, stride, scratch.data(), width, height, radius);
+    blur_mask_columns(scratch.data(), mask, stride, width, height, radius, sums);
+  }
+  cairo_surface_mark_dirty(surface);
+  return ok();
 }
 
 bool VectorPainter::apply(const VectorCommand &command) {
@@ -424,6 +496,7 @@ bool VectorPainter::apply(const VectorCommand &command) {
       cairo_fill(cr);
       cairo_restore(cr);
       break;
+    case VectorOp::blur_mask: return blur_mask(a[0]);
   }
   return ok() && (!gradient_ || cairo_pattern_status(gradient_.get()) == CAIRO_STATUS_SUCCESS);
 }
@@ -478,15 +551,8 @@ bool vector_circle_fill(cairo_t *cr, double x, double y, double radius, std::opt
 }
 
 void vector_pixels_straight(uint32_t *pixels, std::size_t count) {
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto pixel = pixels[i];
-    const unsigned alpha = pixel >> 24;
-    if (alpha == 0 || alpha == 255) continue;
-    uint32_t straight = alpha << 24;
-    for (unsigned shift : {0, 8, 16})
-      straight |= ((((pixel >> shift) & 255) * 255 + alpha / 2) / alpha) << shift;
-    pixels[i] = straight;
-  }
+  for (std::size_t i = 0; i < count; ++i)
+    pixels[i] = freej_pixels::unassociate(pixels[i]);
 }
 
 #endif

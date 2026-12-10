@@ -224,6 +224,10 @@ if(FREEJ_WITH_CAIRO)
         "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_vector_motion.py" "$<TARGET_FILE:freej-script-test>"
         "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/vector-motion.js")
     set_tests_properties(edit-vector-motion PROPERTIES TIMEOUT 40)
+    add_test(NAME edit-rgba-frame COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_rgba_frame.py" "$<TARGET_FILE:freej>"
+        "$<TARGET_FILE:freej-script-test>" "${PROJECT_SOURCE_DIR}/scripts/javascript/lib/vector-glow.js")
+    set_tests_properties(edit-rgba-frame PROPERTIES TIMEOUT 60)
 endif()
 add_executable(editor-resolve-driver editor/resolve-driver.cpp)
 add_executable(editor-review-driver editor/review-driver.cpp)

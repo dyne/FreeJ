@@ -74,6 +74,7 @@ JSFunctionSpec vector_layer_methods[] = {
   JS_FN("fillRect", (js_method<guarded_write<vector_layer_fillrect>, &vector_layer_class>), 4, 0),
   JS_FN("path", (js_method<freej_path_js::create, &vector_layer_class>), 0, 0),
   JS_FN("draw", (js_method<vector_layer_draw, &vector_layer_class>), 1, 0),
+  JS_FN("rgba", (js_method<vector_layer_rgba, &vector_layer_class>), 1, 0),
   JS_FN("exportCue", (js_method<vector_layer_export_cue, &vector_layer_class>), 2, 0),
   JS_FN("cueFrame", (js_method<vector_layer_cue_frame, &vector_layer_class>), 4, 0),
   JS_FN("stroke", (js_method<guarded_write<vector_layer_stroke>, &vector_layer_class>), 4, 0),

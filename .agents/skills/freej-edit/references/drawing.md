@@ -518,3 +518,54 @@ Bake helper results into each saved frame's command arrays. The cue reader
 evaluates those commands at the requested frame. Geometry, styles, group
 state, and trim modifiers stay separate, following the organization of the
 [Lottie shape model](https://lottie.github.io/lottie-spec/latest/specs/shapes/).
+
+## Export a transparent frame
+
+For a saved version-2 sequence, request an exact rational time in seconds.
+Use `--frame N` to sample at the beginning of output frame N.
+
+```sh
+freej edit frame sequence.json --time 7/48 --alpha straight -o overlay.png --json
+freej edit frame sequence.json --time 7/48 --alpha premultiplied -o overlay.rgba --json
+```
+
+PNG uses straight alpha. A raw `.rgba` file can use either association.
+Its report gives the width, height, row stride, and alpha association. The
+bytes are in RGBA order from the top left. Empty canvas pixels are transparent.
+Titles, layout artwork, geometry and vector cues, and clip opacity composite
+over that canvas. Picture clips use the editor's existing RGB video decoder.
+
+In a live script, call `layer.rgba("straight")` or
+`layer.rgba("premultiplied")` on a VectorLayer. The result contains `width`,
+`height`, `stride`, `alpha`, and `pixels` as a `Uint8Array`. Draw the desired
+time with `layer.draw()`, then read the result. If you request pixels from
+inside the callback, you get the previous complete frame.
+
+## Add a stroke glow
+
+Load `include("lib/vector-glow.js")` and pass a list of Cairo path commands
+to `VectorGlow.stroke()`. The recipe takes the same stroke mask for each
+halo, blurs it at two radii, tints each result, and draws the sharp core last.
+
+```javascript
+const marks = VectorGlow.stroke([
+    ["moveTo", 28, 95],
+    ["bezierCurveTo", 90, 15, 225, 160, 288, 70],
+], {
+    width: 3,
+    wideRadius: 9, wideTint: 0x4488ffff, wideGain: 0.8,
+    narrowRadius: 3, narrowTint: 0x99ccffff, narrowGain: 0.9,
+    coreColor: 0xf0fbffff, coreOpacity: 0.7,
+});
+layer.draw(g => {
+    g.clear();
+    for (const [command, ...args] of marks) g[command].apply(g, args);
+});
+```
+
+Animate `wideGain` and `narrowGain` independently of `coreOpacity`. Save
+the same command array after a clear in a vector cue to replay the glow
+without the show script. The underlying `blurMask(radius)` command works
+inside an alpha mask and blurs coverage in canvas pixels using two
+separable box passes. Increase canvas padding to keep the outer halo
+inside the rendered overlay.
