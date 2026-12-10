@@ -1,6 +1,6 @@
 ---
 name: freej-edit
-description: Edit FreeJ sequences and live shows with VectorLayer, choreography, keyframes, frei0r effects, audio-reactive controls, timeline review and verified delivery.
+description: Edit FreeJ sequences and live shows with TextLayer captions and subtitles, VectorLayer, choreography, keyframes, frei0r effects, audio-reactive controls, and verified delivery.
 ---
 
 # Edit with FreeJ
@@ -57,6 +57,8 @@ sequence by hand, use the [three-second interview project](references/timeline.m
 - [JavaScript host and Python helpers](references/scripting.md): live faders,
   composite recipes and generated edits. Set `SKILL` to this directory;
   Python helpers accept the chosen executable through `FREEJ_BIN`.
+- [Captions and subtitles](references/design.md#animate-spoken-words-in-live-captions)
+  covers timed TextLayer highlights, including active-word effects.
 - [Design](references/design.md) covers typography, safe areas, Clay layouts, and portrait adaptation.
 - [Drawing](references/drawing.md) covers atomic VectorLayer redraw, distance-based paths and
   [motion controls](references/drawing.md#animate-paths-and-styles),
