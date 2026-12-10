@@ -170,3 +170,43 @@ The bounded Actions job runs the native and WebAssembly comparison on
 The tested scope ends at one ordered frame tick and this deterministic
 static effect. Native layer lifetimes, codecs, sockets, devices, scripts and
 frontends remain with their native adapters.
+
+## Reusable SpiderMonkey WASI SDK
+
+The [SpiderMonkey WASI nightly](../.github/workflows/mozjs-wasi-sdk.yml)
+builds the pinned Firefox source for `wasm32-wasip1`. Every new set of
+inputs produces a separate attested dependency prerelease with
+`mozjs-sdk-wasm32-wasip1.tar.xz`. The archive contains the WASI shell,
+embeddable static library, JSAPI headers, build configuration, input locks
+and license notices. The workflow unpacks the archive into a new directory
+before testing the shell and linking a JSAPI consumer.
+
+To retrieve and verify the SDK for the current checkout, use an authenticated
+GitHub CLI with attestation support:
+
+```sh
+python3 -B tests/mozjs_wasi_sdk.py fetch /path/to/new/mozjs-wasi
+```
+
+A Linux x86-64 producer can recreate the SDK with the pinned inputs:
+
+```sh
+work=/path/to/new/wasi-build
+bash tests/mozjs-wasi-build.sh "$work"
+sdk="$work/toolchain/wasi-sdk"
+python3 -B tests/mozjs_wasi_sdk.py pack \
+  "$work/source" "$work/obj" "$sdk" "$work/stage" "$work/mozjs-sdk-wasm32-wasip1.tar.xz"
+python3 -B tests/mozjs_wasi_sdk.py unpack \
+  "$work/mozjs-sdk-wasm32-wasip1.tar.xz" "$work/relocated"
+bash tests/mozjs-wasi-smoke.sh "$sdk" "$work/relocated" "$work/smoke"
+```
+
+The smoke test also links the portable frei0r bundle into the same WASI
+module as SpiderMonkey. A script enumerates exactly 161 linked descriptors
+and calls `invert0r` with a known pixel result. The bundle runs its own
+registry and consumer checks. In the pinned frei0r source, 12 additional
+plugins require Cairo, OpenCV, GAVL, or OpenGL/EGL. Two more, `colgate`
+and `ndvi`, require dynamic loading and are excluded by upstream's static
+registry. This SDK and its test programs cover the engine and portable
+plugins. The FreeJ CLI, native show bindings and media adapters require
+separate porting work.
