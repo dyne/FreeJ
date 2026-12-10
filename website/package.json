@@ -2,15 +2,21 @@
   "name": "freej-video-mixer-site",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview"
   },
   "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
     "@dyne/vite-theme": "file:vendor/dyne-vite-theme-0.1.0.tgz",
     "vitepress": "1.6.4",
     "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.21.5"
   }
 }
