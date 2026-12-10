@@ -12,12 +12,15 @@ std::shared_ptr<freej_engine::CompositionSource> pre_title_effect_source(const P
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,std::shared_ptr<freej_engine::CompositionSource> source);
 std::shared_ptr<freej_engine::CompositionSource> effect_source(const Project &project,
     std::shared_ptr<freej_engine::CompositionSource> source,int width,int height);
+Json export_rgba_frame(const Project &project,const std::filesystem::path &output,Rational time,
+                       bool premultiplied);
 Json swatch(const Project &project,const std::filesystem::path &output,std::int64_t frame);
 std::shared_ptr<freej_engine::CompositionSource> title_source(const Project &project,const SequenceLayout &layout,
-    std::shared_ptr<freej_engine::CompositionSource> source);
+    std::shared_ptr<freej_engine::CompositionSource> source,bool transparent=false);
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &project,
-    const SequenceLayout &layout,bool delivery_color,bool include_audio=true);
-std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout);
+    const SequenceLayout &layout,bool delivery_color,bool include_audio=true,bool transparent=false);
+std::shared_ptr<freej_engine::CompositionSource> review_picture_source(const Project &project,const SequenceLayout &layout,
+    bool transparent=false);
 // Project must outlive the context-local source and its settled preparation.
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project);
 std::shared_ptr<freej_engine::CompositionSource> project_source(const Project &project,

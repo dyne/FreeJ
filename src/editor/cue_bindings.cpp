@@ -1,5 +1,6 @@
 #include "cue_bindings.h"
 #include "geometry_cue.h"
+#include "../rgba_pixels.h"
 #include <layout_fit.h>
 #include <algorithm>
 #include <cstring>
@@ -102,7 +103,7 @@ void check_geometry_cue_inputs(const Project &p) {
 }
 
 void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
-    freej_engine::Frame &frame, Rational time, const std::function<void()> &check) {
+    freej_engine::Frame &frame, Rational time, const std::function<void()> &check, bool transparent) {
   using Surface=std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>;
   for (const auto &b:p.geometry_cues) {
     const auto index=b.frame_at(time);
@@ -128,15 +129,17 @@ void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
           auto *row=static_cast<unsigned char *>(surface->pixels)+std::size_t(y)*surface->pitch;
           vector_pixels_straight(reinterpret_cast<uint32_t *>(row),cue.width);
         }
-        Surface output(SDL_CreateSurfaceFrom(layout.width,layout.height,SDL_PIXELFORMAT_ARGB8888,
-            frame.pixels.data(),layout.width*int(sizeof(uint32_t))),SDL_DestroySurface);
-        const bool same_size=destination.w==cue.width && destination.h==cue.height;
-        if (!output || !SDL_SetSurfaceBlendMode(surface.get(),SDL_BLENDMODE_BLEND) ||
-            !(same_size ? SDL_BlitSurface(surface.get(),nullptr,output.get(),&destination) :
-                SDL_BlitSurfaceScaled(surface.get(),nullptr,output.get(),&destination,SDL_SCALEMODE_NEAREST)))
-          throw Error("media_error","/geometry_cues","could not composite vector cue");
-        continue;
-      }
+        if (!transparent) {
+          Surface output(SDL_CreateSurfaceFrom(layout.width,layout.height,SDL_PIXELFORMAT_ARGB8888,
+              frame.pixels.data(),layout.width*int(sizeof(uint32_t))),SDL_DestroySurface);
+          const bool same_size=destination.w==cue.width && destination.h==cue.height;
+          if (!output || !SDL_SetSurfaceBlendMode(surface.get(),SDL_BLENDMODE_BLEND) ||
+              !(same_size ? SDL_BlitSurface(surface.get(),nullptr,output.get(),&destination) :
+                  SDL_BlitSurfaceScaled(surface.get(),nullptr,output.get(),&destination,SDL_SCALEMODE_NEAREST)))
+            throw Error("media_error","/geometry_cues","could not composite vector cue");
+          continue;
+        }
+      } else
 #endif
       if (!cue.drawing(*index,layer).paint(surface.get()))
         throw Error("media_error","/geometry_cues","could not rasterize geometry cue");
@@ -150,6 +153,10 @@ void paint_geometry_cues(const Project &p, const SequenceLayout &layout,
           std::memcpy(&ink,row+sx*4,4);
           const auto alpha=ink>>24;
           auto &pixel=frame.pixels[std::size_t(y+destination.y)*layout.width+x+destination.x];
+          if (transparent) {
+            freej_pixels::straight_over(pixel,ink);
+            continue;
+          }
           std::uint32_t result=0xff000000;
           for (int shift:{0,8,16})
             result|=((((ink>>shift)&255)*alpha+((pixel>>shift)&255)*(255-alpha)+127)/255)<<shift;

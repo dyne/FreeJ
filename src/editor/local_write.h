@@ -2,7 +2,7 @@
 #define FREEJ_EDITOR_LOCAL_WRITE_H
 
 #include <filesystem>
-#include <string>
+#include <string_view>
 
 namespace freej_edit {
 
@@ -16,8 +16,8 @@ private:
   int fd_;
 };
 
-void publish_local_file(const std::filesystem::path &target, const std::string &text,
-    const char *field, const char *name);
+void publish_local_file(const std::filesystem::path &target, std::string_view text,
+    const char *field, const char *name, bool replace = true);
 
 }
 #endif

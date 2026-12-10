@@ -6,6 +6,8 @@
 #include "vector_painter.h"
 #include <cairo_layer.h>
 #include <js/Promise.h>
+#include <js/GCAPI.h>
+#include <js/experimental/TypedData.h>
 #include <cmath>
 
 namespace {
@@ -211,6 +213,7 @@ const JSFunctionSpec target_methods[] = {
   VECTOR_TARGET("addGradientStop", gradient_stop, 2),
   VECTOR_TARGET("useGradient", use_gradient, 0),
   VECTOR_TARGET("erase", erase, 0),
+  VECTOR_TARGET("blurMask", blur_mask, 1),
   JS_FS_END
 };
 #undef VECTOR_TARGET
@@ -267,6 +270,38 @@ JS(vector_layer_draw) {
   if (scope.failed) JS_ERROR("drawing contains a rejected operation");
   if (scope.painter && !lay->publish_drawing(*scope.painter))
     JS_ERROR("could not publish drawing (ensure save and restore are balanced)");
+  return true;
+}
+
+JS(vector_layer_rgba) {
+  GET_LAYER(CairoLayer);
+  std::string alpha;
+  if (argc != 1) JS_ERROR("rgba requires straight or premultiplied alpha");
+  if (!js_get_string(cx, argv[0], alpha)) return false;
+  if (alpha != "straight" && alpha != "premultiplied")
+    JS_ERROR("rgba requires straight or premultiplied alpha");
+
+  const auto width = lay->geo.w, height = lay->geo.h;
+  JS::RootedObject pixels(cx, JS_NewUint8Array(cx, std::size_t(width) * height * 4));
+  if (!pixels) return false;
+  {
+    JS::AutoCheckCannotGC no_gc;
+    bool shared = false;
+    auto *bytes = JS_GetUint8ArrayData(pixels, &shared, no_gc);
+    lay->copy_rgba(bytes, alpha == "premultiplied");
+  }
+  JS::RootedObject result(cx, JS_NewPlainObject(cx));
+  JS::RootedString association(cx, JS_NewStringCopyN(cx, alpha.data(), alpha.size()));
+  if (!result || !association) return false;
+  JS::RootedValue mode(cx, JS::StringValue(association)), data(cx, JS::ObjectValue(*pixels));
+  JS::RootedValue w(cx, JS::Int32Value(width)), h(cx, JS::Int32Value(height)), stride(cx, JS::Int32Value(width * 4));
+  if (!JS_DefineProperty(cx, result, "width", w, JSPROP_ENUMERATE) ||
+      !JS_DefineProperty(cx, result, "height", h, JSPROP_ENUMERATE) ||
+      !JS_DefineProperty(cx, result, "stride", stride, JSPROP_ENUMERATE) ||
+      !JS_DefineProperty(cx, result, "alpha", mode, JSPROP_ENUMERATE) ||
+      !JS_DefineProperty(cx, result, "pixels", data, JSPROP_ENUMERATE))
+    return false;
+  rval.setObject(*result);
   return true;
 }
 

@@ -57,6 +57,7 @@ class CairoLayer: public Layer {
 
   bool open(const char *file);
   void *feed();
+  void copy_rgba(std::uint8_t *output, bool premultiplied);
   void close();
 
   cairo_t *cairo;

@@ -249,7 +249,7 @@ on a matching canvas. The editor accepts both formats in the
 digest checks. The `freej-edit` drawing guide includes a runnable
 `vector-overlay.js` example that binds a transparent cue over footage. Saved vector
 frames can also use trim windows, dashes, nested affine transforms, clips,
-opacity groups, alpha masks, and gradients.
+opacity groups, alpha masks, mask blur, and gradients.
 
 ### Put a geometry cue over footage
 
@@ -648,6 +648,23 @@ preserves structured errors for caller-side recovery.
 Add `--json` for the full JSON report. Files ending in `.yaml` or `.yml` use the
 same project fields and media checks as JSON. See the
 [editing tutorial](editing-guide.md#project-files-and-command-output) for an example.
+
+## Export one RGBA frame
+
+Use a saved version-2 sequence and specify the alpha association explicitly.
+
+```sh
+freej edit frame sequence.json --time 7/48 --alpha straight -o overlay.png --json
+freej edit frame sequence.json --frame 15 --alpha premultiplied -o overlay.rgba --json
+```
+
+`--time` samples the sequence at the exact requested rational time in
+seconds, including times between output ticks. `--frame` selects the start
+of that output tick. Select a saved design with `--layout NAME`. Gaps and
+uncovered canvas are transparent. PNG uses straight alpha, and raw RGBA8
+supports straight and premultiplied alpha. The report gives the dimensions,
+row stride in bytes, actual sample time, and alpha association. The output
+must be a new local file.
 
 ## Shareable SDR delivery
 

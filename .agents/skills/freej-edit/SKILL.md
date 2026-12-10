@@ -67,6 +67,8 @@ sequence by hand, use the [three-second interview project](references/timeline.m
   atomically draw, save, and replay transparent Cairo cues over footage.
   [Path animation](references/drawing.md#animate-paths-and-styles) covers
   distance, trim, stroke styles, groups, masks, and motion controls.
+  See [transparent frame export](references/drawing.md#export-a-transparent-frame)
+  and the [stroke glow recipe](references/drawing.md#add-a-stroke-glow).
 
 ## Review and deliver
 
@@ -101,7 +103,7 @@ inputs; revalidate after source changes.
 
 `create`, `append`, `probe`, `explain`, `audio-tap`, `analyze`, `index-boundaries`,
 `suggest-cuts`, `schema`, `layout`, `import-srt`, `suggest-captions`,
-`capabilities`, `swatch`, `preview`, `render`, `verify`, `notes`, `note`, `review-status` and
+`capabilities`, `swatch`, `frame`, `preview`, `render`, `verify`, `notes`, `note`, `review-status` and
 `patch` print YAML reports. `validate` prints a brief YAML summary.
 `play` opens an interactive window and reports a problem if it cannot start.
 Use YAML for new projects and patch files. Ask for `--json` when the caller

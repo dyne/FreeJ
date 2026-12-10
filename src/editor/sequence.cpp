@@ -3,6 +3,7 @@
 #include "analysis.h"
 #include "layout.h"
 #include "cue_bindings.h"
+#include "../rgba_pixels.h"
 #include "video_index.h"
 #include "review_inputs.h"
 #include "play_progress.h"
@@ -162,10 +163,11 @@ void load_mixers(Project &p,std::set<std::string> &ids) {
     }
   }
 }
-double mixer_progress(const SequenceMixer &m,std::int64_t frame) {
-  if(m.first==m.last || m.last<=frame) return m.to;
-  if(frame<=m.first) return m.from;
-  double u=double(frame-m.first)/double(m.last-m.first);
+double mixer_progress(const SequenceMixer &m,Rational frame) {
+  if(m.first==m.last || !(frame<Rational(m.last))) return m.to;
+  if(!(Rational(m.first)<frame)) return m.from;
+  const auto fraction=(frame-Rational(m.first))*Rational(1,m.last-m.first);
+  double u=double(fraction.num)/fraction.den;
   u=std::clamp(u,0.0,1.0);if(m.easing=="ease-in-out") u=u*u*(3-2*u);
   return m.from+(m.to-m.from)*u;
 }
@@ -327,8 +329,8 @@ std::shared_ptr<const SequenceScene> prepare_layout_scene(const Project &p,const
       const auto *rgba=static_cast<const std::uint8_t *>(surface.pixels)+std::size_t(y)*surface.pitch;
       auto *out=scene->artwork.data()+std::size_t(y)*surface.w;
       for (int x=0;x<surface.w;++x,rgba+=4) {
-        const auto channel=[&](int i) { return std::uint32_t((rgba[i]*rgba[3]+127)/255); };
-        out[x]=0xff000000u|(channel(0)<<16)|(channel(1)<<8)|channel(2);
+        out[x]=(std::uint32_t(rgba[3])<<24)|(std::uint32_t(rgba[0])<<16)|
+            (std::uint32_t(rgba[1])<<8)|rgba[2];
       }
     }
     return scene;
@@ -532,9 +534,9 @@ PackedRgb scale_lanczos(Scaler &scaler,const VideoPicture &pic,const SequenceCli
 
 class SequenceSource final : public freej_engine::CompositionSource {
 public:
-  SequenceSource(const Project &p,const SequenceLayout &layout,bool delivery_color,bool include_audio)
+  SequenceSource(const Project &p,const SequenceLayout &layout,bool delivery_color,bool include_audio,bool transparent)
     :p_(p),layout_(layout),pictures_(p.clips.size()),indices_(p.clips.size(),-1),readers_(p.clips.size()),
-      mixer_handles_ready_(p.mixers.size()),delivery_color_(delivery_color) {
+      mixer_handles_ready_(p.mixers.size()),delivery_color_(delivery_color),transparent_(transparent) {
     if (include_audio && p.audio_channels) mix_.emplace(p);
     initialize_mixers();
   }
@@ -701,8 +703,12 @@ private:
     out->layout={unsigned(layout_.width),unsigned(layout_.height),std::size_t(layout_.width)*4,freej_engine::FrameFormat::rgba32};
     const bool has_art=layout_.scene && (p_.video_stream<0 || std::any_of(p_.clips.begin(),p_.clips.end(),
         [&](const SequenceClip &c){return c.active_at(r.begin) && layout_.placement(c).box;}));
-    if (has_art) out->pixels=layout_.scene->artwork;
-    else out->pixels.resize(std::size_t(layout_.width)*layout_.height,0xff000000u);
+    if (has_art && transparent_) out->pixels=layout_.scene->artwork;
+    else if (has_art) {
+      out->pixels.resize(layout_.scene->artwork.size());
+      std::transform(layout_.scene->artwork.begin(),layout_.scene->artwork.end(),out->pixels.begin(),
+          [](auto pixel) { return freej_pixels::associate(pixel)|0xff000000u; });
+    } else out->pixels.resize(std::size_t(layout_.width)*layout_.height,transparent_ ? 0u : 0xff000000u);
     std::map<std::size_t,std::size_t> consumed,anchors;
     for(std::size_t i=0;i<p_.mixers.size();++i) if(p_.mixers[i].active_at(r.begin)) {
       for(auto input:p_.mixers[i].inputs) consumed.emplace(input,i);
@@ -742,7 +748,7 @@ private:
       }
       effect_parameters(m.effect,*mixers_[i],r.begin);
       if(!m.progress.empty()) {
-        auto value=mixer_progress(m,r.frame);
+        auto value=mixer_progress(m,transparent_ ? r.begin*p_.cadence : Rational(r.frame));
         if(!mixers_[i]->set_parameter_value(std::stoi(m.progress.substr(1)),Parameter::NUMBER,&value))
           throw Error("unavailable_capability","/transitions/progress","numeric progress setter failed");
       }
@@ -765,7 +771,7 @@ private:
       }
       first=end;
     }
-    paint_geometry_cues(p_,layout_,*out,r.begin,check);
+    paint_geometry_cues(p_,layout_,*out,r.begin,check,transparent_);
     return out;
   }
   const Project &p_;
@@ -779,7 +785,7 @@ private:
   std::map<std::string,EffectInstances> track_effects_;
   Scaler scaler_{nullptr,sws_freeContext};
   std::optional<AudioWindow> mix_;
-  bool delivery_color_;
+  bool delivery_color_,transparent_;
 };
 }
 
@@ -1088,7 +1094,7 @@ Json sequence_explain(const Project &p,std::int64_t index) {
   return result;
 }
 std::shared_ptr<freej_engine::CompositionSource> sequence_source(const Project &p,const SequenceLayout &layout,
-    bool delivery_color,bool include_audio) {
-  return std::make_shared<SequenceSource>(p,layout,delivery_color,include_audio);
+    bool delivery_color,bool include_audio,bool transparent) {
+  return std::make_shared<SequenceSource>(p,layout,delivery_color,include_audio,transparent);
 }
 }

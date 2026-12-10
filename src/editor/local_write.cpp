@@ -46,8 +46,8 @@ LocalWriteLock::LocalWriteLock(const std::filesystem::path &target, const char *
 
 LocalWriteLock::~LocalWriteLock() { ::close(fd_); }
 
-void publish_local_file(const std::filesystem::path &target, const std::string &text,
-    const char *field, const char *name) {
+void publish_local_file(const std::filesystem::path &target, std::string_view text,
+    const char *field, const char *name, bool replace) {
   auto pending=(target.parent_path()/("."+target.filename().string()+".freej-edit-XXXXXX")).string();
   PendingFile file{::mkstemp(pending.data()),nullptr};
   if (file.fd<0) io(field,"create pending file",errno);
@@ -63,8 +63,12 @@ void publish_local_file(const std::filesystem::path &target, const std::string &
   const int handle=file.fd;
   file.fd=-1;
   if (::close(handle)<0) io(field,"close pending file",errno);
-  if (::rename(file.path,target.c_str())<0) io(field,std::string("publish ")+name,errno);
-  file.path=nullptr;
+  if (!replace) {
+    if (::link(file.path,target.c_str())<0) io(field,std::string("publish ")+name,errno);
+  } else {
+    if (::rename(file.path,target.c_str())<0) io(field,std::string("publish ")+name,errno);
+    file.path=nullptr;
+  }
 }
 
 }
