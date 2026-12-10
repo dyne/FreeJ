@@ -47,7 +47,7 @@ def verify(archive, stage, build, evidence):
     docs=stage/'share/doc/freej'
     parity=[]
     for source_dir,destination in [('frei0r/licenses','licenses'),('clay','licenses/clay'),
-                                  ('mini-yaml','licenses/mini-yaml'),
+                                  ('mini-yaml','licenses/mini-yaml'),('btrack','licenses/btrack'),
                                   ('lunasvg','licenses/lunasvg'),
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
@@ -60,6 +60,7 @@ def verify(archive, stage, build, evidence):
             assert target.is_file() and sha(path)==sha(target),(path,target)
             parity.append(dict(member=str(target.relative_to(extracted)),sha256=sha(target),bytes=target.stat().st_size))
     for name in ['licenses/COPYING','licenses/frei0r/COPYING','licenses/spidermonkey/LICENSE',
+                 'licenses/btrack/LICENSE.txt','licenses/btrack/NOTICE',
                  'licenses/spidermonkey/licenses.json','examples/transitions/LICENSE-CC0.txt',
                  'examples/interview/LICENSE-DejaVu.txt','examples/layouts/LICENSE-DejaVu.txt']:
         assert (runtime/name).is_file() and (runtime/name).stat().st_size>0,name

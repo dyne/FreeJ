@@ -68,6 +68,14 @@ add_dependencies(libfreej freej_mozjs)
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
     PRIVATE freej_ccvt freej_sdl_gfx freej_movie_decoder freej_editor)
+if(FREEJ_STRICT_STATIC)
+    # The static profile resolves FFTW and libsamplerate from its archive group.
+    target_sources(libfreej PRIVATE $<TARGET_OBJECTS:freej_btrack>)
+    target_include_directories(libfreej PRIVATE "$<TARGET_PROPERTY:freej_btrack,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_definitions(libfreej PRIVATE "$<TARGET_PROPERTY:freej_btrack,INTERFACE_COMPILE_DEFINITIONS>")
+else()
+    target_link_libraries(libfreej PRIVATE freej_btrack)
+endif()
 if(FREEJ_WITH_LUNASVG)
     add_library(freej_svg_document OBJECT EXCLUDE_FROM_ALL svg_document.cpp)
     set_target_properties(freej_svg_document PROPERTIES POSITION_INDEPENDENT_CODE ON)

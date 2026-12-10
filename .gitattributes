@@ -1,2 +1,5 @@
 tests/pipewire-static-sdk.patch whitespace=-blank-at-eol,-space-before-tab
+lib/btrack/*.cpp -text whitespace=-blank-at-eol,-space-before-tab
+lib/btrack/*.h -text whitespace=-blank-at-eol,-space-before-tab
+lib/btrack/LICENSE.txt -text
 VERSION export-subst
