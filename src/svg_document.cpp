@@ -468,7 +468,7 @@ SvgDocument::~SvgDocument() = default;
 
 bool SvgDocument::load(std::string_view xml)
 {
-    if (xml.empty() || xml.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    if (xml.empty() || xml.size() > maxXmlBytes)
         return false;
     ++stats_.parses;
     auto document = lunasvg::Document::loadFromData(xml.data(), xml.size());
