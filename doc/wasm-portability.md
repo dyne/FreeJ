@@ -204,9 +204,9 @@ bash tests/mozjs-wasi-smoke.sh "$sdk" "$work/relocated" "$work/smoke"
 The smoke test also links the portable frei0r bundle into the same WASI
 module as SpiderMonkey. A script enumerates exactly 161 linked descriptors
 and calls `invert0r` with a known pixel result. The bundle runs its own
-registry and consumer checks. In the pinned frei0r source, 12 additional
-plugins require Cairo, OpenCV, GAVL, or OpenGL/EGL. Two more, `colgate`
-and `ndvi`, require dynamic loading and are excluded by upstream's static
-registry. This SDK and its test programs cover the engine and portable
+registry and consumer checks. The pinned frei0r source classifies 12 additional
+plugins as dependent on Cairo, OpenCV, GAVL, or OpenGL/EGL. Its static
+registry also excludes `colgate` and `ndvi` under its dynamic-loading
+classification. This SDK and its test programs cover the engine and portable
 plugins. The FreeJ CLI, native show bindings and media adapters require
 separate porting work.
