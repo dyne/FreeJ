@@ -4,11 +4,14 @@
 #include "editor/geometry_cue.h"
 #include "geo_path_js.h"
 #include "vector_painter.h"
+#include "vector_effect_group.h"
 #include <cairo_layer.h>
 #include <js/Promise.h>
+#include <js/JSON.h>
 #include <js/GCAPI.h>
 #include <js/experimental/TypedData.h>
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -21,10 +24,12 @@ struct DrawingScope {
   JS::HandleObject target;
   DrawingScope *previous = active_drawing;
   std::unique_ptr<VectorPainter> painter;
-  std::size_t operations = 0;
-  bool failed = false;
+  DrawingScope *parent;
+  std::size_t operations = 0, effect_pixels = 0;
+  bool failed = false, suspended = false;
 
-  DrawingScope(CairoLayer &layer, JS::HandleObject object) : layer(layer), target(object) {
+  DrawingScope(CairoLayer &layer, JS::HandleObject object, DrawingScope *parent = nullptr)
+    : layer(layer), target(object), parent(parent) {
     JS::SetReservedSlot(target, 0, JS::PrivateValue(this));
     active_drawing = this;
   }
@@ -34,7 +39,8 @@ struct DrawingScope {
     active_drawing = previous;
   }
   bool prepare(bool clears_canvas) {
-    if (++operations > 65536) return false;
+    auto &total = parent ? parent->operations : operations;
+    if (++total > 65536) return false;
     if (!painter) painter = layer.begin_drawing(clears_canvas);
     return bool(painter);
   }
@@ -45,6 +51,11 @@ DrawingScope *drawing_scope(JSContext *cx, JS::HandleObject object) {
   auto *scope = JS::GetClass(object) == &target_class
     ? JS::GetMaybePtrFromReservedSlot<DrawingScope>(object, 0) : nullptr;
   if (!scope) JS_ReportErrorASCII(cx, "drawing target is outside its callback");
+  if (scope && scope->suspended) {
+    scope->failed = true;
+    JS_ReportErrorASCII(cx, "use the effect group callback target inside effectGroup()");
+    return nullptr;
+  }
   return scope;
 }
 
@@ -169,9 +180,12 @@ bool style_property(JSContext *cx, unsigned argc, JS::Value *frame) {
   return true;
 }
 
+JS(target_effect_group);
+
 #define VECTOR_TARGET(name, op, args) JS_FN(name, (js_method<target_method<VectorOp::op>>), args, 0)
 const JSFunctionSpec target_methods[] = {
   VECTOR_TARGET("clear", clear, 0),
+  JS_FN("effectGroup", js_method<target_effect_group>, 2, 0),
   VECTOR_TARGET("color", color, 1),
   JS_FN("set_color", js_method<target_set_color>, 1, 0),
   JS_FN("path", js_method<target_path>, 0, 0),
@@ -241,6 +255,133 @@ bool synchronous_result(JSContext *cx, JS::HandleValue result) {
   return true;
 }
 
+JSObject *new_target(JSContext *cx) {
+  JS::RootedObject target(cx, JS_NewObject(cx, &target_class));
+  if (!target || !JS_DefineFunctions(cx, target, target_methods) ||
+      !JS_DefineProperties(cx, target, target_styles))
+    return nullptr;
+  return target;
+}
+
+bool group_controls(JSContext *cx, JS::HandleObject options, freej_edit::Json &controls) {
+  JS::RootedValue value(cx);
+  if (!JS_GetProperty(cx, options, "controls", &value)) return false;
+  if (value.isUndefined()) return true;
+  if (!value.isObject()) JS_ERROR("effectGroup controls must be a pN object");
+  JS::RootedString encoded(cx);
+  struct Writer { JSContext *cx; JS::RootedString &out; } writer{cx, encoded};
+  auto write = [](const char16_t *chars, uint32_t length, void *data) {
+    auto &writer = *static_cast<Writer *>(data);
+    if (length > 16384) {
+      JS_ReportErrorASCII(writer.cx, "effectGroup controls exceed 16 KiB");
+      return false;
+    }
+    writer.out = JS_NewUCStringCopyN(writer.cx, chars, length);
+    return bool(writer.out);
+  };
+  if (!JS_Stringify(cx, &value, nullptr, JS::UndefinedHandleValue, write, &writer)) return false;
+  if (!encoded) JS_ERROR("effectGroup controls must serialize to a pN object");
+  std::string text;
+  if (!js_get_string(cx, JS::StringValue(encoded), text)) return false;
+  controls = freej_edit::Json::parse(text);
+  return true;
+}
+
+bool group_number(JSContext *cx, JS::HandleObject options, const char *name,
+                  double minimum, double maximum, double &out) {
+  JS::RootedValue value(cx);
+  if (!JS_GetProperty(cx, options, name, &value)) return false;
+  if (value.isUndefined()) return true;
+  if (!value.isNumber() || !(value.toNumber() >= minimum && value.toNumber() <= maximum)) {
+    JS_ReportErrorUTF8(cx, "effectGroup %s is out of range", name);
+    return false;
+  }
+  out = value.toNumber();
+  return true;
+}
+
+bool group_draw(JSContext *cx, DrawingScope &parent, JS::HandleValue callback,
+                std::unique_ptr<VectorPainter> painter) {
+  if (!painter) JS_ERROR("could not allocate padded effect group");
+  JS::RootedObject target(cx, new_target(cx));
+  if (!target) return false;
+  DrawingScope scope(parent.layer, target, &parent);
+  scope.painter = std::move(painter);
+  JS::RootedValue argument(cx, JS::ObjectValue(*target)), result(cx);
+  if (!JS::Call(cx, JS::UndefinedHandleValue, callback, JS::HandleValueArray(argument), &result))
+    return false;
+  scope.expire();
+  if (!synchronous_result(cx, result)) return false;
+  if (scope.failed || parent.failed || !scope.painter->complete())
+    JS_ERROR("effectGroup contains a rejected or incomplete drawing operation");
+  return true;
+}
+
+bool effect_group(JSContext *cx, DrawingScope &scope, JS::HandleObject options, JS::HandleValue callback) {
+  std::string plugin;
+  JS::RootedValue id(cx), mask(cx);
+  if (!JS_GetProperty(cx, options, "plugin", &id) || !JS_GetProperty(cx, options, "mask", &mask))
+    return false;
+  if (!id.isString()) JS_ERROR("effectGroup requires a stable plugin ID");
+  if (!js_get_string(cx, id, plugin)) return false;
+  if (plugin.empty()) JS_ERROR("effectGroup requires a stable plugin ID");
+  if (!mask.isUndefined() && (!mask.isObject() || !JS::IsCallable(&mask.toObject())))
+    JS_ERROR("effectGroup mask must be a synchronous drawing callback");
+  double padding = 16, opacity = 1, seconds = 0, ink = -1;
+  if (!group_number(cx, options, "padding", 0, 128, padding) ||
+      !group_number(cx, options, "opacity", 0, 1, opacity) ||
+      !group_number(cx, options, "time", 0, std::numeric_limits<double>::max(), seconds) ||
+      !group_number(cx, options, "tint", 0, 0xffffffffu, ink))
+    return false;
+  if (std::trunc(padding) != padding || std::trunc(ink) != ink)
+    JS_ERROR("effectGroup padding and packed RGBA tint must be integers");
+  freej_edit::Json controls = freej_edit::Json::Object{};
+  if (!group_controls(cx, options, controls)) return false;
+
+  const unsigned width = scope.layer.geo.w, height = scope.layer.geo.h;
+  const auto w = VectorEffectGroup::padded_size(width, padding), h = VectorEffectGroup::padded_size(height, padding);
+  if (w > VectorEffectGroup::max_dimension || h > VectorEffectGroup::max_dimension)
+    JS_ERROR("effectGroup padded dimensions must fit within 2048 by 2048");
+  constexpr std::size_t pixel_budget = 32u * 1024 * 1024;
+  const auto cost = std::size_t(w) * h * (mask.isUndefined() ? 1 : 2);
+  if (cost > pixel_budget - scope.effect_pixels)
+    JS_ERROR("effectGroup exceeds the draw callback's pixel budget");
+  scope.effect_pixels += cost;
+  if (scope.failed || !scope.prepare(false)) JS_ERROR("could not prepare effectGroup destination");
+  auto *style = scope.painter->context();
+  auto &group = scope.layer.effect_group();
+  if (!group_draw(cx, scope, callback, group.begin(width, height, padding, style))) return false;
+  group.filter(plugin, controls, seconds, opacity, ink < 0 ? std::nullopt : std::optional<std::uint32_t>(ink));
+  if (!mask.isUndefined() &&
+      !group_draw(cx, scope, mask, group.begin(width, height, padding, style, true)))
+    return false;
+  if (!group.paint(style, !mask.isUndefined())) JS_ERROR("could not composite VectorLayer effectGroup");
+  return true;
+}
+
+JS(target_effect_group) {
+  auto *scope = drawing_scope(cx, obj);
+  if (!scope) return false;
+  if (scope->parent || argc != 2 || !argv[0].isObject() ||
+      !argv[1].isObject() || !JS::IsCallable(&argv[1].toObject())) {
+    scope->failed = true;
+    JS_ERROR("effectGroup requires options and a synchronous callback on the draw target");
+  }
+  JS::RootedObject options(cx, &argv[0].toObject());
+  scope->suspended = true;
+  bool ok = false;
+  try {
+    ok = effect_group(cx, *scope, options, argv[1]);
+  } catch (const std::bad_alloc &) {
+    JS_ReportOutOfMemory(cx);
+  } catch (const std::exception &error) {
+    JS_ReportErrorUTF8(cx, "%s", error.what());
+  }
+  scope->suspended = false;
+  if (!ok) scope->failed = true;
+  return ok;
+}
+
 } // namespace
 
 bool vector_canvas_write_allowed(JSContext *cx, CairoLayer &layer) {
@@ -258,9 +399,8 @@ JS(vector_layer_draw) {
   if (!vector_canvas_write_allowed(cx, *lay)) return false;
   if (argc != 1 || !argv[0].isObject() || !JS::IsCallable(&argv[0].toObject()))
     JS_ERROR("draw requires one synchronous callback");
-  JS::RootedObject target(cx, JS_NewObject(cx, &target_class));
-  if (!target || !JS_DefineFunctions(cx, target, target_methods) || !JS_DefineProperties(cx, target, target_styles))
-    return false;
+  JS::RootedObject target(cx, new_target(cx));
+  if (!target) return false;
   DrawingScope scope(*lay, target);
   JS::RootedValue argument(cx, JS::ObjectValue(*target)), result(cx);
   if (!JS::Call(cx, JS::UndefinedHandleValue, argv[0], JS::HandleValueArray(argument), &result))

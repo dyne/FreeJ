@@ -17,7 +17,7 @@ add_library(freej_editor OBJECT ../lib/clay/clay.c editor/layout.cpp editor/json
 set_target_properties(freej_editor PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_sources(freej_editor PRIVATE editor/play.cpp editor/caption_glossary.cpp editor/limiter.cpp
     editor/video_index.cpp editor/preview_index.cpp
-    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp vector_painter.cpp editor/cue_bindings.cpp editor/create.cpp
+    editor/local_write.cpp editor/review_notes.cpp editor/geometry_cue.cpp vector_painter.cpp vector_effect_group.cpp editor/cue_bindings.cpp editor/create.cpp
     editor/project_yaml.cpp ../lib/mini-yaml/Yaml.cpp)
 file(RELATIVE_PATH freej_editor_font "${CMAKE_INSTALL_FULL_BINDIR}"
     "${CMAKE_INSTALL_FULL_DOCDIR}/editor/layouts/DejaVuSans.ttf")
