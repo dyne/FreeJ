@@ -46,8 +46,10 @@ meson compile -C "$work/pixman-build" -j "$jobs"
 meson install -C "$work/pixman-build" --no-rebuild
 
 python3 "$tests/wasi-graphics-patches.py" "$work/cairo" "$work/gavl"
+# Cairo's scan converters use setjmp. Use the standardized Wasm exception
+# instructions so current WASI runtimes can validate the linked module.
 meson setup "$work/cairo-build" "$work/cairo" "${meson_target[@]}" --auto-features disabled \
-    "-Dc_args=['-DCAIRO_NO_MUTEX=1','-D_WASI_EMULATED_GETPID','-D_WASI_EMULATED_SIGNAL','-D_WASI_EMULATED_MMAN','-fwasm-exceptions','-mllvm','-wasm-enable-sjlj']" \
+    "-Dc_args=['-DCAIRO_NO_MUTEX=1','-D_WASI_EMULATED_GETPID','-D_WASI_EMULATED_SIGNAL','-D_WASI_EMULATED_MMAN','-fwasm-exceptions','-mllvm','-wasm-enable-sjlj','-mllvm','-wasm-use-legacy-eh=false']" \
     "-Dc_link_args=['-lwasi-emulated-getpid','-lwasi-emulated-signal','-lwasi-emulated-mman','-fwasm-exceptions']"
 meson compile -C "$work/cairo-build" -j "$jobs"
 meson install -C "$work/cairo-build" --no-rebuild
