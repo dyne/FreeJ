@@ -53,4 +53,21 @@ emblem.load(await readFile(join(root, 'examples/liquid-emblem.js'), 'utf8'), 160
 const opening = emblem.frame(1.7)
 assert.notDeepEqual(emblem.frame(4.5), opening)
 assert.deepEqual(emblem.frame(10.7), opening)
-console.log('PASS WASI scene API, 172 effects, parameters, compositing, filter changes and emblem loop')
+
+const all = await makeRuntime()
+all.load(`
+const inventory = ${JSON.stringify(effects.map(({ id, kind }) => [id, kind]))};
+function scene(frame, time) {
+  const [id, kind] = inventory[Math.floor(time)];
+  if (kind === 'generator') return frame.generator(id);
+  const a = frame.vector(g => { g.color(0x20b0a0ff); g.fillRect(0, 0, 64, 64); });
+  if (kind === 'filter') return frame.filter(a, id);
+  const b = frame.vector(g => { g.color(0x304060ff); g.fillRect(0, 0, 64, 64); });
+  return frame.mix(id, kind === 'mixer2' ? [a, b] : [a, b, a]);
+}
+`, 64, 64)
+for (const [index, effect] of effects.entries()) {
+  try { assert.equal(all.frame(index + 0.125).length, 64 * 64 * 4) }
+  catch (error) { throw new Error('Default render failed for ' + effect.id, { cause: error }) }
+}
+console.log('PASS WASI scene API, all 172 effect defaults, parameters, compositing, filter changes and emblem loop')

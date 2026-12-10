@@ -11,6 +11,7 @@ on:
       - src/include/geo_path.h
       - src/rgba_pixels.h
       - scripts/*-wasi-web.sh
+      - scripts/patches/wasi-web-frei0r.patch
       - tests/*wasi*
       - tests/mozjs-probe/*.lock
       - tests/mozjs-inputs.sh
@@ -32,6 +33,7 @@ on:
       - src/include/geo_path.h
       - src/rgba_pixels.h
       - scripts/*-wasi-web.sh
+      - scripts/patches/wasi-web-frei0r.patch
       - tests/*wasi*
       - tests/mozjs-probe/*.lock
       - tests/mozjs-inputs.sh
@@ -81,6 +83,7 @@ jobs:
           bash scripts/prepare-wasi-web.sh "$RUNNER_TEMP/wasi-build" "$RUNNER_TEMP/freej-wasi-web"
           cp -R "$RUNNER_TEMP/freej-wasi-web" website/public/freej-live
           tag=$(git ls-files -z -- COPYING website/live website/package-lock.json scripts/*-wasi-web.sh \
+            scripts/patches/wasi-web-frei0r.patch \
             src/wasm src/vector_painter.* src/geo_path.cpp src/include/geo_path.h src/rgba_pixels.h \
             .github/workflows/website.yml .github/workflows/mozjs-wasi-sdk.yml \
             tests/*wasi* tests/mozjs-probe/*.lock tests/mozjs-inputs.sh tests/mozjs_sdk.py \

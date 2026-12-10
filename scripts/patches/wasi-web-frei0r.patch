@@ -1,0 +1,34 @@
+--- a/src/filter/3dflippo/3dflippo.c
++++ b/src/filter/3dflippo/3dflippo.c
+@@ -156 +156,8 @@
+   inst->mask=(int*)malloc(sizeof(int)*inst->fsize);
++  if (!inst->mask)
++  {
++    free(inst);
++    return NULL;
++  }
++  memset(inst->mask, 0xff, sizeof(int) * inst->fsize);
++  inst->mustrecompute = 1;
+--- a/src/filter/autothresh0ld/autothresh0ld.c
++++ b/src/filter/autothresh0ld/autothresh0ld.c
+@@ -57,4 +57,4 @@
+ int f0r_init()
+ {
+-    return 0;
++    return 1;
+ }
+--- a/src/filter/colorenhance/colorenhance.c
++++ b/src/filter/colorenhance/colorenhance.c
+@@ -47,3 +47,3 @@
+ {
+-    return 0;
++    return 1;
+ }
+--- a/src/filter/pixs0r/pixs0r.cc
++++ b/src/filter/pixs0r/pixs0r.cc
+@@ -102,4 +102,4 @@
+ int f0r_init()
+ {
+-    return 0;
++    return 1;
+ }
