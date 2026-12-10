@@ -1,0 +1,56 @@
+format: freej-edit
+version: 2
+id: path-reveal
+revision: 1
+assets: []
+tracks: []
+clips: []
+canvas:
+  width: 320
+  height: 180
+cadence:
+  num: 24
+  den: 1
+audio:
+  sample_rate: 48000
+  channels: 1
+duration:
+  num: 8
+  den: 1
+geometry_cues:
+  -
+    id: route-reveal
+    version: 1
+    at:
+      num: 1
+      den: 1
+    duration:
+      num: 2
+      den: 1
+    reveal:
+      canvas:
+        width: 320
+        height: 180
+      path:
+        id: route
+        commands:
+          -
+            - M
+            - 32
+            - 48
+          -
+            - L
+            - 80
+            - 48
+          -
+            - L
+            - 80
+            - 112
+          -
+            - L
+            - 272
+            - 112
+      stroke: 1423502079
+      marker:
+        radius: 5
+        color: 4290861823

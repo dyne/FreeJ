@@ -29,12 +29,13 @@ rm "$docs/editor/transitions/generate-assets.py"
 cp "$scripts/../../doc/"{editing-guide,scripting-picture,scripting-recipes}.md "$docs/"
 printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej"
-mkdir -p "$docs/skills/freej/"{scripts,references}
+mkdir -p "$docs/skills/freej/"{scripts,references,examples}
 mkdir -p "$docs/mini-yaml"
 cp "$repo/lib/mini-yaml/LICENSE" "$docs/mini-yaml/"
 cp "$skill/SKILL.md" "$docs/skills/freej/"
 cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$skill"/scripts/*.json "$docs/skills/freej/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej/references/"
+cp "$skill"/examples/path-reveal.yaml "$docs/skills/freej/examples/"
 # Generated BUNDLE references are install outputs, not checked-in ABI copies.
 touch "$docs/skills/freej/references/"{frei0r-index.md,frei0r-inventory.json,frei0r-reference.md}
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
@@ -60,10 +61,12 @@ archive=packages/freej-linux-amd64-static.tar.gz
 tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
 diff -u - contents <<'CONTENTS'
 freej/.agents/skills/freej/SKILL.md
+freej/.agents/skills/freej/examples/path-reveal.yaml
 freej/.agents/skills/freej/references/automation.md
 freej/.agents/skills/freej/references/choreography.md
 freej/.agents/skills/freej/references/design.md
 freej/.agents/skills/freej/references/drawing.md
+freej/.agents/skills/freej/references/edit-cli.md
 freej/.agents/skills/freej/references/frei0r-index.md
 freej/.agents/skills/freej/references/frei0r-inventory.json
 freej/.agents/skills/freej/references/frei0r-reference.md

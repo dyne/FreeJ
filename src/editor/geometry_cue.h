@@ -5,10 +5,19 @@
 #include <geo_layer.h>
 #include <filesystem>
 #include <functional>
+#include <optional>
 
 namespace freej_edit {
 
 enum class CueKind { geometry, vector };
+
+struct PathReveal {
+  std::string name;
+  GeoPath path;
+  std::uint32_t stroke_color{}, marker_color{};
+  std::int16_t marker_radius{};
+  GeoDrawing drawing(double progress) const;
+};
 
 // Immutable, resolved drawing inputs. Evaluating a frame never enters JS and
 // never depends on which frame was evaluated previously.
@@ -18,6 +27,7 @@ struct GeometryCue {
   CueKind kind = CueKind::geometry;
   int width{}, height{};
   std::vector<GeoPath> paths;
+  std::optional<PathReveal> reveal;
   std::string digest;
   std::size_t frames() const;
   std::size_t layers() const;
@@ -30,6 +40,7 @@ struct GeometryCue {
 };
 
 GeometryCue parse_geometry_cue(const std::string &text);
+GeometryCue parse_path_reveal(const Json &definition);
 GeometryCue load_geometry_cue(const std::filesystem::path &path, const std::string &digest);
 // Host APIs interpret this identity relative to the caller's project directory.
 std::filesystem::path geometry_cue_path(const std::string &relative);

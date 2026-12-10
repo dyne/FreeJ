@@ -192,7 +192,7 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
   for (const auto &attachment:p.subtitles) subtitles.emplace(attachment.id,attachment.srt.digest);
   Json::Object cues;
   for (const auto &binding:p.geometry_cues) {
-    if (binding.input->digest()!=binding.cue->digest)
+    if (binding.input && binding.input->digest()!=binding.cue->digest)
       throw Error("changed_review_input",binding.path,"geometry cue changed; reopen before approving");
     cues.emplace(binding.id,binding.cue->digest);
   }
@@ -217,7 +217,7 @@ std::string watched_identity(const Project &p,const SequenceLayout &layout) {
       {"titles",std::move(titles)},{"subtitles",std::move(subtitles)},{"caption_fonts",std::move(captions)},
       {"effects",std::move(effects)}};
   if (!cues.empty()) identity.emplace("geometry_cues",std::move(cues));
-  for (const auto &binding:p.geometry_cues) binding.input->verify();
+  for (const auto &binding:p.geometry_cues) if (binding.input) binding.input->verify();
   return identity_digest(identity);
 }
 }

@@ -135,11 +135,13 @@ struct GeometryCue;
 struct GeometryCueBinding {
   std::string id, path;
   Rational at, cadence;
+  Rational reveal_duration, reveal_finish;
   std::int64_t first=0, end=0;
   std::vector<std::size_t> layers;
   std::shared_ptr<const GeometryCue> cue;
   std::shared_ptr<const ReviewInput> input;
   std::optional<std::int64_t> frame_at(Rational sequence_time) const;
+  std::optional<double> progress_at(Rational sequence_time) const;
 };
 struct Project {
   bool sequence=false;

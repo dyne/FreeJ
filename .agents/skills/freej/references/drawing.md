@@ -1,6 +1,9 @@
 # Direct a drawing in FreeJ
 
-Prefer `VectorLayer` for live and saved drawing in Cairo-enabled builds.
+For a YAML cue or score, build a standard sequence and open it with
+`freej edit play`. Use an [inline path reveal](edit-cli.md#animate-a-path-in-yaml)
+when the drawing is a path with a marker on its visible tip.
+Prefer `VectorLayer` for live drawing in Cairo-enabled builds.
 Use its atomic redraw and cue APIs when the selected build exposes them.
 Both layers support reusable distance paths. Use `GeometryLayer` for
 existing geometry cues or when the build lacks the VectorLayer operation
@@ -91,6 +94,10 @@ rejected. Paths may not contain `.`/`..` or traverse symlinks. See the
 [manual's geometry cue contract](../guide/editor.md#save-a-standalone-geometry-cue).
 
 ## Place a cue over footage
+
+For an [inline reveal](edit-cli.md#animate-a-path-in-yaml), add its drawing
+and timing to the standard sequence's `geometry_cues` list. Use the same
+list for precomputed drawings from JavaScript authoring.
 
 To put the saved ink over footage, add a version-2 sequence `geometry_cues`
 binding with its `id`, canonical relative `path`, `sha256`, rational `at`,
@@ -376,37 +383,38 @@ default drawing state and replay independently. Run
 `freej edit schema vector-cue --json` for the format and see the
 [manual](../guide/editor.md#save-and-replay-a-cairo-vector-cue) for replay.
 
-For a one-second overlay, use the installed `scripts/vector-overlay.js`.
+For a one-second precomputed overlay, use the installed `scripts/vector-overlay.js`.
 Run these commands from a new project directory containing a local clip
 named `footage.mov` with at least one second of picture. Set `SKILL` to the
-absolute path of the installed `freej` directory and put `freej` on
-PATH. Use `--video-stream` with the sequence helper if the clip has multiple
-video streams.
+absolute path of the installed `freej` skill and put the native executable on
+PATH.
 
 ```sh
 SDL_VIDEODRIVER=dummy freej -s 320x180 -j "$SKILL/scripts/vector-overlay.js" > vector-show.log
-python3 "$SKILL/scripts/start_sequence.py" sequence.json --video footage.mov --duration 1 --fps 24 --size 320 180
-python3 - <<'PY'
-import json
-from pathlib import Path
-
-log = Path("vector-show.log").read_text().splitlines()
-binding = next(json.loads(line.removeprefix("VECTOR_CUE "))
-               for line in log if line.startswith("VECTOR_CUE "))
-project = Path("sequence.json")
-document = json.loads(project.read_text())
-document["geometry_cues"] = [binding]
-project.write_text(json.dumps(document, indent=2) + "\n")
-PY
-freej edit validate sequence.json
-freej edit preview sequence.json --screen
-freej edit render sequence.json -o vector-over-footage.mkv
 ```
 
 The show exits with FreeJ's normal scripted quit status of 1 after writing
-`vector-overlay-v1.json` in the project directory. The binding contains its
-SHA-256 and selected frame range. The moving ink has a transparent hole
-through which the footage shows. Standalone replay uses
+`vector-overlay-v1.json` in the project directory. Probe the footage and
+create the sequence with its video stream. The example uses stream 0.
+
+```sh
+freej edit probe footage.mov
+freej edit create sequence.yaml --video footage.mov --video-stream 0 --duration 1 --fps 24 --size 320 180
+```
+
+Use the fields from the JSON object after `VECTOR_CUE` in `vector-show.log`
+to add an entry to `geometry_cues` in `sequence.yaml`. Follow the
+[YAML cue template](edit-cli.md#compose-cues-exported-by-javascript) and
+preserve the exported path, SHA-256, frame range and layers.
+
+```sh
+freej edit validate sequence.yaml --preset reference
+freej edit explain sequence.yaml --frame 12
+freej edit render sequence.yaml --preset reference -o vector-over-footage.mkv
+freej edit verify sequence.yaml vector-over-footage.mkv --target technical
+```
+
+The moving ink has a transparent hole through which the footage shows. Standalone replay uses
 `vector.cueFrame("vector-overlay-v1.json", sha256, frame, 0)` on a 320×180
 VectorLayer. Change `exportPath` to a new filename to publish a revision.
 

@@ -391,16 +391,10 @@ int GeoLayer::polyline(int16_t *vx, int16_t *vy, int num_vertex, uint32_t col) {
 
 // Validate the full prefix before sending its raster lines to either sink.
 template<typename Line>
-static int visit_stroke(const GeoPath &path, double progress, GeoPath::Point offset, Line line) {
-  if (!(progress >= 0.0 && progress <= 1.0))
-    return -1;
+static int visit_stroke_prefix(const GeoPath &path, GeoPath::Sample tip, GeoPath::Point offset, Line line) {
   const auto &segments = path.segments();
-  if (progress == 0.0 || segments.empty())
-    return 0;
-
-  const auto tip = path.sample(progress);
   const auto end_at = [&](std::size_t i) { return i == tip.segment ? tip.point : segments[i].to; };
-  if (!path.prefix_fits(tip, offset))
+  if (tip.segment >= segments.size() || !path.prefix_fits(tip, offset))
     return -1;
 
   for (std::size_t i = 0; i <= tip.segment; ++i) {
@@ -415,8 +409,24 @@ static int visit_stroke(const GeoPath &path, double progress, GeoPath::Point off
   return 0;
 }
 
+template<typename Line>
+static int visit_stroke(const GeoPath &path, double progress, GeoPath::Point offset, Line line) {
+  if (!(progress >= 0.0 && progress <= 1.0))
+    return -1;
+  if (progress == 0.0 || path.segments().empty())
+    return 0;
+  return visit_stroke_prefix(path, path.sample(progress), offset, line);
+}
+
 bool GeoDrawing::stroke(const GeoPath &path, double progress, GeoPath::Point offset, uint32_t color) {
-  return visit_stroke(path, progress, offset, [&](int16_t x, int16_t y, int16_t x2, int16_t y2) {
+  if (!(progress >= 0.0 && progress <= 1.0))
+    return false;
+  return progress == 0.0 || path.segments().empty() ||
+      stroke_prefix(path, path.sample(progress), offset, color);
+}
+
+bool GeoDrawing::stroke_prefix(const GeoPath &path, GeoPath::Sample tip, GeoPath::Point offset, uint32_t color) {
+  return visit_stroke_prefix(path, tip, offset, [&](int16_t x, int16_t y, int16_t x2, int16_t y2) {
     return append({Kind::line, color, x, y, x2, y2});
   }) == 0;
 }

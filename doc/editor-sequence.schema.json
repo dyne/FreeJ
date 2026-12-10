@@ -16,7 +16,8 @@
       "properties": {"before_titles": {"$ref": "#/$defs/effectChain"}, "after_titles": {"$ref": "#/$defs/effectChain"}}},
     "transitions": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/transition"}},
     "composites": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/composite"}},
-    "geometry_cues": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/geometryCue"}},
+    "geometry_cues": {"type": "array", "maxItems": 16,
+      "items": {"oneOf": [{"$ref": "#/$defs/geometryCue"}, {"$ref": "#/$defs/pathReveal"}]}},
     "duration": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
       "properties": {"num": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
         "den": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807}},
@@ -130,6 +131,30 @@
         "fit": {"const": "fit"}
       },
       "$comment": "Cue range is half-open integer cue frames. Frame = start + floor((sequenceTime-at)*cueCadence); binding ends at at+(end-start)/cueCadence and must fit inside the sequence duration. Select layers in strictly increasing saved order. Cues overlay footage in binding order, below titles/effects. Each canvas is contained and centered in the selected layout with nearest pixel-center sampling; transparent letterbox. Bound cue data totals at most 16 MiB."
+    },
+    "pathReveal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "version", "at", "duration", "reveal"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "version": {"type": "integer", "const": 1},
+        "at": {"$ref": "#/$defs/nonnegativeTime"},
+        "duration": {"allOf": [{"$ref": "#/$defs/nonnegativeTime"}, {"properties": {"num": {"minimum": 1}}}]},
+        "reveal": {
+          "type": "object", "additionalProperties": false, "required": ["canvas", "path", "stroke", "marker"],
+          "properties": {
+            "canvas": {"$ref": "#/$defs/canvas"},
+            "path": {"type": "object", "additionalProperties": false, "required": ["id", "commands"],
+              "properties": {"id": {"$ref": "editor-geometry-cue.schema.json#/$defs/name"},
+                "commands": {"$ref": "editor-geometry-cue.schema.json#/properties/paths/items"}}},
+            "stroke": {"$ref": "editor-geometry-cue.schema.json#/$defs/color"},
+            "marker": {"type": "object", "additionalProperties": false, "required": ["radius", "color"],
+              "properties": {"radius": {"type": "integer", "minimum": 0, "maximum": 32767},
+                "color": {"$ref": "editor-geometry-cue.schema.json#/$defs/color"}}}
+          }
+        }
+      },
+      "$comment": "A single identified path, one-pixel stroke, and circular endpoint marker. Reveal progress grows linearly by path distance from at to at+duration and then holds to the sequence end. Before at the cue is absent. Binding order and the contained, centered cue canvas match frame-based geometry cues. Native validation requires a drawable path, a canvas of at most 16 megapixels and room for both clear and marker within the 65536-mark frame budget."
     },
     "subtitleStyle": {
       "type": "object", "additionalProperties": false, "required": ["visible"],

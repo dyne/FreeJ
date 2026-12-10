@@ -44,12 +44,71 @@ std::int64_t integer(const Json &v, std::int64_t low, std::int64_t high) {
 GeoPath::Point point(const Json &x, const Json &y) {
   return {number(x, -32768, 32767), number(y, -32768, 32767)};
 }
+GeoPath path_commands(const Json &definition) {
+  GeoPath path;
+  for (const auto &command : array(definition, 1, 65536)) {
+    const auto &c = array(command, 1, 7);
+    const auto op = string(c[0]);
+    bool ok = true;
+    if (op == "M" && c.size() == 3) path.move_to(point(c[1], c[2]));
+    else if (op == "L" && c.size() == 3) ok = path.line_to(point(c[1], c[2]));
+    else if (op == "C" && c.size() == 7)
+      ok = path.cubic_to(point(c[1], c[2]), point(c[3], c[4]), point(c[5], c[6]));
+    else if (op == "Z" && c.size() == 1 && path.has_anchor()) ok = path.close();
+    else invalid("unsupported path command");
+    if (!ok) invalid("invalid path anchor or flattening budget exceeded");
+  }
+  return path;
+}
+void canvas_size(GeometryCue &cue, const Json &canvas) {
+  object(canvas, {"width", "height"});
+  cue.width = integer(canvas.at("width"), 1, 16384);
+  cue.height = integer(canvas.at("height"), 1, 16384);
+  if (std::int64_t(cue.width) * cue.height > 16777216) invalid("canvas exceeds 16 megapixels");
+}
 std::string hash(const std::string &bytes) {
   return digest_bytes(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size());
 }
 const Json::Array &cue_frames(const GeometryCue &cue) {
   return std::get<Json::Array>(cue.document.at("frames").value);
 }
+}
+
+GeoDrawing PathReveal::drawing(double progress) const {
+  const auto tip = path.sample(progress);
+  GeoDrawing result;
+  if (!result.append({GeoDrawing::Kind::clear, 0}) ||
+      (progress > 0 && !result.stroke_prefix(path, tip, {}, stroke_color)) ||
+      !result.append({GeoDrawing::Kind::circle_fill, marker_color,
+                      std::int16_t(std::lround(tip.point.x)), std::int16_t(std::lround(tip.point.y)),
+                      marker_radius}))
+    invalid("path reveal exceeds raster bounds or 65536 marks");
+  return result;
+}
+
+GeometryCue parse_path_reveal(const Json &definition) {
+  const auto bytes = definition.dump();
+  if (bytes.size() > GeometryCue::max_bytes) invalid("cue exceeds 4 MiB");
+  object(definition, {"canvas", "path", "stroke", "marker"});
+  GeometryCue cue;
+  canvas_size(cue, definition.at("canvas"));
+  const auto &path = definition.at("path");
+  const auto &marker = definition.at("marker");
+  object(path, {"id", "commands"});
+  object(marker, {"radius", "color"});
+  PathReveal reveal;
+  reveal.name = string(path.at("id"));
+  reveal.path = path_commands(path.at("commands"));
+  if (reveal.path.segments().empty()) invalid("path reveal requires a drawable path");
+  if (reveal.path.segments().size() > GeoDrawing::max_marks - 2)
+    invalid("path reveal exceeds 65536 raster marks with its marker");
+  reveal.stroke_color = integer(definition.at("stroke"), 0, UINT32_MAX);
+  reveal.marker_color = integer(marker.at("color"), 0, UINT32_MAX);
+  reveal.marker_radius = integer(marker.at("radius"), 0, 32767);
+  cue.reveal = std::move(reveal);
+  cue.digest = hash(bytes);
+  cue.document = definition;
+  return cue;
 }
 
 std::size_t GeometryCue::frames() const { return cue_frames(*this).size(); }
@@ -155,10 +214,7 @@ GeometryCue parse_geometry_cue(const std::string &text) {
   } else invalid("unknown cue format");
   if (integer(doc.at("version"), 1, INT64_MAX) != 1) invalid("unsupported cue version");
   if (string(doc.at("alpha")) != "straight-rgba8") invalid("expected straight-rgba8 alpha");
-  object(doc.at("canvas"), {"width", "height"});
-  cue.width = integer(doc.at("canvas").at("width"), 1, 16384);
-  cue.height = integer(doc.at("canvas").at("height"), 1, 16384);
-  if (std::int64_t(cue.width) * cue.height > 16777216) invalid("canvas exceeds 16 megapixels");
+  canvas_size(cue, doc.at("canvas"));
   object(doc.at("cadence"), {"num", "den"});
   auto num = integer(doc.at("cadence").at("num"), 1, 240000);
   auto den = integer(doc.at("cadence").at("den"), 1, 100000);
@@ -169,19 +225,7 @@ GeometryCue parse_geometry_cue(const std::string &text) {
     if (!names.insert(string(layer)).second) invalid("layer names must be unique");
   std::size_t segments = 0;
   if (cue.kind == CueKind::geometry) for (const auto &definition : array(doc.at("paths"), 0, 256)) {
-    GeoPath path;
-    for (const auto &command : array(definition, 1, 65536)) {
-      const auto &c = array(command, 1, 7);
-      const auto op = string(c[0]);
-      bool ok = true;
-      if (op == "M" && c.size() == 3) path.move_to(point(c[1], c[2]));
-      else if (op == "L" && c.size() == 3) ok = path.line_to(point(c[1], c[2]));
-      else if (op == "C" && c.size() == 7)
-        ok = path.cubic_to(point(c[1], c[2]), point(c[3], c[4]), point(c[5], c[6]));
-      else if (op == "Z" && c.size() == 1 && path.has_anchor()) ok = path.close();
-      else invalid("unsupported path command");
-      if (!ok) invalid("invalid path anchor or flattening budget exceeded");
-    }
+    auto path = path_commands(definition);
     segments += path.segments().size();
     if (segments > 65536) invalid("cue exceeds 65536 path segments");
     cue.paths.push_back(std::move(path));

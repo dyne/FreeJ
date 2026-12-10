@@ -27,7 +27,9 @@ def check_skill_tree(skill, allowed_root):
     triggers = fields["description"]
     assert triggers.startswith("Use whenever FreeJ is mentioned") and len(triggers) < 200
     assert all(topic in triggers for topic in ("live video mixing", "captions", "subtitles", "footage editing", "file rendering"))
-    assert body.index("guide/editing-guide.md") < body.index("## Run FreeJ live") < body.index("## Start from the media")
+    assert (body.index("guide/editing-guide.md") < body.index("## Render a video")
+            < body.index("## Run FreeJ live") < body.index("## Start from the media"))
+    assert "references/edit-cli.md" in body.split("## Run FreeJ live", 1)[0]
     assert len(body.splitlines()) < 120
     guide = skill / "guide/editor.md"
     for doc in [entry, guide, skill / "guide/editing-guide.md", *sorted((skill / "references").glob("*.md"))]:
@@ -87,9 +89,10 @@ def check_native_recipe(cli, skill, guide, root):
         if match:
             name, usage = match.groups()
             native_help.setdefault(name, set()).update(re.findall(r"--[a-z-]+", usage))
-    documentation = (skill / "SKILL.md").read_text().split("## Report formats and patch recovery", 1)[1]
+    reference = (skill / "references/edit-cli.md").read_text()
+    documented = re.findall(r"^\| `([a-z-]+)` \|", reference, re.MULTILINE)
+    assert sorted(documented) == sorted(native_help), (documented, list(native_help))
     for name in native_help:
-        assert f"`{name}`" in documentation, name
         assert "--json" in native_help[name], name
 
     def call(command, *, error=None):
@@ -233,7 +236,17 @@ def check_native_assembly(directory):
     result = subprocess.run([str(cli),"edit","patch",str(work/"rough.yaml"),"--patch",str(undo),"--json"],
                             env=env,cwd=work,capture_output=True,timeout=30)
     assert result.returncode == 0 and json.loads(result.stdout)["revision"] == 4
-    print("Native first edit: create, dry-run, append picture/sound, screen review and inverse passed")
+    render_doc = (source_skill/"references/edit-cli.md").read_text().split("## Render a video", 1)[1]
+    recipe = render_doc.split("```sh\n", 1)[1].split("```", 1)[0]
+    commands = [shlex.split(line) for line in recipe.splitlines()]
+    assert [command[:3] for command in commands] == [
+        ["freej", "edit", verb] for verb in ("capabilities", "validate", "render", "verify")
+    ]
+    for command in commands:
+        result = subprocess.run([*command, "--json"], env=env, cwd=work, capture_output=True, timeout=30)
+        assert result.returncode == 0 and json.loads(result.stdout)["ok"], (command, result.stderr, result.stdout)
+    assert (work/"delivery.mkv").stat().st_size > 0
+    print("Native first edit: create, append, screen review, inverse, render and verify passed")
 
 
 def check_python_starter(directory):
