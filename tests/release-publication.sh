@@ -30,12 +30,15 @@ cp "$scripts/../../doc/"{editing-guide,scripting-picture,scripting-recipes}.md "
 printf 'frei0r fixture notice\n' > "$docs/frei0r/licenses/frei0r/COPYING"
 skill="$scripts/../../.agents/skills/freej"
 mkdir -p "$docs/skills/freej/"{scripts,references,examples}
-mkdir -p "$docs/mini-yaml"
+mkdir -p "$docs/btrack" "$docs/mini-yaml"
+cp "$repo/lib/btrack/"{LICENSE.txt,NOTICE} "$docs/btrack/"
 cp "$repo/lib/mini-yaml/LICENSE" "$docs/mini-yaml/"
 cp "$skill/SKILL.md" "$docs/skills/freej/"
 cp "$skill"/scripts/*.py "$skill"/scripts/*.js "$skill"/scripts/*.json "$docs/skills/freej/scripts/"
 cp "$skill"/references/*.md "$docs/skills/freej/references/"
 cp "$skill"/examples/path-reveal.yaml "$docs/skills/freej/examples/"
+cp -a "$skill/examples/beat-sync" "$docs/skills/freej/examples/"
+cp "$repo/scripts/javascript/examples/"beat-sync.{js,md} "$docs/scripts/javascript/examples/"
 # Generated BUNDLE references are install outputs, not checked-in ABI copies.
 touch "$docs/skills/freej/references/"{frei0r-index.md,frei0r-inventory.json,frei0r-reference.md}
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
@@ -61,6 +64,11 @@ archive=packages/freej-linux-amd64-static.tar.gz
 tar -tzf "$archive" | sed '/\/$/d' | LC_ALL=C sort > contents
 diff -u - contents <<'CONTENTS'
 freej/.agents/skills/freej/SKILL.md
+freej/.agents/skills/freej/examples/beat-sync/README.md
+freej/.agents/skills/freej/examples/beat-sync/clicks.wav
+freej/.agents/skills/freej/examples/beat-sync/colors.mkv
+freej/.agents/skills/freej/examples/beat-sync/file-show.js
+freej/.agents/skills/freej/examples/beat-sync/sequence.yaml
 freej/.agents/skills/freej/examples/path-reveal.yaml
 freej/.agents/skills/freej/references/automation.md
 freej/.agents/skills/freej/references/choreography.md
@@ -88,6 +96,8 @@ freej/examples/editing-guide.md
 freej/examples/interview/DejaVuSans.ttf
 freej/examples/interview/design_study.py
 freej/examples/interview/interview.py
+freej/examples/javascript/beat-sync.js
+freej/examples/javascript/beat-sync.md
 freej/examples/javascript/modern-show.js
 freej/examples/layouts/DejaVuSans.ttf
 freej/examples/layouts/layout-show.js
@@ -115,6 +125,8 @@ freej/examples/transitions/print.js
 freej/examples/transitions/save-dip.js
 freej/examples/transitions/unknown-plugin.json
 freej/licenses/COPYING
+freej/licenses/btrack/LICENSE.txt
+freej/licenses/btrack/NOTICE
 freej/licenses/clay/LICENSE.md
 freej/licenses/frei0r/COPYING
 freej/licenses/mini-yaml/LICENSE
