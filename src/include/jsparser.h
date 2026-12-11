@@ -49,6 +49,7 @@
 class JsRealmScope;
 class OscController;
 class ControllerListener;
+class JsBeatSource;
 
 using ShowId = std::uint64_t;
 
@@ -73,6 +74,11 @@ public:
     ~JsExecutionContext();
     JsParser *owner_parser() const { return parser; }
     JSObject *global() const { return obj; }
+#ifdef WITH_AUDIO
+    void own_beat_source(std::shared_ptr<JsBeatSource> source);
+    bool accepts_beat_callbacks() const;
+    std::uint64_t next_beat_binding() { return ++binding_generation_; }
+#endif
     std::weak_ptr<void> picture_lifetime() const { return picture_lifetime_; }
 #ifdef WITH_LUNASVG
     JSObject *svg_node_prototype(bool text) const {
@@ -117,6 +123,12 @@ private:
     std::map<Layer *, LayerBinding> layers_;
     std::map<VideoEncoder *, JS::PersistentRootedObject> encoders_;
     std::vector<std::shared_ptr<AudioCollector>> audio_collectors_;
+#ifdef WITH_AUDIO
+    std::vector<std::shared_ptr<JsBeatSource>> beat_sources_;
+    bool has_live_source_ = false;
+    void pump_beats();
+    void release_beat_listeners_after(std::uint64_t generation);
+#endif
     std::shared_ptr<void> picture_lifetime_ = std::make_shared<int>(0);
 };
 
@@ -148,6 +160,9 @@ class JsParser {
     std::size_t runtime_count() const;
     static size_t physical_context_count();
     void checkpoint();
+#ifdef WITH_AUDIO
+    void dispatch_live_beats();
+#endif
     uint32_t next_random();
     void seed_random(uint32_t seed) { random_state_ = seed; }
     Controller *shared_controller(const char *category);
@@ -182,6 +197,11 @@ class JsParser {
     std::atomic<unsigned> evaluation_depth_{0};
     bool show_retirement_pending_ = false;
     bool reset_pending_ = false;
+#ifdef WITH_AUDIO
+    std::atomic<unsigned> live_beat_realms_{0};
+    bool dispatching_beats_ = false;
+    bool accepts_beat_callbacks() const;
+#endif
     uint32_t random_state_ = 0;
     std::mutex interrupt_mutex_;
     JsExecutionContext *interrupt_target_ = nullptr;

@@ -42,6 +42,25 @@ struct AudioCollector::BeatAnalysis {
   unsigned head = 0, count = 0, captureGeneration = 0;
   uint64_t discardedFrames = 0;
   bool live = false;
+  bool observing = false, havePoint = false;
+  BeatObservation latest;
+  std::array<BeatObservation, 128> history;
+  unsigned oldest = 0, retained = 0;
+  BeatProcessor::Tempo setting;
+  std::vector<BeatProcessor::Tempo> controls;
+
+  void attach_observer() {
+    processor->observe([this](const BeatProcessor::Tick &tick) {
+      latest.update(tick);
+      havePoint = true;
+      if (!latest.notifications()) return;
+      if (retained == history.size()) {
+        oldest = (oldest + 1) % history.size();
+        --retained;
+      }
+      history[(oldest + retained++) % history.size()] = latest;
+    });
+  }
 
   void reset(bool isLive, unsigned generation, BeatStatus status) {
     live = isLive;
@@ -54,6 +73,8 @@ struct AudioCollector::BeatAnalysis {
     state.frame = 0;
     state.droppedEvents += count;
     head = count = 0;
+    oldest = retained = 0;
+    havePoint = false;
   }
 
   void process(std::span<const float> pcm, uint64_t first, unsigned rate,
@@ -65,7 +86,14 @@ struct AudioCollector::BeatAnalysis {
       state.status = BeatStatus::Warming;
       if (!BeatProcessor::supportsRate(rate)) return;
       processor = std::make_unique<BeatProcessor>(rate, first);
+      processor->applyTempo(setting);
+      if (observing) attach_observer();
     }
+    for (auto control : controls) {
+      processor->applyTempo(control);
+      setting = control;
+    }
+    controls.clear();
     processor->process(pcm, [&](const BeatProcessor::Beat &beat) {
       if (count == events.size()) {
         head = (head + 1) % events.size();
@@ -276,6 +304,43 @@ std::vector<AudioCollector::BeatEvent> AudioCollector::DrainBeatEvents()
     result.push_back(b.events[(b.head + i) % b.events.size()]);
   b.head = b.count = 0;
   return result;
+}
+
+bool AudioCollector::EnableBeatObservations() {
+  if (!SetBeatTracking(true)) return false;
+  std::lock_guard lock(m_AnalysisMutex);
+  if (!m_Beats->observing) {
+    m_Beats->observing = true;
+    if (m_Beats->processor) m_Beats->attach_observer();
+  }
+  return true;
+}
+
+bool AudioCollector::QueueBeatTempo(BeatProcessor::Tempo tempo) {
+  if (tempo.mode != BeatProcessor::TempoMode::Free) tempo.bpm = BeatProcessor::foldTempo(tempo.bpm);
+  std::lock_guard lock(m_AnalysisMutex);
+  if (!m_Beats || !m_Beats->observing || m_Beats->controls.size() == 64) return false;
+  m_Beats->controls.push_back(tempo);
+  return true;
+}
+
+AudioCollector::Observations AudioCollector::ReadBeatObservations(std::optional<uint64_t> after) {
+  std::lock_guard lock(m_AnalysisMutex);
+  Observations out;
+  if (!m_Beats) return out;
+  refresh_beat_connection();
+  const auto &b = *m_Beats;
+  out.clock = b.state;
+  out.eventCount = b.latest.eventCount;
+  out.beatCount = b.latest.beatCount;
+  if (b.havePoint) out.latest = b.latest;
+  if (after) {
+    for (unsigned i = 0; i < b.retained; ++i) {
+      const auto &point = b.history[(b.oldest + i) % b.history.size()];
+      if (point.eventCount > *after) out.events.push_back(point);
+    }
+  }
+  return out;
 }
 
 void AudioCollector::analyze(float *samples, Bands &power)

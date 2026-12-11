@@ -119,7 +119,18 @@ void checkQuiet(int rate)
   std::vector<float> pcm(rate * 12);
   pcm[rate * 4] = 1.f;
   int events = 0;
+  std::size_t onsets = 0;
+  processor.observe([&](const BeatProcessor::Tick &tick) {
+    if (tick.onset) {
+      require(std::abs(double(tick.frame)/rate - 4.0) < .02 && tick.flux > 1e-5,
+              "isolated attack on source clock");
+      ++onsets;
+    }
+    require(!tick.beat && !tick.tempoChanged && !tick.tracked, "silent beat observation");
+  });
   processor.process(pcm, [&](auto &) { ++events; });
+  processor.finishObservations();
+  require(onsets == 1, "isolated attack or silence fired duplicate onsets");
   require(!events && !processor.trackedBeat(), "isolated click or silence acquired a beat");
 }
 
@@ -140,12 +151,47 @@ void checkConcurrentPlans()
     BeatProcessor processor(48000);
   }
 }
+
+void checkNotifications()
+{
+  constexpr int rate = 44100;
+  std::vector<float> pcm(48 * rate);
+  addClicks(pcm, rate, 0, 24, 120);
+  addClicks(pcm, rate, 24, 48, 150);
+  BeatProcessor processor(rate, origin);
+  std::optional<double> announced;
+  std::uint64_t previousFrame = 0;
+  bool steady120 = false, changed150 = false;
+  std::vector<Beat> predictions, notifications;
+  processor.observe([&](const BeatProcessor::Tick &tick) {
+    require(tick.frame > previousFrame, "hop order across delayed confirmations");
+    previousFrame = tick.frame;
+    if (!tick.tracked) announced.reset();
+    if (tick.beat) {
+      require(tick.tracked && tick.tracked->frame == tick.frame, "confirmed beat on its original hop");
+      notifications.push_back(*tick.tracked);
+      bool changed = !announced || std::abs(tick.tracked->bpm - *announced) >= 2.0;
+      require(tick.tempoChanged == changed, "tempo-change tolerance");
+      if (changed) {
+        announced = tick.tracked->bpm;
+        if (std::abs(*announced - 120) < 3) steady120 = true;
+        if (steady120 && std::abs(*announced - 150) < 3) changed150 = true;
+      }
+    } else {
+      require(!tick.tempoChanged, "tempo change without confirmed evidence");
+    }
+  });
+  processor.process(pcm,[&](auto beat){ predictions.push_back(beat); });
+  processor.finishObservations();
+  require(changed150 && notifications == predictions, "all timed signals through tempo change");
+}
 }
 
 int main()
 {
   try {
     checkConcurrentPlans();
+    checkNotifications();
     checkQuiet(44100);
     checkQuiet(48000);
     checkRate(44100);

@@ -40,6 +40,7 @@
 #include <js/GCAPI.h>
 #include <js/SourceText.h>
 #include <js/Realm.h>
+#include <mozilla/ScopeExit.h>
 #include <type_traits>
 
 int osc_command_handler(const char *, const char *, lo_arg **, int, lo_message, void *);
@@ -88,6 +89,121 @@ void check_detached_layer_prototype(Context &context, Layer *layer) {
         require(native == layer, "GeometryLayer family is determined by its registered class");
     });
 }
+
+#ifdef WITH_AUDIO
+void beat_events(const char *movie) {
+    Context context;
+    evaluate(context,R"JS(
+      function check(ok,why) { if (!ok) throw Error(why); }
+      function rejects(fn) { try { fn(); } catch (_) { return true; } return false; }
+      var jack = new AudioJack("absent", 512, 44100), source = new BeatSource(jack);
+      var initial = source.getBeatState(), log = [], consistent = true;
+      check(initial.bpm === null && initial.phase === null && initial.score === null &&
+            initial.onsetStrength === null && initial.eventCount === 0, "initial availability");
+      for (let fn of [() => source.onBeat(9), () => source.onTempoChange(null),
+                      () => source.setTempo(0), () => source.fixTempo(Infinity),
+                      () => source.setTempo(NaN), () => source.setTempo(-2),
+                      () => source.fixTempo("120"), () => source.releaseTempo(1),
+                      () => new BeatSource({}), () => new BeatSource("abc", -1)])
+          check(rejects(fn), "bad argument accepted");
+      function save(s) {
+        consistent = consistent && Object.isFrozen(s) && source.getBeatState() === s;
+        log.push(s);
+      }
+      source.onOnset(save); source.onBeat(save); source.onTempoChange(save);
+      var removed = source.onBeat(() => { consistent = false; });
+      check(source.unsubscribe(removed) && !source.unsubscribe(removed), "unsubscribe");
+      source.fixTempo(240);
+    )JS");
+    std::shared_ptr<AudioCollector> audio;
+    context.js->with_owner([&] {
+        auto *cx = context.js->global_context;
+        JsRealmScope realm(*context.js->global_runtime);
+        JS::RootedValue wrapper(cx);
+        require(JS_GetProperty(cx,context.js->global_object,"jack",&wrapper), "locate AudioJack");
+        auto *raw=static_cast<AudioCollector *>(js_get_native(cx,wrapper,&js_audio_jack_class));
+        audio=context.js->audio_collector(cx,raw);
+    });
+    require(bool(audio),"parser owns AudioJack");
+    constexpr unsigned rate=44100;
+    std::vector<float> pcm(16*rate+rate/4);
+    const float click[]={1.f,-0.75f,0.5f,-0.25f};
+    for (unsigned first=137; first+4<pcm.size(); first+=rate/2)
+        std::copy_n(click,4,pcm.begin()+first);
+    audio->SubmitSamples(pcm.data(),pcm.size());
+    evaluate(context,R"JS(
+      check(log.length === 0, "analysis invoked JS");
+      var at = source.getBeatState();
+      check(at.clock === "capture" && at.status === "tracking" && at.time === 16.25 &&
+            at.sampleRate === 44100 && at.frame === 44100*16.25, "input sample cursor " + JSON.stringify(at));
+      check(at.phase > 0.35 && at.phase < 0.66 &&
+            Math.abs(at.phase-(at.time-at.lastBeat)/at.interval) < 1e-12,
+            "phase at a known quarter-second offset");
+      source.dispatch();
+      check(consistent && log.length === at.eventCount && log.length > 40, "all events dispatched");
+      var attacks = log.filter(x=>x.type === "onset"), beats = log.filter(x=>x.type === "beat");
+      var tempos = log.filter(x=>x.type === "tempo");
+      check(attacks.length >= 30 && attacks[0].bpm === null && attacks[0].onsetStrength > 1e-5,
+            "independent attacks before acquisition");
+      check(beats.length > 20 && tempos.length >= 1 && tempos.length < beats.length / 2,
+            "tempo tolerance and beat callbacks");
+      for (let i=0;i<log.length;i++) {
+        let s=log[i];
+        check(s.eventCount === i+1 && s.generation === at.generation && s.droppedEvents === 0 &&
+              s.droppedInputFrames === 0 && s.time === s.frame/44100 &&
+              (!i || s.frame >= log[i-1].frame), "per-event sequence, time and loss");
+      }
+      for (let i=0;i<beats.length;i++) {
+        let b=beats[i];
+        check(b.beatCount === i+1 && b.phase === 0 && b.lastBeat === b.time &&
+              b.bpm > 114 && b.bpm < 126 && b.nextBeat === b.lastBeat+b.interval &&
+              Number.isFinite(b.score), "event-local beat state");
+      }
+      var count = log.length;
+      source.getBeatState(); source.dispatch(); source.dispatch();
+      check(log.length === count, "duplicate delivery");
+      source.setTempo(60); source.releaseTempo();
+    )JS");
+    std::vector<float> quiet(4*rate);
+    audio->SubmitSamples(quiet.data(),quiet.size());
+    evaluate(context,R"JS(
+      source.dispatch();
+      var silence = source.getBeatState();
+      check(silence.phase === null && silence.bpm === null && silence.nextBeat === null &&
+            silence.status === "warming" && silence.onsetStrength === 0 &&
+            log.length === count, "silence and released tempo");
+    )JS");
+    // Leave the owner idle beyond its 128 event-hop history. The cursor
+    // accounts for every missing notification exactly once on the next drain.
+    for (unsigned i=0;i<8;++i) audio->SubmitSamples(pcm.data(),pcm.size());
+    evaluate(context,R"JS(
+      var firstMissing = source.getBeatState().eventCount-count;
+      source.dispatch();
+      var afterLoss = source.getBeatState();
+      check(afterLoss.droppedEvents > 0 && afterLoss.droppedInputFrames === 0 &&
+            log.length-count+afterLoss.droppedEvents === firstMissing, "bounded event loss");
+      source.dispatch();
+      check(afterLoss.droppedEvents === source.getBeatState().droppedEvents, "loss counted twice");
+    )JS");
+    context.js->with_owner([&] {
+        auto *cx=context.js->global_context;
+        JsRealmScope realm(*context.js->global_runtime);
+        JS::RootedString path(cx,JS_NewStringCopyZ(cx,movie));
+        require(path && JS_DefineProperty(cx,context.js->global_object,"movie",path,0),"file fixture");
+    });
+    evaluate(context,R"JS(
+      var file = new BeatSource(movie,1), hint = new BeatSource(movie,1,120),
+          lock = new BeatSource(movie,1,240,true), same = new BeatSource(movie,1,120,true);
+      var fs=file.getBeatState();
+      check(fs.clock === "file" && fs.frame === 0 && fs.phase === null && fs.time === 0 &&
+            fs.indexKey.length === 64 && Number.isFinite(fs.mediaOrigin), "prepared file");
+      check(new Set([fs.indexKey,hint.getBeatState().indexKey,lock.getBeatState().indexKey]).size === 3 &&
+            same.getBeatState().indexKey === lock.getBeatState().indexKey, "tempo-qualified index identity");
+      check(rejects(()=>file.setTempo(120)) && rejects(()=>new BeatSource(movie,0)) &&
+            rejects(()=>new BeatSource(movie,1,Infinity)), "file selection and constraints");
+    )JS");
+}
+#endif
 
 void collect_script_objects(ControllerListener &listener) {
     JSContext *cx = listener.context();
@@ -147,6 +263,136 @@ public:
 private:
     std::filesystem::path original, path;
 };
+
+#ifdef WITH_AUDIO
+struct BeatLifecycle {
+    std::thread::id owner;
+    std::map<ShowId,std::vector<int>> calls;
+    std::weak_ptr<AudioCollector> interrupted;
+};
+thread_local BeatLifecycle *beat_lifecycle = nullptr;
+
+JS(observe_beat_lifetime) {
+    if (!beat_lifecycle || beat_lifecycle->owner != std::this_thread::get_id() ||
+        argc != 1 || !argv[0].isInt32()) JS_ERROR("unexpected callback thread or argument");
+    const int marker = argv[0].toInt32();
+    beat_lifecycle->calls[js_get_parser(cx)->show_id(cx)].push_back(marker);
+    if (marker == 3) {
+        auto audio = beat_lifecycle->interrupted.lock();
+        if (!audio || !audio->SetBeatTracking(false)) JS_ERROR("cannot invalidate capture");
+    }
+    return true;
+}
+
+void check_beat_lifecycle() {
+    FixtureDirectory directory;
+    Context context;
+    BeatLifecycle test;
+    context.js->with_owner([&] {
+        test.owner = std::this_thread::get_id();
+        beat_lifecycle = &test;
+    });
+    const auto release = mozilla::MakeScopeExit([&] {
+        context.js->with_owner([] { beat_lifecycle = nullptr; });
+    });
+    const char *setup = R"JS(
+        var jack = new AudioJack("absent", 512, 44100);
+        var source = new BeatSource(jack);
+    )JS";
+    auto load = [&](const char *name, const char *body) {
+        std::ofstream(name) << setup << body;
+        const auto id = context.js->open_show(name);
+        require(id != 0, "load independent beat realm");
+        std::shared_ptr<AudioCollector> audio;
+        context.js->with_owner([&] {
+            auto *cx = context.js->global_context;
+            for (auto *show = context.js->runtimes.begin(); show;
+                 show = static_cast<JsExecutionContext *>(show->next)) {
+                JsRealmScope realm(*show);
+                if (context.js->show_id(cx) != id) continue;
+                JS::RootedObject global(cx, show->global());
+                require(JS_DefineFunction(cx, global, "mark", js_method<observe_beat_lifetime>, 1, 0),
+                        "install realm observation");
+                JS::RootedValue wrapper(cx);
+                require(JS_GetProperty(cx,global,"jack",&wrapper), "locate show collector");
+                auto *raw = static_cast<AudioCollector *>(js_get_native(cx,wrapper,&js_audio_jack_class));
+                audio = context.js->audio_collector(cx,raw);
+            }
+        });
+        require(bool(audio), "show owns live collector");
+        return std::pair(id,audio);
+    };
+    auto [first, retiring] = load("retire.js", R"JS(
+        source.onBeat(() => { mark(1); unload_show(show_id()); run(0); source.dispatch(); });
+        source.onBeat(() => mark(99));
+    )JS");
+    auto [second, survivor] = load("survive.js", "source.onBeat(() => { mark(2); source.dispatch(); });");
+    auto [third, device] = load("disconnect.js", R"JS(
+        let once = source.onBeat(() => { source.unsubscribe(once); mark(3); });
+        source.onBeat(() => mark(4));
+    )JS");
+    test.interrupted = device;
+    require(context.parse_js_cmd("var c = new BeatSource(new AudioJack('absent',512,44100));"
+                                 "var kept = c.onBeat(() => {});") == 1, "register console beat listener");
+    require(context.parse_js_cmd("var bad = c.onBeat(() => {}); throw Error('beat rollback');") == 0,
+            "exercise failed console registration");
+    require(context.parse_js_cmd("if (c.unsubscribe(bad) || !c.unsubscribe(kept)) throw Error('rollback');") == 1,
+            "failed console command rolls back only its new callback");
+    constexpr unsigned rate = 44100;
+    std::vector<float> pcm(8*rate);
+    for (std::size_t i = 137; i < pcm.size(); i += rate/2) pcm[i] = 1.f;
+    for (auto audio : {retiring,survivor,device}) audio->SubmitSamples(pcm.data(),pcm.size());
+    const auto count = survivor->ReadBeatObservations().beatCount;
+    require(count >= 8, "queue multiple retained beats per realm");
+    const auto oldGeneration = device->GetBeatState().generation;
+    std::weak_ptr<AudioCollector> retired = retiring;
+    retiring.reset();
+    context.js->with_owner([&] {
+        auto *cx = context.js->global_context;
+        JS::PrepareForFullGC(cx);
+        JS::NonIncrementalGC(cx, JS::GCOptions::Shrink, JS::GCReason::API);
+    });
+    context.cafudda(0);
+    context.cafudda(0);
+    require(test.calls[first] == std::vector<int>{1} && retired.expired(),
+            "self-unload cancels later listener and releases collector");
+    require(test.calls[second] == std::vector<int>(count,2), "peer survives GC and nested run once per beat");
+    require(test.calls[third] == std::vector<int>{3} && device->GetBeatState().generation > oldGeneration,
+            "capture invalidation fences active fanout and queued events");
+    require(device->SetBeatTracking(true), "reconnect");
+    device->SubmitSamples(pcm.data(),pcm.size());
+    context.cafudda(0);
+    require(test.calls[third].size() == 1+count &&
+            std::count(test.calls[third].begin(), test.calls[third].end(), 4) == int(count),
+            "new generation reaches remaining listener");
+    auto [fourth, replacement] = load("retire.js", "source.onBeat(() => mark(5));");
+    replacement->SubmitSamples(pcm.data(),pcm.size());
+    context.cafudda(0);
+    require(first != fourth && test.calls[fourth] == std::vector<int>(count,5) && test.calls[first].size() == 1,
+            "reload uses a fresh realm, cursor and callbacks");
+    auto weak = std::weak_ptr(replacement);
+    replacement.reset();
+    context.js->with_owner([&] {
+        auto *cx = context.js->global_context;
+        JS::RootedValue wrapper(cx);
+        for (auto *show = context.js->runtimes.begin(); show;
+             show = static_cast<JsExecutionContext *>(show->next)) {
+            JsRealmScope realm(*show);
+            if (context.js->show_id(cx) == fourth) {
+                JS::RootedObject global(cx, show->global());
+                require(JS_GetProperty(cx,global,"source",&wrapper) && wrapper.isObject(),
+                        "retain replacement wrapper across reset");
+            }
+        }
+        context.reset();
+        require(wrapper.isObject() && !js_private(&wrapper.toObject()), "retired native pointer cleared");
+    });
+    require(weak.expired(), "reset releases replacement collector");
+    context.cafudda(0);
+    std::printf("PASS beat lifetime: %llu retained beats, 4 realms, forced GC, self-unload, "
+                "nested run, device generation fence, reload and reset\n", (unsigned long long)count);
+}
+#endif
 
 ViewPort *attach_screen(Context &context) {
     // Reset deletes registered viewports. Each fixture needs a fresh screen.
@@ -2310,6 +2556,16 @@ int scroller(const char *filename) {
 
 int main(int argc, char **argv) {
     try {
+#ifdef WITH_AUDIO
+        if (argc == 2 && std::string(argv[1]) == "beat-lifecycle") {
+            check_beat_lifecycle();
+            return EXIT_SUCCESS;
+        }
+        if (argc == 3 && std::string(argv[1]) == "beat-events") {
+            beat_events(argv[2]);
+            return EXIT_SUCCESS;
+        }
+#endif
 #ifdef WITH_LUNASVG
         if (argc == 2 && std::string(argv[1]) == "svg-js-lifetime") {
             svg_js_lifetime();

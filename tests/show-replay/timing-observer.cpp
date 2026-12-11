@@ -16,6 +16,7 @@ static void (*process_audio)(void *, spa_io_position *) = nullptr;
 static void *audio_argument = nullptr;
 static bool pulse_source = false;
 static bool visible_audio = false;
+static bool trace_beat_input = false;
 static const float *source_output = nullptr;
 static uint64_t sample_position, previous_xrun;
 
@@ -29,6 +30,7 @@ __attribute__((constructor)) static void open_trace()
     }
     pulse_source = std::getenv("FREEJ_TIMING_PULSE_SOURCE") != nullptr;
     visible_audio = std::getenv("FREEJ_TIMING_VISIBLE_AUDIO") != nullptr;
+    trace_beat_input = std::getenv("FREEJ_TIMING_BEAT_INPUT") != nullptr;
 }
 
 template<class Function>
@@ -141,6 +143,10 @@ extern "C" void *pw_filter_get_dsp_buffer(void *port, uint32_t frames)
         port == observed_input.load(std::memory_order_acquire)) {
         if (visible_audio)
             event("input-period", sample_position, frames);
+        if (trace_beat_input)
+            for (uint32_t i = 0; i < frames; ++i)
+                if (buffer[i] == 1.f)
+                    event("input-click", sample_position + i, frames);
         if (buffer[0] == 0.5f)
             event("pulse-capture", sample_position, frames);
     }

@@ -429,6 +429,17 @@ add_test(NAME freej-script-osc-ownership COMMAND freej-script-test osc-ownership
 add_test(NAME freej-script-callbacks COMMAND freej-script-test callbacks)
 add_test(NAME freej-script-show-collection COMMAND freej-script-test show-collection)
 add_test(NAME freej-script-scheduling COMMAND freej-script-test scheduling)
+add_test(NAME freej-script-beat-events COMMAND freej-script-test beat-events
+    "${CMAKE_CURRENT_SOURCE_DIR}/show-replay/movie-av.mov")
+set_tests_properties(freej-script-beat-events PROPERTIES TIMEOUT 30
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy;PIPEWIRE_REMOTE=freej-test-absent")
+add_test(NAME freej-script-beat-lifecycle COMMAND freej-script-test beat-lifecycle)
+set_tests_properties(freej-script-beat-lifecycle PROPERTIES TIMEOUT 30
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy;PIPEWIRE_REMOTE=freej-test-absent")
+add_test(NAME freej-script-beat-transport COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/editor/test_beat_transport.py" "$<TARGET_FILE:freej>"
+    --driver "$<TARGET_FILE:freej-script-test>")
+set_tests_properties(freej-script-beat-transport PROPERTIES TIMEOUT 90)
 add_test(NAME freej-script-threaded-frames COMMAND freej-script-test threaded-frames)
 add_test(NAME freej-script-running-stop COMMAND freej-script-test running-stop)
 add_test(NAME freej-script-cli COMMAND "${Python3_EXECUTABLE}"
@@ -484,6 +495,13 @@ if(NOT FREEJ_STRICT_STATIC)
         "${CMAKE_CURRENT_SOURCE_DIR}/audio/beat-live.py" "${PIPEWIRE_PREFIX}/bin/pipewire"
         "${PIPEWIRE_LIBDIR}" "$<TARGET_FILE:beat-click-source>" "$<TARGET_FILE:beat-live-driver>")
     set_tests_properties(beat-live-pipewire PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 35)
+    add_library(beat-timing-observer MODULE show-replay/timing-observer.cpp)
+    target_link_libraries(beat-timing-observer PRIVATE libfreej ${CMAKE_DL_LIBS})
+    add_test(NAME freej-script-beat-live COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/audio/beat-dispatch.py" "${PIPEWIRE_PREFIX}/bin/pipewire"
+        "${PIPEWIRE_LIBDIR}" "$<TARGET_FILE:beat-click-source>" "$<TARGET_FILE:freej>"
+        "$<TARGET_FILE:beat-timing-observer>")
+    set_tests_properties(freej-script-beat-live PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
 endif()
 
 if(FREEJ_FREI0R_BUNDLED)
