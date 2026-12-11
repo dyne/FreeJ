@@ -1,0 +1,126 @@
+%PDF-1.4
+% FreeJ original CC0 slide fixtures
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 6 /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [0 0 320 180] /Rotate 0 /Resources << >> /Contents 9 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [0 0 120 200] /Rotate 0 /Resources << >> /Contents 10 0 R >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [20 30 260 165] /Rotate 0 /Resources << >> /Contents 11 0 R >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [20 30 260 165] /Rotate 90 /Resources << >> /Contents 12 0 R >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [20 30 260 165] /Rotate 180 /Resources << >> /Contents 13 0 R >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [20 30 260 165] /Rotate 270 /Resources << >> /Contents 14 0 R >>
+endobj
+9 0 obj
+<< /Length 180 >>
+stream
+1 0 1 rg 0 0 0 400 re f
+320 0 80 400 re f
+0 0 320 0 re f
+0 180 320 220 re f
+1 0 0 rg 0 0 96 54 re f
+0 1 0 rg 224 0 96 54 re f
+0 0 1 rg 0 126 96 54 re f
+1 1 0 rg 224 126 96 54 re f
+endstream
+endobj
+10 0 obj
+<< /Length 179 >>
+stream
+1 0 1 rg 0 0 0 400 re f
+120 0 280 400 re f
+0 0 120 0 re f
+0 200 120 200 re f
+1 0 0 rg 0 0 36 60 re f
+0 1 0 rg 84 0 36 60 re f
+0 0 1 rg 0 140 36 60 re f
+1 1 0 rg 84 140 36 60 re f
+endstream
+endobj
+11 0 obj
+<< /Length 201 >>
+stream
+1 0 1 rg 0 0 20 400 re f
+260 0 140 400 re f
+20 0 240 30 re f
+20 165 240 235 re f
+1 0 0 rg 20 30 72 40.5 re f
+0 1 0 rg 188 30 72 40.5 re f
+0 0 1 rg 20 124.5 72 40.5 re f
+1 1 0 rg 188 124.5 72 40.5 re f
+endstream
+endobj
+12 0 obj
+<< /Length 201 >>
+stream
+1 0 1 rg 0 0 20 400 re f
+260 0 140 400 re f
+20 0 240 30 re f
+20 165 240 235 re f
+1 0 0 rg 20 30 72 40.5 re f
+0 1 0 rg 188 30 72 40.5 re f
+0 0 1 rg 20 124.5 72 40.5 re f
+1 1 0 rg 188 124.5 72 40.5 re f
+endstream
+endobj
+13 0 obj
+<< /Length 201 >>
+stream
+1 0 1 rg 0 0 20 400 re f
+260 0 140 400 re f
+20 0 240 30 re f
+20 165 240 235 re f
+1 0 0 rg 20 30 72 40.5 re f
+0 1 0 rg 188 30 72 40.5 re f
+0 0 1 rg 20 124.5 72 40.5 re f
+1 1 0 rg 188 124.5 72 40.5 re f
+endstream
+endobj
+14 0 obj
+<< /Length 201 >>
+stream
+1 0 1 rg 0 0 20 400 re f
+260 0 140 400 re f
+20 0 240 30 re f
+20 165 240 235 re f
+1 0 0 rg 20 30 72 40.5 re f
+0 1 0 rg 188 30 72 40.5 re f
+0 0 1 rg 20 124.5 72 40.5 re f
+1 1 0 rg 188 124.5 72 40.5 re f
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000045 00000 n 
+0000000094 00000 n 
+0000000181 00000 n 
+0000000318 00000 n 
+0000000456 00000 n 
+0000000596 00000 n 
+0000000737 00000 n 
+0000000879 00000 n 
+0000001021 00000 n 
+0000001251 00000 n 
+0000001481 00000 n 
+0000001733 00000 n 
+0000001985 00000 n 
+0000002237 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R  >>
+startxref
+2489
+%%EOF

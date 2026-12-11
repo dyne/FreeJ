@@ -77,7 +77,7 @@ else()
     target_link_libraries(libfreej PRIVATE freej_btrack)
 endif()
 if(FREEJ_WITH_PDF)
-    add_library(freej_pdf_backend OBJECT pdf_backend.cpp)
+    add_library(freej_pdf_backend OBJECT pdf_backend.cpp pdf_document.cpp)
     set_target_properties(freej_pdf_backend PROPERTIES
         POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
     target_include_directories(freej_pdf_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
