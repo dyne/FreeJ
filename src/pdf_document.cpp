@@ -199,6 +199,7 @@ const char* PdfDocument::errorMessage(Error error)
     case Error::InvalidTarget: return "PDF target exceeds dimension or pixel storage limits";
     case Error::RenderFailed: return "PDF page could not be rasterized";
     case Error::AllocationFailed: return "PDF pixel allocation failed";
+    case Error::Cancelled: return "PDF request was superseded or closed";
     }
     return "Unknown PDF error";
 }
