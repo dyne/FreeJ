@@ -6,6 +6,54 @@ delivery. Author YAML scores as native sequences and open them with
 `freej edit play`. Start with [native cue bindings](edit-cli.md#animate-a-path-in-yaml).
 For precomputed artwork from several shows, [export and compose their cues](edit-cli.md#compose-cues-exported-by-javascript).
 
+## Script beat timing
+
+Start with the [recorded soundtrack sequence](layers.md#follow-a-recorded-soundtrack)
+to play and render both picture and sound. From its copied `beat-sync`
+directory, run the file-driven visual show with the same click track.
+
+```sh
+freej -s 192x120 -j file-show.js
+```
+
+The script uses `new BeatSource("clicks.wav", 0)` and advances a 25 fps
+playhead in decoded file time. It flashes one layer in `onBeat` and
+positions another using phase. File indexing prepares analysis without
+opening capture. The script draws the visual response and the saved YAML
+plays the soundtrack.
+
+For live input, run `pw-link -o`, choose one `node:port` output and put it
+on the first line of `beat-sync-port.txt` in your working directory. Then run
+`freej -c -s 320x240 -f 40 -j /path/to/beat-sync.js`. The source checkout
+and CMake install place the show and its `beat-sync.md` guide under
+`scripts/javascript/examples` and `share/doc/freej/scripts/javascript/examples`,
+respectively. The extracted static runtime puts them under `examples/javascript`.
+The show opens `new BeatSource(new AudioJack(port, 2048, 48000))`.
+
+| Task | BeatSource contract |
+| --- | --- |
+| Respond to a confirmed beat | `onBeat(fn)` calls `fn` with a frozen snapshot. `onOnset(fn)` follows attacks independently. `onTempoChange(fn)` reports acquisition and later changes of at least 2 BPM. All three return subscription IDs. |
+| Animate every frame | Read `source.getBeatState()` without dispatching callbacks. Inside a callback it returns the same snapshot passed to the listener. `phase` is the elapsed fraction in `[0, 1)` based on the latest confirmed beat and estimated period. Park the visual while phase is `null`. `bpm`, `interval`, `lastBeat` and `nextBeat` are also optional. |
+| Dispatch live callbacks | Ordinary engine frames, including `run(0)`, drain notifications before rendering on the script owner thread. `source.dispatch()` shares that cursor. A late frame can receive several beats before the next image. Choose a policy for those batches. A color change per callback is visible only if the renderer publishes the intermediate image. |
+| Drive a file transport | Choose the zero-based container stream. `advanceTo(t)` delivers events in `(previous, t]`; a repeated time holds. `seek(t)` silently resets the cursor for scrubs and loop restarts. `stateAt(t)` and `eventsBetween(a,b)` are lookups. Pass nonnegative seconds or an exact rational `{num, den}`. The file clamps at its exclusive `duration` and reports `ended` with no phase. |
+| Guide the tempo | Live `setTempo(bpm)` seeds the tracker, `fixTempo(bpm)` fixes its prior, and `releaseTempo()` unlocks it. The analysis thread applies controls on the next PCM block. Finite positive values fold by octaves into 80–160 BPM. For a file, give the hint as the third constructor argument and `true` as the fourth to fix the prior for preparation. |
+| Stop or replace a show | Call `source.unsubscribe(id)` when the listener is finished. Show unload and reset retire its callbacks and capture resources. Live discontinuity changes `generation` and discards stale notifications. Inspect `status`, `droppedInputFrames` and `droppedEvents` if motion stalls. |
+
+Live `frame` and `time` refer to the captured sample clock. An event records
+the analyzed hop; `dispatchTime - time` estimates delay through analysis
+and callback scheduling on that clock. Layer publication, SDL submission,
+the display and the audio interface add their own timing. During `warming`
+or `disconnected`, wait for rhythm and hold the visual at rest. A graph drop
+or missed beats can return it to acquisition.
+
+For a file, zero is the first decoded sample and `mediaOrigin` is its
+timestamp on the original media clock. To follow a placed edit, pass
+`sourceInPoint + sequenceTime - clipPlacement - mediaOrigin`. Include any
+track delay in the effective clip placement and use the actual playhead.
+Keep transport changes outside
+the source's own callbacks. Beat events identify rhythmic pulses. Use
+authored timing for downbeats and changes at bar boundaries.
+
 ## Run the installed fader and composites
 
 The [editing guide](../guide/editing-guide.md#play-the-live-examples) runs the

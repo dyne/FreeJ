@@ -57,6 +57,51 @@ def fileset(directory):
             for path in directory.rglob("*") if path.is_file()}
 
 
+def check_beat_recipe(cli, skill, root):
+    assets = skill / "examples/beat-sync"
+    work = root / "Beat sync"
+    shutil.copytree(assets, work)
+    runtime = work / "runtime"
+    runtime.mkdir()
+    (runtime / "freej").symlink_to(cli)
+    env = dict(os.environ, HOME=str(work), PATH=str(runtime),
+               PIPEWIRE_RUNTIME_DIR=str(work / "no-pipewire"), PIPEWIRE_REMOTE="no-beat-capture")
+
+    def edit_beat(*args):
+        run = subprocess.run(["freej", "edit", *args, "--json"], cwd=work, env=env,
+                             capture_output=True, timeout=30)
+        assert run.returncode == 0, (args, run.stdout, run.stderr)
+        report = json.loads(run.stdout)
+        assert report["ok"], report
+        return report
+
+    validation = edit_beat("validate", "sequence.yaml")
+    mappings = validation["resolved"]["audio_reactions"]
+    assert len(mappings) == 2 and {mapping["event_count"] for mapping in mappings} == {12}
+
+    def controls(frame):
+        report = edit_beat("explain", "sequence.yaml", "--frame", str(frame))
+        return [reaction["point"]["value"] for reaction in report["audio_reactions"]]
+
+    assert controls(0) == controls(190) == [0.2, -58]
+    start = controls(75)
+    middle = controls(80)
+    later = controls(85)
+    assert [start[0], middle[0], later[0]] == [1, 0.2, 0.2]
+    assert -58 <= start[1] < middle[1] < later[1] < 42
+    edit_beat("render", "sequence.yaml", "-o", "beat-sync.mkv")
+    verified = edit_beat("verify", "sequence.yaml", "beat-sync.mkv")
+    assert verified["video"]["decoded_frames"] == 200 and verified["audio"]["decoded_samples"] == 384000
+
+    run = subprocess.run(["freej", "-s", "192x120", "-j", "file-show.js"], cwd=work,
+                         env=dict(env, SDL_VIDEODRIVER="dummy"),
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+    assert run.returncode == 1, run.stdout
+    assert "Played 8.0 seconds of file time and received 12 beats." in run.stdout.splitlines(), run.stdout
+    print("Beat sync: native edit validation, two mapped controls, render, verify and file callbacks without capture")
+    return work
+
+
 def check_native_recipe(cli, skill, guide, root):
     walkthrough = guide.read_text().split("### Assemble and revise the keynote\n", 1)[1]
     walkthrough = walkthrough.split("### Playback controls\n", 1)[0]
@@ -557,6 +602,7 @@ if __name__ == "__main__":
         check_python_starter(root)
         check_native_recipe(cli, source_skill, guide, root)
         check_native_assembly(root)
+        check_beat_recipe(cli, source_skill, root)
         check_drawing_recipes(cli, script_test, root / "Drawing recipes")
         check_geometry_cues(cli, script_test, root / "Geometry cues")
     if runtime := os.environ.get("FREEJ_TEST_RUNTIME_ROOT"):

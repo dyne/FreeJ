@@ -1,6 +1,6 @@
 ---
 name: freej
-description: Use whenever FreeJ is mentioned, including live video mixing, VJ shows, scripting, drawing, captions and subtitles, effects, capture, streaming, footage editing, and file rendering.
+description: Use whenever FreeJ is mentioned, including live video mixing, VJ shows, scripting, beat sync, drawing, captions and subtitles, effects, capture, streaming, footage editing, and file rendering.
 ---
 
 # FreeJ
@@ -9,8 +9,8 @@ Locate the user's executable, such as `bin/freej` in an extracted release.
 Run `freej -h` for live options and `freej edit --help` for saved-edit commands.
 Use `freej edit capabilities` for that build’s effects, controls, and delivery
 presets. The generated frei0r index and reference live beside this skill.
-Use the [FreeJ guide](guide/editing-guide.md) to choose between a live show
-and a saved sequence.
+Use the [FreeJ guide](guide/editing-guide.md) to choose a live show or saved sequence.
+For beat sync, start with the [runnable soundtrack edit](references/layers.md#follow-a-recorded-soundtrack).
 
 When a user asks for a cue, score, timeline, or scenes assembled in YAML, deliver a
 native FreeJ sequence that opens directly with `freej edit play`. Use documented
@@ -40,9 +40,9 @@ Open media with `freej FILE` or run a show with `freej -j show.js`.
 Use [live JavaScript](references/scripting.md#drive-a-live-show-with-javascript)
 to create layers, attach them to a screen, start their workers, and advance
 the scene. Check the [live sources and controls](references/scripting.md#choose-live-sources-and-controls)
-on the performance machine. Use the [recording and streaming guide](references/scripting.md#record-a-live-performance)
-for encoder setup. For an existing script, confirm its working directory and
-the host features it needs before changing the show.
+on the performance machine, including the [file and PipeWire beat shows](references/scripting.md#script-beat-timing).
+For an existing script, confirm its working directory and required host features.
+Use the [recording and streaming guide](references/scripting.md#record-a-live-performance) for encoder setup.
 
 ## Choose the next task
 

@@ -1,5 +1,56 @@
 # Layers and frei0r controls
 
+## Follow a recorded soundtrack
+
+Start with the native [beat-sync sequence](../examples/beat-sync/sequence.yaml).
+The bundled click track makes the upper pink card flash on confirmed beats
+and moves the mint card across the lower row between beats. Set `SKILL` to
+the FreeJ skill directory. In a writable working directory, copy the example
+and run the normal native edit commands.
+
+```sh
+cp -R "$SKILL/examples/beat-sync" .
+cd beat-sync
+freej edit validate sequence.yaml
+freej edit play sequence.yaml
+freej edit render sequence.yaml -o beat-sync.mkv
+freej edit verify sequence.yaml beat-sync.mkv
+```
+
+Press Q to leave the player before rendering. The edit plays its own
+soundtrack without a capture device. Use `freej edit explain sequence.yaml
+--frame 80` to inspect the raw feature and mapped control at frame 80. The
+[file-driven JS show](scripting.md#script-beat-timing) uses the same WAV file.
+
+Set `analysis.detector` to `btrack-v1` for beat reactions. Each reaction
+maps `bias + gain × feature` into `min` through `max`. Keep the bounds
+within the destination control's domain. Zero `attack` and `release`
+follow the target directly. Positive values smooth rising and falling
+changes in seconds. Use a numeric effect parameter for a filter reaction.
+Find its installed plugin ID and parameter ID with `freej edit capabilities`.
+Place the filter and address its occurrence as `target.kind: effect`,
+`target.id` and `target.parameter`. Give each destination one driver.
+
+| Feature | Use |
+| --- | --- |
+| `beat_pulse` | Switch or flash on a beat. The value is 1 for the configured `pulse_duration` and 0 otherwise. Its rational duration defaults to 1/10 second and accepts 1/1000 through 1 second. A pulse between picture frames can be invisible in the rendered frame sequence. |
+| `beat_phase` | Sweep a position or filter value from 0 toward 1 between adjacent confirmed beats. It returns 0 after the last beat and through gaps longer than 1.5 local periods. |
+| `beat_bpm` | Map the local estimate in BPM. At a long gap or the end, the value returns to 0 after one local period. |
+
+Use `pre:TRACK_ID` for the soundtrack after clip fades and before track gain,
+mute, or ducking. The example uses `pre:rhythm`. Use `post:TRACK_ID` to
+include those track controls, or `master` to follow the audible mix.
+`source:CLIP_ID` isolates a clip before fades. Every tap uses sequence
+time, including clip trims, placement and track delay. The example trims
+the first half second and places the excerpt at sequence second one.
+All three beat features return zero before acquisition. Beat tracking
+estimates pulse and tempo. For a cue on the first beat of each bar, author
+explicit bar markers on the timeline.
+
+See [file analysis and reproducible audio controls](../guide/editor.md#file-analysis-and-reproducible-audio-controls)
+for supported targets and exact timing. For frequency-driven motion, use
+[live FFT bands](#follow-live-sound) or [a saved frequency band](#follow-a-frequency-band-in-a-saved-edit).
+
 ## Animate retained SVG
 
 Use native `SVGLayer(width, height)` or `LunaSvgLayer(width, height)` to load
