@@ -72,6 +72,81 @@ pixel-buffer limits; document parsing and image/font decoder allocations are
 additional. Allocation failures return a static error code without a partial
 frame. No cache or worker is part of this synchronous renderer.
 
+The private per-layer `PdfPageController` adds a 64 MiB pixel-budgeted LRU.
+Keys contain document generation, one-based page and target width/height.
+Paper color, contain fit, native format and antialiasing are fixed by the
+renderer; any future configurable settings must also join the key. A successful
+open always starts a new generation, including when a file at the same path
+has changed. Failed replacement preserves the previous document and cache.
+Frames are immutable shared allocations; a cache hit returns the same buffer.
+Charge is actual byte stride times height, including padding. A valid frame
+larger than the cache budget is displayed uncached, up to the renderer's
+128 MiB single-frame limit. A zero cache budget is supported.
+
+`memory()` reports cache storage, displayed storage, their overlap and unique
+retained pixel bytes; it does not count a shared buffer twice. With cache
+budget B and single-frame limit S, cache pixels are at most B and a displayed
+frame outside the cache adds at most S. During rendering a new
+owned result and Splash raster each add at most S, so peak pixel storage is
+at most B + 3S (448 MiB at the default B=64 MiB and S=128 MiB). For full-HD
+1920x1080 native frames, S is actually 8,294,400 bytes, and RGB24 Splash storage
+is at most 6,220,800 bytes; conservatively counting a full cache and a separate
+old displayed frame, peak pixels are at most 89,918,464 bytes (about 85.8 MiB).
+When the old displayed frame belongs to the cache, subtract its storage from
+that peak. The controller does not yet own a filter buffer; a host's mutable
+filter copy adds its actual stride times height (another 8,294,400 bytes at
+full HD). Metadata, parsed PDF,
+Poppler decoder/font allocations and frame references retained by callers are
+additional; the controller cannot bound a caller that retains arbitrary old
+frames. Drop caller references when feed completes. A pending request contains
+only settings and document/completion references, with no pixel buffer.
+
+`pdf-frame-cache` injects a tiny budget and counts real renders for A/B/A,
+eviction, target resize and same-path document replacement. It also checks
+failed-open preservation, uncached/zero-budget output, retained immutable pixels,
+request limits and padded-stride accounting with a controlled renderer.
+
+Each controller has one lazily started worker and at most one replaceable
+pending request. Only the worker accesses a document's selected-page state
+and renderer. `requestLive()` validates and queues a cold page without waiting;
+a hit publishes the cached allocation immediately. `readyFrame()` only copies
+the last immutable ready reference under the state mutex. Rendering, staging a
+replacement document, releasing a retired document and joining the worker run
+outside that mutex. Feed therefore performs no PDF I/O or render wait.
+
+Every request captures generation and sequence. A completion publishes only
+if both still match, including after a newer cache hit or document replacement;
+stale frames are discarded rather than cached. Live misses and render errors
+preserve the last ready frame. `status()` distinguishes Closed, Idle, Rendering,
+Ready and Failed, with requested/ready pages, error, generation, sequence and
+running/pending flags. A newer cached page can be Ready while an older render
+is still running. Failed opens preserve the complete active request state.
+
+`selectExact()` waits on its own completion and must be called outside layer
+locks. It returns that request's exact frame or error; a newer request, reopen
+or close yields `Cancelled` instead of substituting the last ready page.
+`close()` cancels pending requests and exact waiters, invalidates the generation,
+clears frames, and joins outside the state mutex. Poppler has no render interrupt
+hook: close/destruction must wait for the single active renderer to return.
+Repeated close, reopen after close and normal owning destruction are supported;
+the host must finish outstanding member calls before destroying the controller.
+Successful reopen stages a separate document and can supersede an old render
+without waiting for it. The old request retains its document until it settles.
+At most one old rendering document and the current document remain owned;
+staging another replacement can temporarily add a third document. Parsed and
+decoder allocations have no pixel-budget bound. There is no prefetch.
+
+`pdf-page-worker` uses held fake renders to test pending-page replacement,
+continued feed, newer cache hits, generation fences, errors, exact-request
+cancellation, close during work and two separate owning destruction lifetimes.
+Every deliberate gate/operation wait has a deadline; renderer gates have a
+three-second safety timeout. Harness cleanup first releases every gate, then
+joins/closes and settles all owned operations even after assertion failure.
+Each case reports held/active/unsettled counts, gate timeouts and maximum
+concurrent renderer calls; successful cleanup requires 0/0/0/0 and at most one
+renderer. The outer CTest timeout is 45 seconds. The accompanying cache test
+continues to use real Poppler renders.
+
 The headless probe was tested with Poppler C++ 25.03.0 (Debian amd64 packages
 25.03.0-5+deb13u4), whose public `page_renderer` uses the Splash raster backend.
 It prints the runtime and header versions, verifies missing-file and invalid-page

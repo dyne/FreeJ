@@ -14,7 +14,7 @@ namespace freej {
 class PdfDocument {
 public:
     enum class Error { None, Missing, UnreadableOrMalformed, Locked, OutOfRange, NotOpen,
-                       InvalidTarget, RenderFailed, AllocationFailed };
+                       InvalidTarget, RenderFailed, AllocationFailed, Cancelled };
     struct PageInfo {
         int number = 0; // One-based, including at the public selection boundary.
         double cropX = 0, cropY = 0, cropWidth = 0, cropHeight = 0;
