@@ -22,6 +22,25 @@ for a soundtrack reaction with an explicit range in Hz.
 To carry the timing of a live cue into clip controls, see
 [Bake the cue into a saved edit](choreography.md#bake-the-cue-into-a-saved-edit).
 
+## Sync to the beat or pulse a control
+
+For “sync to the beat”, “on every beat”, “pulse this value”, or
+“pulse this parameter”, first identify the existing control the user is pointing
+at. Use the current project's layer, clip, title, effect, or script value and
+check its range and resting value. Choose the driver from the request and its
+context.
+
+- Use [beat analysis and parameter binding](automation.md#sync-a-parameter-to-the-beat)
+  for timing against music. Use a native reaction in saved edits and
+  [BeatSource in live shows](automation.md#follow-the-beat-in-a-live-show).
+- Use [cut suggestions](timeline.md#inspect-and-audition-a-decision)
+  with the `on-beat` intent to place a clip end near a beat.
+- Use [audio level or frequency bands](automation.md#choose-a-signal-and-check-the-response)
+  for requests to follow kick strength, bass energy, or loudness.
+- Use [timed parameter keys or the show's clock](layers.md#animate-a-parameter)
+  for a pulse without an audio cue. Start at the current value, rise or dip to
+  the requested accent, then return. Repeat when the cue calls for repetition.
+
 ## Sync a parameter to the beat
 
 For a runnable example, use the [recorded soundtrack sequence](layers.md#follow-a-recorded-soundtrack).
