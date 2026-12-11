@@ -28,13 +28,6 @@ static const int XRanges[NUM_BARS + 1] = {
   0, 1, 2, 3, 5, 7, 10, 14, 20, 28, 40, 54, 74, 101, 137, 187, 255
 };
 
-static int checked_length(int length)
-{
-  if (length <= 0)
-    throw std::invalid_argument("FFT length must be positive");
-  return length;
-}
-
 static float window_seconds(int length, unsigned int rate)
 {
   if (!rate)
@@ -42,55 +35,55 @@ static float window_seconds(int length, unsigned int rate)
   return length / static_cast<float>(rate);
 }
 
-FFT::FFT(int length) : m_FFTLength(checked_length(length)), m_In(length),
-#ifndef __FFTWFLOAT__
-  m_Spectrum(new fftw_complex[bins()]),
-  m_Plan(fftw_plan_dft_r2c_1d(length, m_In.data(), m_Spectrum.get(), FFTW_ESTIMATE))
-#else
-  m_Spectrum(new fftwf_complex[bins()]),
-  m_Plan(fftwf_plan_dft_r2c_1d(length, m_In.data(), m_Spectrum.get(), FFTW_ESTIMATE))
-#endif
-{
-  if (!m_Plan)
-    throw std::bad_alloc();
-}
+struct AudioCollector::BeatAnalysis {
+  BeatSnapshot state;
+  std::unique_ptr<BeatProcessor> processor;
+  std::array<BeatEvent, 64> events;
+  unsigned head = 0, count = 0, captureGeneration = 0;
+  uint64_t discardedFrames = 0;
+  bool live = false;
 
-FFT::~FFT()
-{
-#ifndef __FFTWFLOAT__
-  fftw_destroy_plan(m_Plan);
-#else
-  fftwf_destroy_plan(m_Plan);
-#endif
-}
+  void reset(bool isLive, unsigned generation, BeatStatus status) {
+    live = isLive;
+    captureGeneration = generation;
+    processor.reset();
+    ++state.generation;
+    state.status = status;
+    state.last.reset();
+    state.rate = 0;
+    state.frame = 0;
+    state.droppedEvents += count;
+    head = count = 0;
+  }
 
-void FFT::Impulse2Freq(float *imp, float *out)
-{
-  std::copy_n(imp, m_FFTLength, m_In.begin());
-#ifndef __FFTWFLOAT__
-  fftw_execute(m_Plan);
-#else
-  fftwf_execute(m_Plan);
-#endif
-  for (int i = 0; i < bins(); ++i)
-    out[i] = m_Spectrum[i][0];
-}
-
-void FFT::Impulse2Magnitude(float *imp, float *out)
-{
-  std::copy_n(imp, m_FFTLength, m_In.begin());
-#ifndef __FFTWFLOAT__
-  fftw_execute(m_Plan);
-#else
-  fftwf_execute(m_Plan);
-#endif
-  for (int i = 0; i < bins(); ++i)
-    out[i] = std::hypot(m_Spectrum[i][0], m_Spectrum[i][1]);
-}
+  void process(std::span<const float> pcm, uint64_t first, unsigned rate,
+               bool isLive, unsigned generation) {
+    if (live != isLive || captureGeneration != generation ||
+        (processor && (state.frame != first || state.rate != rate)))
+      reset(isLive, generation, BeatStatus::Warming);
+    if (!processor) {
+      state.status = BeatStatus::Warming;
+      if (!BeatProcessor::supportsRate(rate)) return;
+      processor = std::make_unique<BeatProcessor>(rate, first);
+    }
+    processor->process(pcm, [&](const BeatProcessor::Beat &beat) {
+      if (count == events.size()) {
+        head = (head + 1) % events.size();
+        --count;
+        ++state.droppedEvents;
+      }
+      events[(head + count++) % events.size()] = {beat, rate, state.generation, ++state.eventCount};
+    });
+    state.frame = first + pcm.size(); // exclusive input cursor
+    state.rate = rate;
+    state.last = processor->trackedBeat();
+    state.status = state.last ? BeatStatus::Tracking : BeatStatus::Warming;
+  }
+};
 
 AudioCollector::AudioCollector(int length, unsigned int rate, PipeWireClient *device, int)
   : samplerate(rate), buffersize(length), attached(device && device->IsAttached()), Device(device),
-    m_Session(attached ? device->Session() : 0),
+    m_SubmitRate(rate), m_Session(attached ? device->Session() : 0),
     m_BufferTime(window_seconds(length, rate)), m_FFT(length),
     m_Pending(length), m_Buffer(length), m_WorkSamples(length), m_AudioBuffer(length), m_FFTBuffer(m_FFT.bins())
 {
@@ -166,6 +159,9 @@ int AudioCollector::AddAnalysisInput()
 void AudioCollector::SubmitSamples(const float *samples, size_t count)
 {
   std::lock_guard<std::mutex> analysis(m_AnalysisMutex);
+  if (count && m_Beats && m_Beats->state.status != BeatStatus::Disabled)
+    m_Beats->process({samples, count}, m_SubmitFrame, m_SubmitRate, false, 0);
+  m_SubmitFrame += count;
   while (count) {
     const size_t n = std::min(count, m_Pending.size() - m_PendingSize);
     std::copy_n(samples, n, m_Pending.begin() + m_PendingSize);
@@ -189,10 +185,11 @@ void AudioCollector::analysis_loop()
 {
   while (m_Capture->wait() && !m_Stop.load()) {
     AudioCapture::Position position;
-    if (!m_Capture->read(m_WorkSamples.data(), position)) continue;
     Bands power;
     {
       std::lock_guard<std::mutex> analysis(m_AnalysisMutex);
+      consume_beat_capture();
+      if (!m_Capture->read(m_WorkSamples.data(), position)) continue;
       analyze(m_WorkSamples.data(), power);
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -201,6 +198,84 @@ void AudioCollector::analysis_loop()
     m_LatestPosition = position;
     m_LatestLive = true;
   }
+}
+
+bool AudioCollector::SetBeatTracking(bool enabled)
+{
+  if (enabled && IsConnected() && AddAnalysisInput() < 0) return false;
+  std::lock_guard<std::mutex> lock(m_AnalysisMutex);
+  if (bool(m_Capture->beat_ticket() & 1) == enabled) return true;
+  auto fresh = m_Beats ? nullptr : std::make_unique<BeatAnalysis>();
+  m_Capture->set_beats(enabled);
+  if (fresh) m_Beats = std::move(fresh);
+  const auto status = Device ? BeatStatus::Disconnected : BeatStatus::Warming;
+  m_Beats->reset(Device != nullptr, m_Capture->beat_queue().generation(),
+                 enabled ? status : BeatStatus::Disabled);
+  return true;
+}
+
+void AudioCollector::refresh_beat_connection()
+{
+  auto &b = *m_Beats;
+  auto &queue = m_Capture->beat_queue();
+  b.state.droppedInputFrames = queue.droppedFrames() + b.discardedFrames;
+  if (!b.live || b.state.status == BeatStatus::Disabled) return;
+  const unsigned generation = queue.generation();
+  const bool connected = Device && PipeWireClient::m_Attached.load() &&
+                         Device->Session() == m_Session && (generation & 1);
+  if (generation != b.captureGeneration || (!connected && b.state.status != BeatStatus::Disconnected))
+    b.reset(true, generation, connected ? BeatStatus::Warming : BeatStatus::Disconnected);
+}
+
+void AudioCollector::consume_beat_capture()
+{
+  if (!m_Beats) return;
+  const unsigned ticket = m_Capture->beat_ticket();
+  auto &queue = m_Capture->beat_queue();
+  for (unsigned i = 0; i < BeatCaptureQueue::capacity; ++i) {
+    const auto *block = queue.front();
+    if (!block) break;
+    if (block->ticket == ticket && block->generation == queue.generation() &&
+        Device && PipeWireClient::m_Attached.load() && Device->Session() == m_Session) {
+      try {
+        m_Beats->process({block->pcm.data(), block->count}, block->first, block->rate,
+                         true, block->generation);
+      } catch (const std::exception &failure) {
+        // Keep the legacy worker alive if analysis setup or conversion fails.
+        m_Capture->set_beats(false);
+        m_Beats->reset(true, queue.generation(), BeatStatus::Disabled);
+        queue.pop();
+        error("Stopping beat analysis: %s", failure.what());
+        return;
+      }
+    } else if (block->ticket == ticket) {
+      m_Beats->discardedFrames += block->count;
+    }
+    queue.pop();
+  }
+  refresh_beat_connection();
+}
+
+AudioCollector::BeatSnapshot AudioCollector::GetBeatState()
+{
+  std::lock_guard<std::mutex> lock(m_AnalysisMutex);
+  if (!m_Beats) return {};
+  refresh_beat_connection();
+  return m_Beats->state;
+}
+
+std::vector<AudioCollector::BeatEvent> AudioCollector::DrainBeatEvents()
+{
+  std::lock_guard<std::mutex> lock(m_AnalysisMutex);
+  std::vector<BeatEvent> result;
+  if (!m_Beats) return result;
+  refresh_beat_connection();
+  auto &b = *m_Beats;
+  result.reserve(b.count);
+  for (unsigned i = 0; i < b.count; ++i)
+    result.push_back(b.events[(b.head + i) % b.events.size()]);
+  b.head = b.count = 0;
+  return result;
 }
 
 void AudioCollector::analyze(float *samples, Bands &power)

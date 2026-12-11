@@ -42,7 +42,7 @@ add_library(libfreej ${engine_library_type}
     image_layer.cpp generator_layer.cpp geo_layer.cpp geo_path.cpp text_layer.cpp text_caption.cpp cairo_layer.cpp
     audio_layer.cpp tvfreq.c unicap_layer.cpp v4l2_layer.cpp
     xscreensaver_layer.cpp xgrab_layer.cpp opencv_cam_layer.cpp
-    audio_pipewire.cpp audio_collector.cpp convertvid.cpp
+    audio_pipewire.cpp audio_collector.cpp audio_fft.cpp beat_processor.cpp convertvid.cpp
     video_encoder.cpp ffmpeg_encoder.cpp theorautils.cpp oggtheora_encoder.cpp video_layer.cpp
     impl_video_encoders.cpp
     controller.cpp kbd_ctrl.cpp mouse_ctrl.cpp vimo_ctrl.cpp

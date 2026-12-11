@@ -4,6 +4,13 @@ target_link_libraries(btrack-contract PRIVATE freej_btrack)
 add_test(NAME btrack-contract COMMAND btrack-contract)
 set_tests_properties(btrack-contract PROPERTIES TIMEOUT 20)
 
+add_executable(beat-processor-test audio/beat-processor-test.cpp
+    ../src/beat_processor.cpp ../src/audio_fft.cpp)
+target_include_directories(beat-processor-test PRIVATE "${PROJECT_SOURCE_DIR}/src/include")
+target_link_libraries(beat-processor-test PRIVATE freej_btrack PkgConfig::SAMPLERATE Threads::Threads)
+add_test(NAME beat-processor-test COMMAND beat-processor-test)
+set_tests_properties(beat-processor-test PROPERTIES TIMEOUT 60)
+
 add_executable(native-profile-factory native-profile-factory.cpp)
 if(FREEJ_STRICT_STATIC)
     freej_link_static_profile(native-profile-factory)
@@ -454,9 +461,27 @@ endfunction()
 
 freej_audio_test(audio-output-contention-test audio-output-contention-test.cpp
     ../src/audio_pipewire.cpp ../src/ringbuffer.cpp)
-freej_audio_test(audio-collector-test audio-collector-test.cpp ../src/audio_collector.cpp)
+freej_audio_test(audio-collector-test audio-collector-test.cpp ../src/audio_collector.cpp ../src/audio_fft.cpp)
 freej_audio_test(audio-capture-test audio-capture-test.cpp
-    ../src/audio_pipewire.cpp ../src/audio_collector.cpp ../src/ringbuffer.cpp)
+    ../src/audio_pipewire.cpp ../src/audio_collector.cpp ../src/audio_fft.cpp ../src/ringbuffer.cpp)
+freej_audio_test(beat-capture-test beat-capture-test.cpp
+    ../src/audio_pipewire.cpp ../src/audio_collector.cpp ../src/audio_fft.cpp ../src/ringbuffer.cpp)
+foreach(target IN ITEMS audio-collector-test audio-capture-test beat-capture-test)
+    target_sources(${target} PRIVATE ../src/beat_processor.cpp)
+    target_link_libraries(${target} PRIVATE freej_btrack PkgConfig::SAMPLERATE)
+endforeach()
+set_tests_properties(beat-capture-test PROPERTIES TIMEOUT 45)
+
+if(NOT FREEJ_STRICT_STATIC)
+    add_executable(beat-live-driver audio/beat-live-driver.cpp)
+    target_link_libraries(beat-live-driver PRIVATE libfreej)
+    add_executable(beat-click-source show-replay/pulse.cpp)
+    target_link_libraries(beat-click-source PRIVATE PkgConfig::PIPEWIRE Threads::Threads)
+    add_test(NAME beat-live-pipewire COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/audio/beat-live.py" "${PIPEWIRE_PREFIX}/bin/pipewire"
+        "${PIPEWIRE_LIBDIR}" "$<TARGET_FILE:beat-click-source>" "$<TARGET_FILE:beat-live-driver>")
+    set_tests_properties(beat-live-pipewire PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 35)
+endif()
 
 if(FREEJ_FREI0R_BUNDLED)
     freej_engine_test(frei0r-host-test show-replay/frei0r-host-test.cpp)

@@ -72,8 +72,9 @@ def until(predicate, process):
 
 
 @contextmanager
-def pipewire_dummy(daemon, work, env, rate=48000, period=2048):
+def pipewire_dummy(daemon, work, env, rate=48000, period=2048, libdir=None):
     sdk = daemon.parent.parent
+    libdir = libdir or sdk / "lib"
     config = work / "dummy.conf"
     config.write_text(f"""
 context.properties = {{
@@ -105,9 +106,9 @@ context.objects = [
     # worktree and build-prefix lengths.
     with TemporaryDirectory(prefix="freej-pw-", dir="/tmp") as runtime:
         client_env = dict(env, PIPEWIRE_RUNTIME_DIR=runtime, PIPEWIRE_REMOTE="pipewire-0")
-        daemon_env = dict(client_env, LD_LIBRARY_PATH=str(sdk / "lib"),
-                          PIPEWIRE_MODULE_DIR=str(sdk / "lib/pipewire-0.3"),
-                          SPA_PLUGIN_DIR=str(sdk / "lib/spa-0.2"))
+        daemon_env = dict(client_env, LD_LIBRARY_PATH=str(libdir),
+                          PIPEWIRE_MODULE_DIR=str(libdir / "pipewire-0.3"),
+                          SPA_PLUGIN_DIR=str(libdir / "spa-0.2"))
         with owned([daemon, "-c", config], work, daemon_env, "pipewire") as process:
             until(lambda: (Path(runtime) / "pipewire-0").is_socket(), process)
             yield client_env

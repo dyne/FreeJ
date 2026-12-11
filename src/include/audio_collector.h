@@ -17,7 +17,8 @@
 #ifndef AUDIO_COLLECTOR
 #define AUDIO_COLLECTOR
 
-#include <fftw3.h>
+#include <audio_fft.h>
+#include <beat_processor.h>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -28,31 +29,6 @@ class PipeWireClient;
 
 static const int NUM_BARS = 16;
 
-class FFT {
-public:
-  explicit FFT(int length);
-  ~FFT();
-  FFT(const FFT &) = delete;
-  FFT &operator=(const FFT &) = delete;
-
-  int bins() const { return m_FFTLength / 2 + 1; }
-  void Impulse2Freq(float *imp, float *out);
-  // Full complex magnitude for offline consumers; legacy real output is unchanged.
-  void Impulse2Magnitude(float *imp, float *out);
-
-private:
-  const int m_FFTLength;
-#ifndef __FFTWFLOAT__
-  std::vector<double> m_In;
-  std::unique_ptr<fftw_complex[]> m_Spectrum;
-  fftw_plan m_Plan;
-#else
-  std::vector<float> m_In;
-  std::unique_ptr<fftwf_complex[]> m_Spectrum;
-  fftwf_plan m_Plan;
-#endif
-};
-
 class AudioCollector {
 public:
   AudioCollector(char *port, int BufferLength, unsigned int Samplerate, int FFTBuffers = 1);
@@ -60,8 +36,28 @@ public:
   ~AudioCollector();
 
   // Called by an analysis consumer outside the device callback. Only complete
-  // non-overlapping windows become visible to GetFFT and get_audio.
+  // non-overlapping windows become visible to GetFFT and get_audio. Submitted
+  // beats use a continuous frame cursor at the constructor's requested rate.
   void SubmitSamples(const float *samples, size_t count);
+  enum class BeatStatus { Disabled, Disconnected, Warming, Tracking };
+  struct BeatEvent {
+    BeatProcessor::Beat beat;
+    unsigned rate;
+    uint64_t generation, sequence;
+  };
+  struct BeatSnapshot {
+    BeatStatus status = BeatStatus::Disabled;
+    unsigned rate = 0;
+    uint64_t generation = 0, frame = 0, eventCount = 0;
+    // Lifetime counts. Events can be evicted by capacity or invalidated by a
+    // reset. Input loss counts known forward holes and discarded capture PCM.
+    uint64_t droppedEvents = 0, droppedInputFrames = 0;
+    std::optional<BeatProcessor::Beat> last;
+  };
+  // Control thread. An attached collector registers its input on first use.
+  bool SetBeatTracking(bool enabled);
+  BeatSnapshot GetBeatState();
+  std::vector<BeatEvent> DrainBeatEvents();
   float *GetFFT();
   float *GetAudioBuffer() { return m_AudioBuffer.data(); }
   float GetHarmonic(int h);
@@ -88,6 +84,12 @@ private:
   using Bands = std::array<float, NUM_BARS>;
   void analyze(float *samples, Bands &power);
   void analysis_loop();
+  struct BeatAnalysis;
+  std::unique_ptr<BeatAnalysis> m_Beats;
+  void refresh_beat_connection();
+  void consume_beat_capture();
+  const unsigned m_SubmitRate;
+  uint64_t m_SubmitFrame = 0;
   bool m_OwnsConnection = false;
   int m_InputPort = -1;
   unsigned m_Session = 0;
