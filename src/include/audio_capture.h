@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cerrno>
 #include <fcntl.h>
+#include <memory>
+#include <beat_capture_queue.h>
 #include <unistd.h>
 #include <stdexcept>
 #include <vector>
@@ -56,13 +58,37 @@ public:
     return n > 0;
   }
 
-  void write(const float *input, uint32_t frames, uint32_t first, uint32_t rate) {
-    if (active_ && (first != next_ || rate != rate_ || frames != period_))
-      gap();
+  // Serialized collector control/analysis side. Keep the queue alive across
+  // disable so an in-flight producer can finish safely. Tickets fence old data.
+  void set_beats(bool enabled) {
+    if (enabled && !beats_) beats_ = std::make_unique<BeatCaptureQueue>();
+    if (bool(beat_ticket() & 1) != enabled)
+      beat_ticket_.fetch_add(1, std::memory_order_release);
+  }
+  unsigned beat_ticket() const { return beat_ticket_.load(std::memory_order_acquire); }
+  BeatCaptureQueue &beat_queue() { return *beats_; }
+
+  void write(const float *input, uint32_t frames, uint64_t first, uint32_t rate) {
+    if (active_ && first <= UINT32_MAX) {
+      const auto forward = uint32_t(first) - uint32_t(next_);
+      if (forward <= INT32_MAX) first = next_ + forward;
+    }
+    const bool source_gap = active_ && (first != next_ || rate != rate_);
+    const uint64_t missing = source_gap && rate == rate_ && first > next_ ? first - next_ : 0;
+    if (source_gap || (active_ && frames != period_)) {
+      generation_.fetch_add(1, std::memory_order_release);
+      used_ = 0;
+    }
     active_ = true;
-    next_ = first + frames; // Frame time rolls over modulo 2^32.
+    next_ = first + frames;
     rate_ = rate;
     period_ = frames;
+    const unsigned ticket = beat_ticket();
+    if (ticket & 1) {
+      if (source_gap) beats_->gap(missing);
+      beats_->write(input, frames, first, rate, ticket);
+      wake();
+    }
     for (size_t offset = 0; offset < frames;) {
       auto &slot = slots_[back_];
       if (!used_) {
@@ -88,6 +114,7 @@ public:
   // after the device has stopped the producer.
   void gap() {
     if (active_) generation_.fetch_add(1, std::memory_order_release);
+    if (beat_ticket() & 1) beats_->gap();
     active_ = false;
     used_ = 0;
   }
@@ -113,7 +140,10 @@ private:
   std::atomic<unsigned> middle_{1}, generation_{0};
   size_t used_ = 0;
   bool active_ = false;
-  uint32_t next_ = 0, rate_ = 0, period_ = 0;
+  uint64_t next_ = 0;
+  uint32_t rate_ = 0, period_ = 0;
+  std::unique_ptr<BeatCaptureQueue> beats_;
+  std::atomic<unsigned> beat_ticket_{0};
 };
 
 #endif

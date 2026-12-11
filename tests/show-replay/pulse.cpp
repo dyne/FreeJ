@@ -10,7 +10,7 @@
 
 struct Source {
     void *port = nullptr;
-    bool tone = false, sparse = false;
+    bool tone = false, sparse = false, beat = false;
     unsigned period_index = 0, rate = 48000, period = 2048;
 };
 
@@ -23,7 +23,13 @@ static void send_pulse(void *data, spa_io_position *position)
         return;
     if (position->clock.rate.denom != source.rate * position->clock.rate.num || frames != source.period)
         std::abort();
-    if (source.tone) {
+    if (source.beat) {
+        const float pulse[] = {1.f, -0.75f, 0.5f, -0.25f};
+        for (unsigned i = 0; i < frames; ++i) {
+            const auto phase = (position->clock.position + i) % (source.rate / 2);
+            samples[i] = phase < 4 ? pulse[phase] : 0.f;
+        }
+    } else if (source.tone) {
         for (unsigned i = 0; i < frames; ++i)
             samples[i] = 0.25 + 0.25 * std::cos(2 * std::acos(-1.) * 3 * i / 256);
     } else {
@@ -37,9 +43,10 @@ int main(int argc, char **argv)
     Source source;
     source.sparse = argc == 2 && std::strcmp(argv[1], "--sparse") == 0;
     source.tone = argc == 4 && std::strcmp(argv[1], "--equalizer") == 0;
-    if (argc != 1 && !source.sparse && !source.tone)
+    source.beat = argc == 4 && std::strcmp(argv[1], "--beat") == 0;
+    if (argc != 1 && !source.sparse && !source.tone && !source.beat)
         return 1;
-    if (source.tone) {
+    if (source.tone || source.beat) {
         source.rate = std::strtoul(argv[2], nullptr, 10);
         source.period = std::strtoul(argv[3], nullptr, 10);
     }

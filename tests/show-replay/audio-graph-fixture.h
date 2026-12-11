@@ -8,6 +8,7 @@
 struct AudioGraphFixture {
   struct Port {
     std::array<float, 256> pcm{};
+    float *externalPcm = nullptr;
     std::atomic<bool> *linked = nullptr;
   };
   static std::array<Port, 4> ports;
@@ -79,7 +80,7 @@ struct PipeWireClient::Graph : AudioGraphFixture {
   static float *buffer(void *port, unsigned) {
     auto *slot = static_cast<Port *>(port);
     if (reading) reading(slot);
-    return slot->pcm.data();
+    return slot->externalPcm ? slot->externalPcm : slot->pcm.data();
   }
   void connect(AudioPort &port, bool, const std::string &peer) {
     if (connecting) connecting();

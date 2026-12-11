@@ -570,7 +570,7 @@ void PipeWireClient::Process(void *self, spa_io_position *position)
     return;
   const unsigned nframes = position->clock.duration;
   const unsigned rate = position->clock.rate.denom / position->clock.rate.num;
-  const auto frame = static_cast<uint32_t>(position->clock.position);
+  const auto frame = position->clock.position;
   m_SampleRate.store(rate, std::memory_order_relaxed);
   m_BufferSize.store(nframes, std::memory_order_relaxed);
   auto &client = *static_cast<PipeWireClient *>(self);
