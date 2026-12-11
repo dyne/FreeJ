@@ -17,9 +17,20 @@ mkdir -p -- "$store" "$prefix/bin" "$skills"
 runtime=$store/current
 
 work=$(mktemp -d "$store/.install.XXXXXXXX")
+skill_work=
 cleanup() {
+    # A staged skill still present means the new runtime was not fully published.
+    if [[ -n $skill_work && -d $skill_work/new && ! -e $work/freej ]]; then
+        mv -T -- "$runtime" "$work/freej" || return 1
+    fi
     if [[ ( -e $work/previous || -L $work/previous ) && ! -e $runtime && ! -L $runtime ]]; then
         mv -T -- "$work/previous" "$runtime" || return 1
+    fi
+    if [[ -n $skill_work ]]; then
+        if [[ ( -e $skill_work/previous || -L $skill_work/previous ) && ! -e $skill_path && ! -L $skill_path ]]; then
+            mv -T -- "$skill_work/previous" "$skill_path" || return 1
+        fi
+        rm -r -- "$skill_work" || return 1
     fi
     rm -r -- "$work"
 }
@@ -55,32 +66,58 @@ if [[ ! -f freej/$skill/SKILL.md ]]; then
         die "Release $version predates the skill. Run install.sh from the FreeJ checkout."
     fi
 fi
-skill_link=$skills/${skill##*/}
+skill_path=$skills/${skill##*/}
 retired_skill=$legacy_skill
 if [[ $skill == "$legacy_skill" ]]; then
     retired_skill=.agents/skills/freej
 elif [[ -e freej/$legacy_skill || -L freej/$legacy_skill ]]; then
     mv -T -- "freej/$legacy_skill" "$work/legacy-skill"
 fi
-retired_link=$skills/${retired_skill##*/}
+retired_path=$skills/${retired_skill##*/}
+
+matches_installed_skill() {
+    local path=$1 packaged=$2
+    if [[ -L $path ]]; then
+        [[ $(readlink -- "$path") == "$packaged" ]]
+    else
+        [[ -d $path && -f $packaged/SKILL.md ]] &&
+            diff -qr --no-dereference -- "$packaged" "$path" >/dev/null
+    fi
+}
+
+# Stage the copy on the skill directory's filesystem for publication by rename.
+skill_work=$(mktemp -d "$skills/.freej-install.XXXXXXXX")
+cp -a -- "freej/$skill/." "$skill_work/new"
 
 # Serialize publication after the complete replacement is ready on the same filesystem.
 exec 9<"$store"
 flock -x 9
-for link in "$prefix/bin/freej" "$skill_link"; do
-    [[ ! -e $link || -L $link ]] || die "Move the existing $link aside before installing."
-done
+if [[ -e $prefix/bin/freej && ! -L $prefix/bin/freej ]]; then
+    die "Move the existing $prefix/bin/freej aside before installing."
+fi
 if [[ -e $runtime && ! -L $runtime && ! -f $runtime/VERSION ]]; then
     die "Move the existing $runtime aside before installing."
 fi
+if [[ -e $skill_path || -L $skill_path ]]; then
+    matches_installed_skill "$skill_path" "$runtime/$skill" ||
+        die "Move the existing $skill_path aside before installing."
+fi
+remove_retired=false
+if matches_installed_skill "$retired_path" "$runtime/$retired_skill"; then
+    remove_retired=true
+fi
+
 ln -sfnT -- "$runtime/bin/freej" "$prefix/bin/freej"
-ln -sfnT -- "$runtime/$skill" "$skill_link"
+if [[ -e $skill_path || -L $skill_path ]]; then
+    mv -T -- "$skill_path" "$skill_work/previous"
+fi
 if [[ -e $runtime || -L $runtime ]]; then
     mv -T -- "$runtime" "$work/previous"
 fi
 mv -T -- freej "$runtime"
-if [[ -L $retired_link && $(readlink -- "$retired_link") == "$runtime/$retired_skill" ]]; then
-    rm -- "$retired_link"
+mv -T -- "$skill_work/new" "$skill_path"
+if [[ $remove_retired == true ]]; then
+    rm -r -- "$retired_path"
 fi
 
 # Remove complete release directories left by the former versioned installer.
@@ -93,4 +130,4 @@ for prior in "$store"/[0-9]*; do
         rm -r -- "$prior"
     fi
 done
-printf 'Installed FreeJ %s at %s\nExecutable: %s\nSkill: %s\n' "$version" "$runtime" "$prefix/bin/freej" "$skill_link"
+printf 'Installed FreeJ %s at %s\nExecutable: %s\nSkill: %s\n' "$version" "$runtime" "$prefix/bin/freej" "$skill_path"
