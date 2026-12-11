@@ -54,6 +54,45 @@ std::vector<std::string> dependencies(const Project &p,const std::string &name) 
 }
 }
 
+// Identify only the inputs and routing that can reach this tap. Input order is
+// significant for floating-point sums. The PCM fingerprint also checks the
+// actual decoder and mixer output before a persisted beat index can be reused.
+Json tap_dependencies(const Project &p,const std::string &name) {
+  Json::Object nodes;
+  std::function<void(const std::string &)> visit=[&](const std::string &tap) {
+    if (nodes.contains(tap)) return;
+    Json::Array inputs;
+    for (const auto &dep:dependencies(p,tap)) {
+      inputs.emplace_back(dep);
+      visit(dep);
+    }
+    Json::Object node{{"inputs",std::move(inputs)}};
+    if (tap=="master") node["gain"]=p.master_gain;
+    else if (tap.starts_with("source:")) {
+      const auto &clip=*std::find_if(p.clips.begin(),p.clips.end(),[&](const auto &c){return c.id==tap.substr(7);});
+      node["source"]=clip.source.digest;
+      node["stream"]=clip.stream;
+      node["in"]=clip.begin.json(); node["out"]=clip.end.json();
+      node["at"]=clip.at.json(); node["delay"]=track(p,clip.track).delay.json();
+    } else if (tap.starts_with("pre:")) {
+      const auto &t=track(p,tap.substr(4));
+      node["limiter"]=t.limiter; node["input_gain"]=t.input_gain;
+      Json::Array fades;
+      for (const auto &clip:p.clips) if (clip.track==t.id)
+        fades.emplace_back(Json::Array{clip.fade_in.json(),clip.fade_out.json()});
+      node["fades"]=std::move(fades);
+    } else {
+      const auto &t=track(p,tap.substr(5));
+      node["gain"]=t.gain; node["mute"]=t.mute; node["sidechain"]=t.sidechain;
+      node["threshold"]=t.threshold; node["reduction"]=t.reduction;
+      node["attack"]=t.attack.json(); node["release"]=t.release.json();
+    }
+    nodes.emplace(tap,std::move(node));
+  };
+  visit(name);
+  return nodes;
+}
+
 void load_mix(Project &p) {
   const auto &audio=p.document.at("audio");
   if(audio.has("master_gain")) p.master_gain=number(audio.at("master_gain"),"/audio/master_gain",0,16);

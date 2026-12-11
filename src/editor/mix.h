@@ -4,6 +4,7 @@
 #include "limiter.h"
 namespace freej_edit {
 void load_mix(Project &project);
+Json tap_dependencies(const Project &project,const std::string &name);
 Json mix_report(const Project &project);
 // Context-local offline PCM cache. Every tap uses the same global output grid.
 class AudioMix {

@@ -18,8 +18,9 @@ struct AudioTrack {
   bool mute=false, limiter=false;
   Rational delay, attack, release;
 };
+class BeatControl;
 struct AutomationKey { Rational at; Json value; };
-struct Automation { Json value; std::string interpolation; std::vector<AutomationKey> keys; };
+struct Automation { Json value; std::string interpolation; std::vector<AutomationKey> keys; std::shared_ptr<const BeatControl> beat; };
 struct Effect {
   std::string id,plugin;
   std::string clock="project";
@@ -161,6 +162,7 @@ struct Project {
   std::vector<AudioTrack> audio_tracks;
   double master_gain=1;
   Json::Array reactions;
+  std::map<std::string,std::shared_ptr<const BeatControl>> beat_reactions;
   Json document;
   MediaInfo source;
   std::vector<FrameStamp> frames;

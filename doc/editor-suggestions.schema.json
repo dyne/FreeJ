@@ -16,7 +16,7 @@
     "handles": {"type": "object", "additionalProperties": false, "required": ["before", "after"],
       "properties": {"before": {"$ref": "#/$defs/time"}, "after": {"$ref": "#/$defs/time"}}},
     "boundary_settings": {"$ref": "editor-boundaries.schema.json"},
-    "music_analysis": {"$ref": "editor-analysis.schema.json"}
+    "music_analysis": {"$ref": "editor-analysis.schema.json#/$defs/features"}
   },
   "$defs": {"time": {"type": "object", "additionalProperties": false, "required": ["num", "den"],
     "properties": {"num": {"type": "integer", "minimum": 0}, "den": {"type": "integer", "minimum": 1}}}},

@@ -9,12 +9,19 @@
     "target": {"type": "object", "additionalProperties": false, "required": ["kind","id","parameter"],
       "properties": {"kind": {"enum": ["clip","title","effect"]}, "id": {"type": "string", "minLength": 1},
         "parameter": {"type": "string", "minLength": 1}}},
-    "feature": {"type": "string", "pattern": "^(rms|peak|onset_strength|band:.+)$"},
+    "feature": {"type": "string", "pattern": "^(rms|peak|onset_strength|band:.+|beat_pulse|beat_phase|beat_bpm)$"},
     "analysis": {"$ref": "editor-analysis.schema.json"},
+    "pulse_duration": {"$ref": "editor-control.schema.json#/$defs/time"},
     "gain": {"type": "number", "minimum": -1000000, "maximum": 1000000},
     "bias": {"type": "number"}, "min": {"type": "number"}, "max": {"type": "number"},
     "attack": {"$ref": "editor-control.schema.json#/$defs/time"},
     "release": {"$ref": "editor-control.schema.json#/$defs/time"}
   },
+  "allOf": [
+    {"if": {"properties": {"feature": {"enum": ["beat_pulse","beat_phase","beat_bpm"]}}},
+     "then": {"properties": {"analysis": {"$ref": "editor-analysis.schema.json#/$defs/beat_index"}}},
+     "else": {"properties": {"analysis": {"$ref": "editor-analysis.schema.json#/$defs/features"}}}},
+    {"if": {"required": ["pulse_duration"]}, "then": {"properties": {"feature": {"const": "beat_pulse"}}}}
+  ],
   "$comment": "CLI checks global ID uniqueness, known taps/bands/targets, min <= max within target domain and bias within domain. Permitted targets: video clip opacity/x/y/scale, title scale multiplier, installed numeric effect parameter IDs. Duplicate targets and targets with explicit automation are rejected."
 }
