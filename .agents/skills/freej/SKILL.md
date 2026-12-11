@@ -1,10 +1,6 @@
 ---
 name: freej
-description: >-
-  Use whenever FreeJ is mentioned, including live mixing, VJ shows, scripting,
-  beat sync, drawing, captions, subtitles, effects, capture, streaming, editing, and rendering.
-  Also use for FreeJ requests to sync to the beat, cut on the beat, pulse this value,
-  or pulse this parameter.
+description: Use whenever FreeJ is mentioned for live video mixing, effects, captions and subtitles, footage editing, file rendering, sync to the beat, cut on the beat, pulse this value, or pulse this parameter.
 ---
 
 # FreeJ
@@ -13,6 +9,7 @@ Locate the user's executable, such as `bin/freej` in an extracted release.
 Run `freej -h` for live options and `freej edit --help` for saved-edit commands.
 Use `freej edit capabilities` for that build’s effects, controls, and delivery
 presets. The generated frei0r index and reference live beside this skill.
+For “sync to the beat”, “pulse this value”, or “pulse this parameter”, [choose a signal and bind the control](references/automation.md#sync-to-the-beat-or-pulse-a-control).
 Use the [FreeJ guide](guide/editing-guide.md) to choose a live show or saved sequence.
 
 When a user asks for a cue, score, timeline, or scenes assembled in YAML, deliver a
@@ -22,25 +19,6 @@ provide explicitly requested live interaction. Do not introduce a private score
 schema, sidecar manifest, wrapper player, or script that must interpret the YAML.
 If native FreeJ cannot represent a requested behavior, identify the exact missing
 capability and ask before changing the delivery format.
-
-## Sync to the beat or pulse a control
-
-For “sync to the beat”, “on every beat”, “pulse this value”, or
-“pulse this parameter”, first identify the existing control the user is pointing
-at. Use the current project's layer, clip, title, effect, or script value and
-check its range and resting value. Choose the driver from the request and its
-context.
-
-- Use [beat analysis and parameter binding](references/automation.md#sync-a-parameter-to-the-beat)
-  for timing against music. Use a native reaction in saved edits and
-  [BeatSource in live shows](references/automation.md#follow-the-beat-in-a-live-show).
-- Use [cut suggestions](references/timeline.md#inspect-and-audition-a-decision)
-  with the `on-beat` intent to place a clip end near a beat.
-- Use [audio level or frequency bands](references/automation.md#choose-a-signal-and-check-the-response)
-  for requests to follow kick strength, bass energy, or loudness.
-- Use [timed parameter keys or the show's clock](references/layers.md#animate-a-parameter)
-  for a pulse without an audio cue. Start at the current value, rise or dip to
-  the requested accent, then return. Repeat when the cue calls for repetition.
 
 ## Render a video
 
