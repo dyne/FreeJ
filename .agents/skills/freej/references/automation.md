@@ -22,6 +22,87 @@ for a soundtrack reaction with an explicit range in Hz.
 To carry the timing of a live cue into clip controls, see
 [Bake the cue into a saved edit](choreography.md#bake-the-cue-into-a-saved-edit).
 
+## Sync a parameter to the beat
+
+For a runnable example, use the [recorded soundtrack sequence](layers.md#follow-a-recorded-soundtrack).
+
+Read the current project or show to resolve the requested control. For a saved
+effect, find the installed plugin and supported numeric parameter in
+`freej edit capabilities --json`, then address the effect **occurrence ID** in
+the project. Native reactions also support clip opacity, x, y and scale, and
+title scale. Keep the existing resting value and the target's domain. A saved
+target accepts one reaction and rejects explicit keys on the same control.
+If it already has a driver, preserve its behavior when choosing how to combine
+the requested pulse with it.
+
+Check `freej edit schema analysis` for `btrack-v1` and
+`freej edit schema react` for the beat features of the actual binary. Use the
+intended soundtrack tap, such as `pre:music` for a track named `music` before
+track gain, mute, or ducking. To check acquisition and beat times, save
+`{"detector":"btrack-v1"}` in a settings file and run
+`freej edit analyze PROJECT --tap pre:music --settings beat-settings.json --json`.
+Use the same tap and detector in the reaction. If the build lacks beat tracking,
+report that capability gap before choosing an alternative signal.
+
+Use `beat_pulse` for an accent at each confirmed beat, `beat_phase` for a sweep
+between beats, and `beat_bpm` for controls driven by the tempo estimate. Hold the
+resting value until the tracker acquires a beat. For cues on the first beat of
+each bar, use authored bar markers.
+
+For an existing Brightness occurrence named `grade` with `p1` resting at 0.5,
+add a reaction like this to the project's `audio_reactions` list.
+
+```yaml
+audio_reactions:
+  - id: beat-grade
+    target:
+      kind: effect
+      id: grade
+      parameter: p1
+    tap: pre:music
+    feature: beat_pulse
+    analysis:
+      detector: btrack-v1
+    pulse_duration:
+      num: 1
+      den: 8
+    bias: 0.5
+    gain: 0.25
+    min: 0.5
+    max: 0.75
+    attack:
+      num: 0
+      den: 1
+    release:
+      num: 1
+      den: 8
+```
+
+The mapping clamps `bias + gain × feature` to the chosen bounds. Short pulses
+can fall between output frames, so choose a duration that the picture cadence
+will sample. Validate the edit and compare `freej edit explain PROJECT --frame N`
+at a resting frame and a beat frame. Check `audio_reactions[].point.raw` and
+`audio_reactions[].point.value` for the signal and the value applied to the
+target. Use `swatch` or playback to verify the visual response.
+
+## Follow the beat in a live show
+
+See the [file and PipeWire examples](scripting.md#script-beat-timing).
+
+Check that `BeatSource` is available. Use `new BeatSource(audioJack)` for a
+PipeWire source or `new BeatSource(path, stream)` for a local file with a
+zero-based stream index. Use `source.onBeat(fn)` to start an accent and
+`source.getBeatState().phase` for motion between beats. For file-driven
+callbacks, advance the source with the actual show playhead in decoded file
+time using `source.advanceTo(time)`. Hold the resting value while phase is
+`null`.
+
+Apply the pulse to the existing script value or parameter and return it to its
+resting value on the show's clock. Use the live descriptor from
+`Picture.catalog()` to find the parameter ID, or use the existing layer or
+filter setter. When calling `node.set(parameters)`, include the other controls
+you want to retain. Unsubscribe when the cue ends.
+
 ## Title and soundtrack recipe
 
 Start with the [three-second interview project](timeline.md#start-a-sequence-from-a-probed-asset).
@@ -67,6 +148,10 @@ Frame 24 is the final titled frame and frame 25 is the first without it.
 Check the title boundary and watch the grade respond during playback.
 
 ## Choose a signal and check the response
+
+For “on the beat”, use [beat analysis and parameter binding](#sync-a-parameter-to-the-beat).
+For “pulse with kick strength” or “follow the bass”, use the level, attack, or
+band workflow below.
 
 1. Run `freej edit analyze rough.json --tap pre:audio --cache fft-cache > analysis.yaml`. Inspect the distribution of the chosen band and the timing of attacks. Use pre:music to follow a separate music track before ducking or master for the audible mix. Band names follow the analysis settings. The default bass band spans 20–250 Hz.
 2. Select rms for sustained level, peak for excursions, onset_strength for attacks or band:NAME for spectral energy. Define custom bands with name, low_hz and high_hz in the analysis settings; use the same settings in the reaction. A larger FFT window improves frequency resolution and can anticipate changes by half a window. Hop controls temporal spacing. Increase hop or shorten the analyzed interval if the analyzer reports a size limit.
