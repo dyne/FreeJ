@@ -15,8 +15,8 @@ Getting started
 
 On Linux amd64, extract the static release and run ./freej/bin/freej -v.
 From a checkout, ./install.sh verifies the latest release and installs it
-in ~/.local/share/freej/current. It links the CLI into ~/.local/bin and the
-FreeJ skill into ~/.agents/skills/freej. Include ~/.local/bin on PATH.
+in ~/.local/share/freej/current. It links the CLI into ~/.local/bin and copies
+the FreeJ skill into ~/.agents/skills/freej. Include ~/.local/bin on PATH.
 
 Run a live JavaScript show with freej -j show.js. For post-production,
 freej edit --help lists the commands supported by your installed binary.

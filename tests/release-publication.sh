@@ -153,15 +153,31 @@ chmod +x bin/curl
 test_home="$work/home with spaces"
 store="$test_home/.local/share/freej"
 runtime=$store/current
+installed_skill=$test_home/.agents/skills/freej
 install_fixture() { env HOME="$test_home" "$scripts/../../install.sh"; }
 check_install() {
     [[ -d $runtime && ! -L $runtime ]]
+    [[ -d $installed_skill && ! -L $installed_skill ]]
     diff -r extracted/freej "$runtime"
     "$test_home/.local/bin/freej" -v
-    diff -r extracted/freej/.agents/skills/freej "$test_home/.agents/skills/freej"
+    diff -r extracted/freej/.agents/skills/freej "$installed_skill"
 }
 install_fixture
 check_install
+
+# Preserve local edits to a copied skill.
+touch "$installed_skill/local-notes.md"
+if install_fixture; then exit 1; fi
+test -f "$installed_skill/local-notes.md"
+test ! -e "$runtime/.agents/skills/freej/local-notes.md"
+rm "$installed_skill/local-notes.md"
+
+# Migrate the skill link installed by earlier versions.
+mv "$installed_skill" "$work/first-skill"
+ln -s -- "$runtime/.agents/skills/freej" "$installed_skill"
+install_fixture
+check_install
+
 legacy_name=freej-edit
 legacy_link=$test_home/.agents/skills/$legacy_name
 ln -s -- "$runtime/.agents/skills/$legacy_name" "$legacy_link"
@@ -187,8 +203,25 @@ mkdir "$store/4.5.6"
 cp "$archive" original.tar.gz
 echo 2.0.2 > extracted/freej/VERSION
 sed -i 's/2.0.1/2.0.2/' extracted/freej/bin/freej
+printf '\nUpdated skill fixture.\n' >> extracted/freej/.agents/skills/freej/SKILL.md
 tar -C extracted -czf "$archive" freej
 (cd packages && sha256sum freej-linux-amd64-static.tar.gz > SHA256SUMS)
+
+# A failed skill publication restores both previous installations.
+cat > bin/mv <<'STUB'
+#!/usr/bin/env bash
+set -eu
+if [[ ${FAIL_SKILL_MOVE:-0} == 1 && ${!#} == "$HOME/.agents/skills/freej" && ${*: -2:1} == */new ]]; then
+    exit 1
+fi
+exec /usr/bin/mv "$@"
+STUB
+chmod +x bin/mv
+if FAIL_SKILL_MOVE=1 install_fixture; then exit 1; fi
+test "$(cat "$runtime/VERSION")" = 2.0.1
+diff -r "$work/first-skill" "$installed_skill"
+rm bin/mv
+
 install_fixture
 check_install
 [[ ! -e $store/2.0.0 && ! -e $store/2.0.1 && ! -e $store/2.0.2 && -d $store/4.5.6 ]]
@@ -214,10 +247,12 @@ tar -C legacy-fixture/tree -czf "legacy-fixture/$archive" freej
 cp "$repo/install.sh" legacy-fixture/bootstrap/install.sh
 env FIXTURE="$work/legacy-fixture" HOME="$work/legacy-home" legacy-fixture/bootstrap/install.sh
 test -f "$work/legacy-home/.agents/skills/$legacy_name/SKILL.md"
+test ! -L "$work/legacy-home/.agents/skills/$legacy_name"
 env FIXTURE="$work/legacy-fixture" HOME="$work/legacy-home" "$repo/install.sh"
 test -f "$work/legacy-home/.agents/skills/freej/guide/editing-guide.md"
 test -f "$work/legacy-home/.agents/skills/freej/guide/scripting-picture.md"
-test ! -L "$work/legacy-home/.agents/skills/$legacy_name"
+test ! -L "$work/legacy-home/.agents/skills/freej"
+test ! -e "$work/legacy-home/.agents/skills/$legacy_name"
 test ! -e "$work/legacy-home/.local/share/freej/current/.agents/skills/$legacy_name"
 
 cat > bin/gh <<'STUB'

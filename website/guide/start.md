@@ -6,7 +6,7 @@ Run this command in a terminal to install the latest static musl release for you
 
 <!--@include: ../.vitepress/theme/InstallCommand.md-->
 
-The installer verifies the release archive against its published SHA-256 checksum. It installs the runtime and examples in `~/.local/share/freej/current`, links the CLI to `~/.local/bin/freej`, and installs the FreeJ skill at `~/.agents/skills/freej`. Running the command again replaces the installed runtime with the latest release. [Read the installer](https://github.com/dyne/freej/blob/master/install.sh)
+The installer verifies the release archive against its published SHA-256 checksum. It installs the runtime and examples in `~/.local/share/freej/current`, links the CLI to `~/.local/bin/freej`, and copies the FreeJ skill into `~/.agents/skills/freej`. Running the command again updates the runtime and skill. If you have edited the installed skill, move it aside before updating. [Read the installer](https://github.com/dyne/freej/blob/master/install.sh)
 
 Check the installed version:
 
