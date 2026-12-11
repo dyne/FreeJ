@@ -1,0 +1,12 @@
+SPDX-License-Identifier: CC0-1.0
+
+The original artwork in two-pages.pdf and its generator generate-fixtures.py
+are dedicated to the public domain under CC0 1.0 Universal.
+
+To the extent possible under law, the FreeJ contributors have waived all
+copyright and related or neighboring rights to these files. They contain no
+third-party artwork, fonts or external assets. They may be copied, modified
+and redistributed, including for commercial purposes, without permission.
+
+CC0 1.0 Universal legal code:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
