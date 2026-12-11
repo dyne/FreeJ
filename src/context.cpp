@@ -57,6 +57,9 @@
 #include "engine/frame_step.h"
 #include "engine/frame_storage.h"
 #include "media/movie_registration.h"
+#ifdef WITH_PDF
+#include <pdf_layer.h>
+#endif
 #ifdef WITH_LUNASVG
 #include "lunasvg_layer.h"
 #endif
@@ -78,6 +81,10 @@ static void init_factory() {
     freej_media::register_movie_layer();
     Factory<Layer>::set_default_classtype("GeneratorLayer","ff_f0r");
     Factory<Layer>::set_default_classtype("ImageLayer","sdl");
+#ifdef WITH_PDF
+    register_pdf_layer();
+    Factory<Layer>::set_default_classtype("PDFLayer", "poppler");
+#endif
 #ifdef WITH_LUNASVG
     register_lunasvg_layer();
     Factory<Layer>::set_default_classtype("SVGLayer", "lunasvg");
@@ -759,6 +766,16 @@ Layer *Context::open(char *file, int w, int h) {
   }
 
   const char *extension = strrchr(file, '.');
+  if (extension && strcasecmp(extension, ".pdf") == 0) {
+#ifdef WITH_PDF
+    use_viewport_size();
+    return open_layer(std::unique_ptr<Layer>(Factory<Layer>::new_instance("PDFLayer")),
+                      w, h, 32);
+#else
+    error("PDF layer support not compiled");
+    return nullptr;
+#endif
+  }
   if (extension && strcasecmp(extension, ".txt") == 0) {
 #ifdef WITH_TEXTLAYER
     return open_layer(std::make_unique<TextLayer>());

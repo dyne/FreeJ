@@ -54,6 +54,9 @@
 #include <impl_layers.h>
 #include <linklist.h>
 
+#ifdef WITH_PDF
+#include "pdf_layer_js.h"
+#endif
 #ifdef WITH_LUNASVG
 #include "lunasvg_layer_js.h"
 #endif
@@ -231,6 +234,10 @@ bool JsExecutionContext::init_class() {
     nullptr);
   object_proto = layer_object; // following registrations inherit from parent class Layer
 
+#ifdef WITH_PDF
+  if (!register_pdf_layer_js(cx, obj, object_proto))
+    return false;
+#endif
 #ifdef WITH_LUNASVG
   svg_node_prototype_.init(cx);
   svg_text_prototype_.init(cx);

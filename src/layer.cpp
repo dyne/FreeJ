@@ -153,7 +153,12 @@ void Layer::thread_setup() {
 }
 
 void Layer::thread_loop() {
-  void *source = feed();
+  publish_frame(feed());
+  fps.calc();
+  fps.delay();
+}
+
+void Layer::publish_frame(void *source) {
   freej_engine::FrameLayout layout{};
   {
     std::lock_guard<Layer> lock(*this);
@@ -171,8 +176,6 @@ void Layer::thread_loop() {
     buffer = frame ? frame->pixels.data() : nullptr;
     frames_->publish(std::move(frame));
   }
-  fps.calc();
-  fps.delay();
 }
 
 void Layer::clear_frame() {

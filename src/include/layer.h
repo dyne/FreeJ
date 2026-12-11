@@ -234,6 +234,9 @@ class Layer: public Entry, public JSyncThread {
   bool is_native_sdl_surface;
   void *priv_data; // pointer to private data eventually associated to this layer
   void clear_frame(); ///< release the published generation after quiescing the producer
+  // The producer must be quiescent or calling from its own thread. Copies the
+  // filtered input into the ordinary immutable published generation.
+  void publish_frame(void *source);
 
  private:
 

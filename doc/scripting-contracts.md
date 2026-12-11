@@ -140,6 +140,30 @@ The installed documentation includes the complete API in
 `skills/freej/references/svg.md` alongside this file. It covers IDs, anonymous
 elements, transforms, paint, bounds, and picking.
 
+### Native PDF slides
+
+Builds advertising the optional `pdf` capability provide `new PDFLayer(width,
+height)` for local read-only decks. `open(path)` returns true after page 1 has
+been rendered and published; `close()` joins its workers and clears the deck.
+The layer inherits the ordinary attach, start, stop, placement, opacity and
+filter APIs. A failed open preserves the previous document and reports a script
+error identifying a missing, malformed or password-required file.
+
+`pageCount` and `readyPage` are read-only. Assign a one-based integer to `page`
+for a live request: `page` reports the latest request while `readyPage` reports
+the latest rendered source page. A cold request leaves the previous frame
+available; the running producer publishes ready pixels on its next feed.
+Call `setPageSync(n)` for deterministic frame callbacks or export: it returns
+true after publishing exactly that selected filtered frame through the ordinary
+layer frame store, including when the producer is stopped. Fractional,
+nonfinite, non-number and out-of-range values raise script errors.
+
+PDF rendering belongs to the native compatibility profile when enabled. The
+PDF-off build and separate browser/WASI scene runtime have no PDF constructor;
+the initial strict-static profile still rejects PDF until its archive closure
+is qualified. PDF document JavaScript, editing and browser PDF rendering are
+outside this interface.
+
 ### GeometryLayer contours
 
 | Method | Points | Drawing |

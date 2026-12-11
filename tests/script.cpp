@@ -44,6 +44,7 @@
 #include <type_traits>
 
 int osc_command_handler(const char *, const char *, lo_arg **, int, lo_message, void *);
+void pdf_js_show();
 
 namespace freej_engine {
 struct WorkerAccess {
@@ -2556,6 +2557,10 @@ int scroller(const char *filename) {
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "pdf-js-show") {
+            pdf_js_show();
+            return EXIT_SUCCESS;
+        }
 #ifdef WITH_AUDIO
         if (argc == 2 && std::string(argv[1]) == "beat-lifecycle") {
             check_beat_lifecycle();

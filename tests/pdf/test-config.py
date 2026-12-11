@@ -25,7 +25,6 @@ with tempfile.TemporaryDirectory(prefix='pdf-config-') as temporary:
     source.mkdir()
     (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
 project(PdfSelection NONE)
-set(CMAKE_SYSTEM_NAME Linux)
 include("''' + str(repo / 'cmake/PdfBackend.cmake') + '''")
 ''')
     # A missing module must be harmless with OFF, and diagnosed with ON.
@@ -46,4 +45,13 @@ include("''' + str(repo / 'cmake/PdfBackend.cmake') + '''")
     assert status != 0 and 'requires poppler-cpp: install libpoppler-cpp-dev' in output, output
     status, output = configure('static', '-DFREEJ_WITH_PDF=ON', '-DFREEJ_STRICT_STATIC=ON')
     assert status != 0 and 'verified static Poppler archive closure' in output, output
-print('PDF configuration: 6 checks passed (macro, capability, private headers, OFF, missing module, static guard)')
+    status, output = configure('wasi', '-DFREEJ_WITH_PDF=ON', '-DCMAKE_SYSTEM_NAME=WASI')
+    assert status != 0 and 'FREEJ_WITH_PDF is supported only by native builds' in output, output
+# The WASI reactor has its own scene bindings and explicit renderer source list.
+# It must not acquire the native PDF source, worker, binding or Poppler dependency.
+wasm_build = (repo / 'src/wasm/CMakeLists.txt').read_text()
+wasm_bindings = (repo / 'src/wasm/scene.cpp').read_text()
+assert not any(name in wasm_build for name in ('pdf_layer', 'pdf_document', 'pdf_page_controller', 'poppler'))
+assert 'PDFLayer' not in wasm_bindings
+print('PDF configuration: 8 checks passed (macro, capability, private headers, OFF, missing module, '
+      'static guard, WASI guard, separate WASI source/binding assembly)')
