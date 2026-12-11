@@ -159,3 +159,54 @@ With `B` set to the PDF-enabled compatibility build directory:
 cmake --build "$B" --target pdf-renderer-link
 ctest --test-dir "$B" --output-on-failure --no-tests=error -R '^pdf-renderer-link$'
 ```
+
+`PDFLayer` is the concrete native source, registered as `PDFLayer`/`poppler`.
+The normal `Context::open` dispatch recognizes `.pdf` case-insensitively and
+uses the requested size or selected viewport size. Call `init(width,height)`
+before `open`; a successful open stages and renders page 1, then publishes a
+normal immutable layer frame before returning. Failed replacements preserve
+the active source. Successful replacement quiesces the layer producer and
+filters, publishes the staged source, then restarts a previously running layer.
+`pageCount`, `requestedPage`, `readyPage`, `setPage` (live), `setPageSync`
+(exact), and `lastError` expose the controller without public Poppler types.
+Selection waits never hold the Layer lock. Live selection updates ready source
+pixels for the next ordinary feed. Exact selection quiesces the producer and
+publishes the selected filtered frame before returning, then resumes a producer
+that was running. This also works when replay/export has stopped the producer.
+Publication and retirement share a short lifecycle gate; exact render waits
+remain outside that gate so close can cancel them.
+
+Each feed copies immutable native cache pixels into reusable writable filter
+storage. The filter copy adds at most one frame S; the ordinary Layer frame
+store adds its current and reusable output frames (up to 2S), in addition to
+the controller's bound above. External retained frame leases can add further
+storage. `close` first joins the layer/filter producer, then clears the published
+frame, cancels and joins the controller without holding layer/state locks.
+`stop` preserves the document for resuming. Geometry can change only after
+close and detach, as with the retained SVG source.
+
+`pdf-layer-native` exercises the real factory, ordinary lowercase/uppercase
+file dispatch, synchronous first publication, repeated worker feeds, live/exact
+selection, transparent letterboxing over an ordinary layer, viewport opacity,
+in-place filter writes and cache survival. A held filter verifies that close
+waits without changing its input; cleanup reports released/settled/pending
+state. The test also checks retained snapshots, bounds, failed replacements,
+close/reopen and detached resize. Its wrapper checks the public SDK header
+set and dynamic symbols for accidental backend API or Poppler exposure.
+GNU libstdc++ may retain implementation RTTI/vtables naming a private worker
+lambda; those are not exported backend functions or Poppler types.
+
+`pdf-js-show` runs a real classic-script show in the native headless harness.
+It uses two distinct decks and a colored GeometryLayer, selects pages 1,last,1
+inside native frame callbacks, and compares the same-tick pixels and full frame
+bytes on forward/reverse replay. It validates dimensions, page bounds and
+fractional/nonfinite/non-number inputs before conversion, receiver types,
+read-only properties, preserved documents after errors, and the generic
+`new Layer(path)` wrapper. A large real content render is observed cold/pending
+before explicit close/reopen, then again before GC and show unload. Show
+retirement restores realm and attached-layer counts; ordinary close clears the
+native producers and published frames. This is an observed real-render overlap,
+not an injected worker gate; the controlled worker race cases remain in
+`pdf-page-worker`. The PDF-off harness asserts constructor/factory absence.
+`pdf-config` additionally rejects PDF-on WASI configuration and verifies that
+the separate WASI reactor source list and bindings contain no native PDF path.

@@ -407,6 +407,19 @@ freej_engine_test(frei0r-policy-test editor/frei0r-policy-test.cpp)
 target_include_directories(frei0r-policy-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 set_tests_properties(edit-clock PROPERTIES TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 freej_engine_test(lifetime-test show-replay/lifetime-test.cpp)
+if(FREEJ_WITH_PDF)
+    add_executable(pdf-layer-native pdf/layer-native.cpp)
+    target_include_directories(pdf-layer-native PRIVATE "${PROJECT_SOURCE_DIR}/src/engine")
+    target_link_libraries(pdf-layer-native PRIVATE libfreej)
+    add_test(NAME pdf-layer-native COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/pdf/native-contract.py"
+        "$<TARGET_FILE:pdf-layer-native>" "$<TARGET_FILE:libfreej>"
+        "${PROJECT_SOURCE_DIR}/src/include")
+    set_tests_properties(pdf-layer-native PROPERTIES TIMEOUT 30
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    set_tests_properties(pdf-layer-native PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/pdf")
+endif()
 if(FREEJ_WITH_LUNASVG)
     freej_engine_test(svg-show-replay show-replay/svg-show-replay.cpp)
     target_include_directories(svg-show-replay PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -415,6 +428,15 @@ if(FREEJ_WITH_LUNASVG)
 endif()
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
+target_sources(freej-script-test PRIVATE pdf/js-show.cpp)
+if(FREEJ_WITH_PDF)
+    add_test(NAME pdf-js-show COMMAND freej-script-test pdf-js-show)
+    set_tests_properties(pdf-js-show PROPERTIES TIMEOUT 45
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/pdf"
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+else()
+    add_test(NAME pdf-js-absent COMMAND freej-script-test pdf-js-show)
+endif()
 if(FREEJ_WITH_LUNASVG)
     add_test(NAME svg-js-lifetime COMMAND freej-script-test svg-js-lifetime)
     add_test(NAME svg-js-animation COMMAND freej-script-test svg-js-animation)

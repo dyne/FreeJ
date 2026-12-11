@@ -5,6 +5,9 @@
 
 #include <functional>
 
+#if defined(__GNUC__)
+#pragma GCC visibility push(hidden)
+#endif
 namespace freej {
 
 // Internal, thread-safe per-layer owner. All page selection/rendering runs on
@@ -65,5 +68,8 @@ private:
 };
 
 } // namespace freej
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #endif

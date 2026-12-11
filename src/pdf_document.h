@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+#if defined(__GNUC__)
+#pragma GCC visibility push(hidden)
+#endif
 namespace freej {
 
 // Internal, synchronous backend. The owning host serializes access.
@@ -49,5 +52,8 @@ private:
 };
 
 } // namespace freej
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #endif

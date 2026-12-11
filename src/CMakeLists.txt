@@ -77,9 +77,11 @@ else()
     target_link_libraries(libfreej PRIVATE freej_btrack)
 endif()
 if(FREEJ_WITH_PDF)
+    target_sources(libfreej PRIVATE pdf_layer.cpp pdf_layer_js.cpp)
     add_library(freej_pdf_backend OBJECT pdf_backend.cpp pdf_document.cpp pdf_page_controller.cpp)
     set_target_properties(freej_pdf_backend PROPERTIES
-        POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+        POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
     target_include_directories(freej_pdf_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(freej_pdf_backend PRIVATE PkgConfig::POPPLER_CPP Threads::Threads)
     target_link_libraries(libfreej PRIVATE freej_pdf_backend)
