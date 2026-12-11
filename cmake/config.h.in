@@ -43,6 +43,7 @@
 #cmakedefine WITH_MIDI 1
 #cmakedefine WITH_OPENCV 1
 #cmakedefine WITH_OPENGL 1
+#cmakedefine WITH_PDF 1
 #cmakedefine WITH_TEXTLAYER 1
 #cmakedefine WITH_UNICAP 1
 #cmakedefine WITH_V4L 1
