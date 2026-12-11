@@ -1,4 +1,5 @@
 #include "render.h"
+#include "beat_control.h"
 #include "limiter.h"
 #include "frei0r_evaluation.h"
 #include "play_progress.h"
@@ -84,6 +85,7 @@ Automation automation(const Json &v,const std::string &type,const std::string &f
   return a;
 }
 Json evaluated(const Automation &a,Rational t) {
+  if (a.beat) return a.beat->at(t).value;
   auto next=std::upper_bound(a.keys.begin(),a.keys.end(),t,[](auto time,const auto &key){return time<key.at;});
   if(next==a.keys.begin()) return a.value;
   auto previous=next-1;

@@ -1778,6 +1778,24 @@ paths/settings conservatively invalidate the cache. Results expose the key,
 hit status and path. Analysis is bounded to 32768 points and two million
 spectral values; increase hop or shorten the project when that limit is reached.
 
+To index a song, pass a settings file containing `{"detector":"btrack-v1"}`
+to `edit analyze`. This mode reads the selected tap in bounded blocks, averages
+its output channels, and runs the same BTrack processor as live PCM. Each
+`beat.events` entry contains a zero-based `sample` on the **project sample
+clock**, its exact rational `time` in seconds, and the local tempo in beats per
+minute (`bpm`). Even a `source:CLIP` tap includes the trim, placement and track
+delay. Choose `pre:music` to follow the music before track mute or master gain.
+Acquisition and unsupported predictions in silence produce no events. The
+report stores one entry per confirmed beat and omits per-hop spectra. The
+limit is 30 minutes of sequence time and 8192 events.
+
+The optional beat cache stores ordered sample/BPM pairs. Its filename identifies
+the routed sources, streams, trims, timing, mix policy, project audio format
+and detector/decoder versions. The reported cache key also fingerprints the
+actual mono PCM in sequence order. A hit checks those samples and the stored
+index checksum and skips BTrack processing. Changes to picture settings or an
+unrelated audio track can reuse an index when the project duration is unchanged.
+
 Version-2 projects may add an `audio_reactions` list and optional project-relative
 `analysis_cache` directory. Each mapping follows `editor-react.schema.json`:
 
@@ -1789,14 +1807,35 @@ Version-2 projects may add an `audio_reactions` list and optional project-relati
  "attack":{"num":1,"den":100},"release":{"num":1,"den":10}}]
 ```
 
-Supported features are `rms`, `peak`, `onset_strength` and `band:NAME`. Mapping
+For a recorded beat mapping, set `analysis` to `{"detector":"btrack-v1"}`
+and choose one of the following features. All return zero before acquisition
+and on a tap with no confirmed beats.
+
+| Feature | Value at the requested sequence time |
+| --- | --- |
+| `beat_pulse` | 1 from each confirmed beat up to, excluding, its end; otherwise 0. Optional `pulse_duration` is rational seconds, 1/1000 through 1, default 1/10, rounded to the nearest project sample. A new beat retriggers the pulse, including at the final beat. |
+| `beat_phase` | Ramps from 0 toward 1 between adjacent confirmed beats, wrapping to 0 at the next beat. Returns 0 after the last beat and across gaps longer than 1.5 local periods. |
+| `beat_bpm` | The current beat's tempo in beats per minute. Holds until the next adjacent beat. At a long gap or final beat it expires after one local period (60/BPM, rounded to project samples). |
+
+The mapping applies `clamp(bias + gain × feature, min, max)`. Zero attack and
+release follow that target immediately. Positive attack and release are
+continuous first-order time constants in seconds for rising and falling
+values. The envelope starts at clamped bias. FreeJ integrates the clamped steps
+and ramps from the recorded beat times, so a seek recovers the same value as
+playing through. Frame export samples the exact requested time. A pulse wholly
+between two video frame starts can appear in a fractional-time export while
+both video frames sample its resting value. Beat mappings share preparation of
+the same tap and have no per-output-frame curve in the validation report.
+`edit explain` gives the raw feature and mapped value for the requested frame.
+
+Legacy features are `rms`, `peak`, `onset_strength` and `band:NAME`. Mapping
 first computes clamp(bias + gain×feature, min, max). Starting at clamped bias,
 the envelope advances once per output sample in chronological order, holding
 the latest feature point: `g += (target-g) * min(1,1/(seconds*sample_rate))`.
 Attack applies to increases, release to decreases; zero time switches
 immediately. Each frame samples the envelope after processing its first sample.
 All curves are computed from project sample zero, so seeking and fresh exports
-have identical history. At most 64 mappings and 65536 frames are supported.
+have identical history. A project accepts at most 64 mappings. Legacy frame curves support up to 65536 frames.
 
 Permitted targets are video clip `opacity`, `x`, `y`, `scale`; title `scale`;
 and installed numeric effect parameter IDs. Bounds must stay inside the target
@@ -1805,7 +1844,7 @@ title raster, anchored at its declared x/y and sampled at nearest pixel centers.
 The example constrains it to 1.00..1.04. Audio gain/tap targets, text/string
 mutation, duplicate targets and targets with explicit keyframes are rejected.
 Audio dependencies therefore cannot acquire a visual-to-audio feedback path.
-`validate` exposes complete frame curves; `explain --frame N` identifies the
+For legacy feature mappings, `validate` exposes complete frame curves; `explain --frame N` identifies the
 tap, feature, analysis key, mapping, raw value and smoothed value responsible
 for each control. Render, cut preview, swatch and effect readback use those
 same frame controls. Live scheduling and AudioCollector's legacy real-spectrum

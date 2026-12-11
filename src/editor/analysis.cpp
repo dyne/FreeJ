@@ -1,7 +1,10 @@
 #include "analysis.h"
+#include "beat_control.h"
 #include <config.h>
 #ifdef WITH_AUDIO
 #include <audio_collector.h>
+#include <beat_processor.h>
+#include <samplerate.h>
 #endif
 #include <algorithm>
 #include <cmath>
@@ -95,6 +98,98 @@ void write_cache(const Project &p,const std::filesystem::path &directory,const s
 }
 }
 
+std::size_t RecordedBeatIndex::after(Rational t) const {
+  auto next=std::upper_bound(events.begin(),events.end(),t,[&](Rational value,const RecordedBeat &beat) {
+    return value<Rational(beat.sample,rate);
+  });
+  return std::size_t(next-events.begin());
+}
+
+RecordedBeatIndex index_recorded_beats(const Project &p,const std::string &tap,const std::filesystem::path &directory) {
+#ifndef WITH_AUDIO
+  throw Error("unavailable_capability","/analysis","build has no beat analysis backend");
+#else
+  if (!p.sequence || !p.audio_channels)
+    throw Error("unavailable_capability","/analysis","beat analysis requires version-2 file PCM audio");
+  if (Rational(1800)<p.finish)
+    throw Error("unavailable_capability","/analysis","beat index exceeds 30 minutes");
+  constexpr std::size_t max_events=8192;
+  const auto frames=p.sample_at(p.finish);
+  Json dependencies=Json::Object{{"detector",recorded_beat_detector},{"mix_version",1},{"channel_mix","mean"},
+    {"sample_rate",p.sample_rate},{"channels",p.audio_channels},{"frames",frames},{"tap",tap},
+    {"graph",tap_dependencies(p,tap)},{"decoder",std::int64_t(avcodec_version())},
+    {"fftw",fftw_version},{"resampler",src_get_version()}};
+  const auto graph_key=hash(dependencies.dump());
+  const auto file=directory/(graph_key+".json");
+  RecordedBeatIndex index{p.sample_rate,{},{}};
+  std::optional<std::string> cached_key;
+  if (!directory.empty() && std::filesystem::is_regular_file(std::filesystem::symlink_status(file))) {
+    try {
+      const auto stored=read_json(file,1024*1024);
+      const auto &rows=std::get<Json::Array>(stored.at("events").value);
+      const auto key=str(stored.at("key"),"/cache");
+      if (rows.size()<=max_events && str(stored.at("sha256"),"/cache")==hash(key+stored.at("events").dump())) {
+        std::int64_t previous=-1;
+        for (const auto &row:rows) {
+          const auto &pair=std::get<Json::Array>(row.value);
+          if (pair.size()!=2) bad("/cache","invalid beat row");
+          const auto sample=std::get<std::int64_t>(pair[0].value);
+          if (sample<=previous || sample>=frames) bad("/cache","invalid beat order or time");
+          index.events.push_back({sample,num(pair[1],"/cache",1,1000)});
+          previous=sample;
+        }
+        cached_key=key;
+      }
+    } catch (const std::exception &) { index.events.clear(); }
+  }
+
+  auto scan=[&](bool detect) {
+    // Chain fixed-size block digests. Both the fingerprint and the processor
+    // see exactly the same mono frames, including silence before placement.
+    std::string fingerprint=graph_key;
+    AudioWindow mix(p);
+    std::optional<BeatProcessor> processor;
+    if (detect) processor.emplace(p.sample_rate);
+    for (std::int64_t first=0;first<frames;) {
+      const auto end=std::min(first+32768,frames);
+      auto pcm=mix.read(tap,first,end);
+      if (p.audio_channels>1) {
+        for (std::int64_t i=0;i<end-first;++i) {
+          double sum=0;
+          for (int ch=0;ch<p.audio_channels;++ch) sum+=pcm[i*p.audio_channels+ch];
+          pcm[i]=float(sum/p.audio_channels);
+        }
+        pcm.resize(end-first);
+      }
+      fingerprint=hash(fingerprint+digest_pcm(pcm.data(),pcm.size()));
+      if (processor) processor->process(pcm,[&](const BeatProcessor::Beat &event) {
+        if (index.events.size()>=max_events)
+          throw Error("unavailable_capability","/analysis","beat index exceeds 8192 events");
+        index.events.push_back({std::int64_t(event.frame),event.bpm});
+      });
+      first=end;
+    }
+    return fingerprint;
+  };
+
+  auto key=scan(!cached_key);
+  const bool hit=cached_key && *cached_key==key;
+  if (cached_key && !hit) {
+    index.events.clear();
+    key=scan(true);
+  }
+  if (!directory.empty() && !hit) {
+    Json::Array rows;
+    for (const auto &event:index.events) rows.emplace_back(Json::Array{event.sample,event.bpm});
+    Json events(std::move(rows));
+    const auto checksum=hash(key+events.dump());
+    write_cache(p,directory,graph_key,Json::Object{{"key",key},{"sha256",checksum},{"events",std::move(events)}});
+  }
+  index.cache=Json::Object{{"key",key},{"hit",hit},{"path",directory.empty() ? Json():Json(file.string())}};
+  return index;
+#endif
+}
+
 Json analyze(const Project &p,const std::string &tap,const Json &requested,const std::filesystem::path &directory) {
 #ifndef WITH_AUDIO
   throw Error("unavailable_capability","/analysis","build has no FFT backend");
@@ -184,13 +279,13 @@ Json analyze(const Project &p,const std::string &tap,const Json &requested,const
 void load_reactions(Project &p,ProjectLoadMode mode) {
   if(!p.document.has("audio_reactions")) return;
   auto list=std::get_if<Json::Array>(&p.document.at("audio_reactions").value);if(!list || list->size()>64) bad("/audio_reactions","expected at most 64 mappings");
-  if(p.output_count()>65536) throw Error("unavailable_capability","/audio_reactions","control curve exceeds 65536 frames");
+  std::map<std::string,RecordedBeatIndex> beat_indexes;
   std::set<std::string> ids,targets;
   for(auto &c:p.clips) ids.insert(c.id);for(auto &t:p.layout().titles) ids.insert(t.id);for(auto &e:p.effects) ids.insert(e.id);
   for(auto key:{"assets","tracks"}) for(auto &v:std::get<Json::Array>(p.document.at(key).value)) ids.insert(str(v.at("id"),"/id"));
   ids.insert(str(p.document.at("id"),"/id"));
   for(auto &v:*list) {
-    fields(v,"/audio_reactions",{"id","target","tap","feature","analysis","gain","bias","min","max","attack","release"});
+    fields(v,"/audio_reactions",{"id","target","tap","feature","analysis","gain","bias","min","max","attack","release","pulse_duration"});
     const auto id=str(v.at("id"),"/audio_reactions/id");if(!ids.insert(id).second) bad("/audio_reactions/id","IDs must be globally unique");
     const auto &target=v.at("target");fields(target,"/audio_reactions/target",{"kind","id","parameter"});
     const auto kind=str(target.at("kind"),"/audio_reactions/target/kind"),entity=str(target.at("id"),"/audio_reactions/target/id"),parameter=str(target.at("parameter"),"/audio_reactions/target/parameter");
@@ -221,7 +316,8 @@ void load_reactions(Project &p,ProjectLoadMode mode) {
     } else bad("/audio_reactions/target/kind","expected clip, title or effect");
     double minimum=num(v.at("min"),"/audio_reactions/min",low,high),maximum=num(v.at("max"),"/audio_reactions/max",minimum,high),
       gain=num(v.at("gain"),"/audio_reactions/gain",-1e6,1e6),bias=num(v.at("bias"),"/audio_reactions/bias",low,high);
-    auto attack=real(time(v.at("attack"),"/audio_reactions/attack"))*p.sample_rate,release=real(time(v.at("release"),"/audio_reactions/release"))*p.sample_rate;
+    const auto attack_seconds=real(time(v.at("attack"),"/audio_reactions/attack"));
+    const auto release_seconds=real(time(v.at("release"),"/audio_reactions/release"));
     std::filesystem::path cache;
     if(p.document.has("analysis_cache")) {
       const auto relative=std::filesystem::path(str(p.document.at("analysis_cache"),"/analysis_cache"));
@@ -229,6 +325,33 @@ void load_reactions(Project &p,ProjectLoadMode mode) {
       if (mode==ProjectLoadMode::regular) cache=p.project_path.parent_path()/relative;
     }
     auto tap=str(v.at("tap"),"/audio_reactions/tap"),name=str(v.at("feature"),"/audio_reactions/feature");
+    if (name=="beat_pulse" || name=="beat_phase" || name=="beat_bpm") {
+      const auto &settings=v.at("analysis");
+      fields(settings,"/audio_reactions/analysis",{"detector"});
+      if (!settings.has("detector") || str(settings.at("detector"),"/audio_reactions/analysis/detector")!=recorded_beat_detector)
+        bad("/audio_reactions/analysis/detector","beat features require btrack-v1");
+      const auto feature=name=="beat_pulse" ? BeatFeature::pulse:
+          name=="beat_phase" ? BeatFeature::phase:BeatFeature::bpm;
+      Rational pulse(1,10);
+      if (v.has("pulse_duration")) {
+        if (feature!=BeatFeature::pulse) bad("/audio_reactions/pulse_duration","only beat_pulse accepts a duration");
+        pulse=time(v.at("pulse_duration"),"/audio_reactions/pulse_duration");
+        if (pulse<Rational(1,1000) || Rational(1)<pulse) bad("/audio_reactions/pulse_duration","expected 0.001 to 1 second");
+      }
+      auto found=beat_indexes.find(tap);
+      if (found==beat_indexes.end()) found=beat_indexes.emplace(tap,index_recorded_beats(p,tap,cache)).first;
+      const auto &index=found->second;
+      auto control=std::make_shared<BeatControl>(index,feature,pulse,p.finish,
+          BeatMapping{gain,bias,minimum,maximum,attack_seconds,release_seconds});
+      for (auto *destination:destinations) destination->beat=control;
+      p.beat_reactions.emplace(id,std::move(control));
+      p.reactions.emplace_back(Json::Object{{"id",id},{"target",target},{"tap",tap},{"feature",name},
+        {"analysis_key",index.cache.at("key")},{"event_count",std::int64_t(index.events.size())},{"mapping",v}});
+      continue;
+    }
+    if (v.has("pulse_duration")) bad("/audio_reactions/pulse_duration","only beat_pulse accepts a duration");
+    if (p.output_count()>65536) throw Error("unavailable_capability","/audio_reactions","control curve exceeds 65536 frames");
+    const auto attack=attack_seconds*p.sample_rate,release=release_seconds*p.sample_rate;
     auto analysis=analyze(p,tap,v.at("analysis"),cache);auto &points=std::get<Json::Array>(analysis.at("points").value);
     if(points.empty()) bad("/audio_reactions","tap has no analysis points");
     const auto hop=integer(analysis.at("settings").at("hop"),"/analysis/hop",1,8192);
@@ -255,19 +378,39 @@ void load_reactions(Project &p,ProjectLoadMode mode) {
 Json reaction_explain(const Project &p,Rational t) {
   Json::Array out;
   for(auto &r:p.reactions) {
-    auto &curve=std::get<Json::Array>(r.at("curve").value);
-    auto frame=std::min<std::int64_t>(curve.size()-1,ceiling(t*p.cadence));
-    out.emplace_back(Json::Object{{"id",r.at("id")},{"target",r.at("target")},{"tap",r.at("tap")},{"feature",r.at("feature")},
-      {"analysis_key",r.at("analysis_key")},{"point",curve[frame]},{"mapping",r.at("mapping")}});
+    const auto &id=str(r.at("id"),"/audio_reactions/id");
+    Json point;
+    if (auto beat=p.beat_reactions.find(id);beat!=p.beat_reactions.end()) {
+      const auto sample=beat->second->at(t);
+      point=Json::Object{{"time",t.json()},{"raw",sample.raw},{"value",sample.value}};
+    } else {
+      const auto &curve=std::get<Json::Array>(r.at("curve").value);
+      const auto frame=std::min<std::int64_t>(curve.size()-1,ceiling(t*p.cadence));
+      point=curve[frame];
+    }
+    out.emplace_back(Json::Object{{"id",id},{"target",r.at("target")},{"tap",r.at("tap")},{"feature",r.at("feature")},
+      {"analysis_key",r.at("analysis_key")},{"point",std::move(point)},{"mapping",r.at("mapping")}});
   }
   return out;
 }
 double title_control(const Title &title,Rational t) {
   auto i=title.controls.find("scale");if(i==title.controls.end()) return 1;
+  if (i->second.beat) return i->second.beat->at(t).value;
   const auto &keys=i->second.keys;auto it=std::upper_bound(keys.begin(),keys.end(),t,[](auto t,auto &k){return t<k.at;});
   return num(it==keys.begin() ? i->second.value:(it-1)->value,"/titles/scale",0.0625,16);
 }
 Json analyze_command(const Project &p,const std::string &tap,const std::filesystem::path &settings_file,const std::filesystem::path &cache) {
-  return analyze(p,tap,settings_file.empty() ? Json(Json::Object{}):read_json(settings_file,1024*1024),cache);
+  auto config=settings_file.empty() ? Json(Json::Object{}):read_json(settings_file,1024*1024);
+  if (!config.has("detector")) return analyze(p,tap,config,cache);
+  fields(config,"/analysis",{"detector"});
+  if (str(config.at("detector"),"/analysis/detector")!=recorded_beat_detector)
+    bad("/analysis/detector","expected btrack-v1");
+  auto index=index_recorded_beats(p,tap,cache);
+  Json::Array events;
+  for (const auto &beat:index.events) events.emplace_back(Json::Object{
+    {"sample",beat.sample},{"time",Rational(beat.sample,index.rate).json()},{"bpm",beat.bpm}});
+  return Json::Object{{"ok",true},{"algorithm",recorded_beat_detector},{"sample_rate",index.rate},
+    {"tap",tap},{"settings",config},{"beat",Json::Object{{"abstained",events.empty()},{"events",std::move(events)}}},
+    {"cache",std::move(index.cache)}};
 }
 }
