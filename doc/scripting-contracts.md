@@ -40,6 +40,93 @@ For a live music response, call `audio.fft()` once per update and then
 of the 16 values returned by `audio.get_harmonic(i)` for indices 0 through 15.
 Reading it preserves the current smoothing state.
 
+### BeatSource
+
+In the native audio runtime, `new BeatSource(audioJack)` enables beat analysis
+on that collector. `new BeatSource(path, stream[, tempo[, fixed]])` prepares
+a local file synchronously, using the zero-based container stream index.
+File preparation works without an audio server. It averages channels, keeps
+source timestamp gaps as silence and supports up to 30 minutes at one sample
+rate and 8192 confirmed beats.
+
+`source.onBeat(fn)`, `source.onTempoChange(fn)` and `source.onOnset(fn)`
+return numeric subscription IDs. `source.unsubscribe(id)` removes one
+subscription and returns whether it existed. Each live frame (including
+`run(0)`) drains pending notifications in sample order on the script owner
+thread before rendering. An explicit `source.dispatch()` drains the same
+cursor. A blocked frame can deliver several events at once. Removing a
+subscription takes effect immediately, even from another callback. A thrown
+callback is reported and delivery continues. Show unload, reset and capture
+generation changes suppress further callbacks from the retired show or input.
+`getBeatState()` reads state without delivering callbacks. Within a callback
+it returns the same frozen snapshot passed to that callback.
+
+| Snapshot field | Meaning |
+|---|---|
+| `type`, `clock` | `state`, `onset`, `beat` or `tempo`, on the `capture` or `file` clock. |
+| `sampleRate`, `frame`, `time` | Hz, source frame and seconds (`frame / sampleRate`). An event carries the analyzed hop's timestamp. A live poll uses the exclusive consumed input cursor. Capture uses the expanded device frame clock within its generation. File frame zero is the first decoded sample after codec discard. Add `mediaOrigin` seconds to obtain its media presentation timestamp. A placed sequence clip also requires its in-point and sequence offset. |
+| `status`, `generation` | `warming` during acquisition or after a missed beat, `tracking` with a confirmed estimate, `disconnected` or `disabled`. A live discontinuity starts a fresh generation. |
+| `dispatchTime` | For a live notification, the exclusive consumed capture cursor in seconds sampled at the start of this dispatch batch. Subtract `time` to measure analysis and scheduling delay on the source clock. Actual pixel presentation follows the callback. Other snapshots report `null`. |
+| `eventCount`, `beatCount` | Ordered notification sequence and confirmed beat count. Simultaneous events share the hop's beat count and dispatch in onset, beat, tempo order. |
+| `droppedInputFrames`, `droppedEvents` | Known live capture loss and notifications this source missed at its last dispatch. The live reader retains the most recent 128 event-bearing hops. |
+| `bpm`, `interval`, `lastBeat`, `nextBeat`, `phase` | Local estimated beats per minute, period in seconds, confirmed timestamp, predicted next timestamp, and elapsed fraction of the period in `[0, 1)`. The prediction and phase extrapolate from the last confirmed beat. |
+| `onsetStrength`, `score` | Mean positive change in FFT magnitude and raw BTrack cumulative score at the analyzed hop. Both depend on signal energy. The score has no probability calibration. |
+| `indexKey` | File index identity, including selected stream, decoded PCM and preparation tempo settings. |
+
+Unknown clock or analysis values are `null`. Silence can report zero flux.
+An independent onset requires flux to cross above `1e-5` and at least 50 ms
+since the previous onset. Beat confirmation uses BTrack predictions supported
+by spectral activity. Tempo notifications fire on acquisition and when a
+confirmed estimate differs by at least 2 BPM from the last announced value.
+
+`setTempo(bpm)` seeds live tracking, `fixTempo(bpm)` fixes BTrack's tempo
+prior, and `releaseTempo()` releases it. The analysis thread applies queued
+controls in order at the next PCM block. BPM must be a finite positive
+number. Values are doubled or halved into the inclusive 80–160 BPM range.
+Estimates remain quantized to analysis hops. For files, supply a hint as the
+third constructor argument or add `true` as the fourth argument to fix the
+prior. Prepare another source to change these settings.
+
+#### Following a file transport
+
+A file source starts paused at frame zero. The show supplies its playhead in
+seconds measured from the first decoded sample in the selected stream.
+For an edit with a placed clip, use
+`sourceInPoint + sequenceTime - clipPlacement - mediaOrigin`, where the
+in-point is a media presentation timestamp. An unplaced file playing from
+its first sample starts at zero even if its `mediaOrigin` is nonzero.
+
+| File method | Effect |
+|---|---|
+| `stateAt(t)` | Read a frozen snapshot at the requested sample. |
+| `eventsBetween(start, end)` | Read an ordered array of frozen notifications in `(start, end]`. The starting sample is excluded and the ending sample is included. Equal endpoints return an empty array. Both query methods leave the playhead and subscribers untouched. |
+| `advanceTo(t)` | Move forward and call subscribers once for every crossed notification, in order. Return the new state. Repeating the current position keeps the source paused. |
+| `seek(t)` | Move in either direction, update state immediately and rebase subscriptions without dispatch. To replay a loop, seek to its start and advance again. An event exactly on the seek target is already reflected in state. |
+
+Pass finite nonnegative seconds or an exact rational such as
+`{num: frame, den: sampleRate}`, using safe integers and a positive
+denominator. Positions resolve to the sample at or immediately before the
+requested time. A backward advance or reversed sample range raises an error.
+`duration` is the exclusive end in seconds. Positions at or beyond it give
+`eof: true`, status `ended` and unavailable tempo and phase. A forward
+advance to EOF delivers the final interval once. The file's immutable
+generation and index sequence numbers repeat when replaying the same passage.
+
+Use the same handler for a file or live source. Perform file transport
+changes outside that source's own callback. A callback can query the index
+and edit subscriptions. Render updates and elapsed wall time alone leave the
+file playhead in place.
+
+```js
+const beat = new BeatSource("music.wav", 0);
+const lamp = new GeometryLayer(8, 8);
+add_layer(lamp);
+lamp.start();
+beat.onBeat(event => lamp.draw(g => g.clear(event.beatCount % 2 ? 0xffaa33ff : 0x112244ff)));
+beat.seek({num: 5, den: 1});        // start five seconds into the recording
+beat.advanceTo({num: 126, den: 25}); // the next 25 fps transport position
+```
+
 ### Retained SVG artwork
 
 Use `new SVGLayer(width, height)` or `new LunaSvgLayer(width, height)` in

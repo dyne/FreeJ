@@ -33,6 +33,7 @@
 #include <js/Interrupt.h>
 #include <js/SourceText.h>
 #include <js/friend/MicroTask.h>
+#include <mozilla/ScopeExit.h>
 
 
 #include <context.h>
@@ -148,12 +149,19 @@ JsExecutionContext::~JsExecutionContext() {
   for (auto &entry : layers_)
     js_set_private(entry.second.wrapper, nullptr);
   layers_.clear();
+#ifdef WITH_AUDIO
+  if (has_live_source_) --parser->live_beat_realms_;
+  beat_sources_.clear();
+#endif
   audio_collectors_.clear();
   if (counted_) --parser->executions_;
 }
 
 void JsExecutionContext::release_bindings_after(std::uint64_t generation)
 {
+#ifdef WITH_AUDIO
+  release_beat_listeners_after(generation);
+#endif
   // Stop receivers before the callbacks they own, while the context is valid.
   while (!osc_receivers_.empty() && osc_receivers_.back().generation > generation) {
     auto *receiver = osc_receivers_.back().object;
@@ -259,6 +267,9 @@ bool JsExecutionContext::init_class() {
     NULL, // properties
     js_audio_jack_methods,
     object_proto);
+  REGISTER_CLASS("BeatSource", js_beat_source_class,
+    (js_construct<&js_beat_source_class, js_beat_source_constructor>),
+    nullptr, js_beat_source_methods, object_proto);
 #endif
 
   REGISTER_CLASS("CamLayer",
@@ -411,6 +422,39 @@ private:
 void JsParser::with_owner(const std::function<void()> &work) const {
   script_thread::on_owner(work);
 }
+
+#ifdef WITH_AUDIO
+bool JsParser::accepts_beat_callbacks() const {
+  if (!owner_) return !reset_pending_;
+  std::lock_guard<BaseLinklist> registry(owner_->controllers);
+  return !reset_pending_ && !owner_->reset_requested_ && !owner_->resetting_ && !owner_->quit;
+}
+
+void JsParser::dispatch_live_beats() {
+  if (!live_beat_realms_.load()) return;
+  if (!script_thread::is_owner())
+    return with_owner([&] { dispatch_live_beats(); });
+  if (dispatching_beats_ || !accepts_beat_callbacks()) return;
+  dispatching_beats_ = true;
+  auto restore = mozilla::MakeScopeExit([&] { dispatching_beats_ = false; });
+  {
+    EvaluationScope evaluation(*this);
+    // Keep existing executions alive for this traversal. A show opened from
+    // a listener starts participating on the next frame.
+    std::vector<JsExecutionContext *> active;
+    auto include = [&](JsExecutionContext *execution) {
+      if (execution && execution->has_live_source_) active.push_back(execution);
+    };
+    include(global_runtime);
+    include(console_.get());
+    for (auto *show = runtimes.begin(); show; show = static_cast<JsExecutionContext *>(show->next))
+      include(show);
+    for (auto *execution : active)
+      if (execution->accepts_beat_callbacks()) execution->pump_beats();
+  }
+  settle_script_changes();
+}
+#endif
 
 JsParser::JsParser(Context *env) : owner_(env) {
   with_owner([&] {
@@ -883,6 +927,9 @@ int JsParser::reset() {
   if (!script_thread::is_owner())
     return script_thread::from_owner([&] { return reset(); });
   int i = console_ ? 1 : 0;
+#ifdef WITH_AUDIO
+  if (global_runtime) global_runtime->release_beat_listeners_after(0);
+#endif
   console_.reset();
 
   JsExecutionContext *ecx = runtimes.begin();

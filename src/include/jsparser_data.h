@@ -60,6 +60,7 @@ JS(movie_layer_constructor);
 
 #ifdef WITH_AUDIO
 JS(js_audio_jack_constructor);
+JS(js_beat_source_constructor);
 #endif
 
 JS(cam_layer_constructor);
@@ -179,6 +180,8 @@ extern JSFunctionSpec image_layer_methods[];
 // Audio collector
 extern JSClass js_audio_jack_class;
 extern JSFunctionSpec js_audio_jack_methods[];
+extern JSClass js_beat_source_class;
+extern JSFunctionSpec js_beat_source_methods[];
 #endif
 
 // CamLayer

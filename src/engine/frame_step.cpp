@@ -13,6 +13,10 @@ public:
     : context_(context), host_(host) {}
 
   void dispatch_input() override {
+#ifdef WITH_AUDIO
+    if (context_.js)
+      context_.js->dispatch_live_beats();
+#endif
     if (host_.dispatch_input)
       host_.dispatch_input();
   }

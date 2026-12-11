@@ -64,6 +64,25 @@ struct BeatProcessor::Impl {
   std::optional<std::uint64_t> pendingCenter;
   double pendingScore = 0;
   std::optional<Beat> tracked;
+  TickSink observe;
+  std::array<Tick, confirmationWindow / hop + 2> held{};
+  size_t head = 0, count = 0;
+  std::optional<std::uint64_t> lastOnset;
+  double previousFlux = 0;
+  std::optional<double> announcedTempo;
+
+  void publish() {
+    auto &tick = held[head];
+    if (tick.beat) {
+      tick.tempoChanged = !announcedTempo || std::abs(tick.tracked->bpm - *announcedTempo) >= 2.0;
+      if (tick.tempoChanged) announcedTempo = tick.tracked->bpm;
+    } else if (!tick.tracked) {
+      announcedTempo.reset();
+    }
+    observe(tick);
+    head = (head + 1) % held.size();
+    --count;
+  }
 
   std::uint64_t sourceFrame(std::uint64_t center) const
   {
@@ -74,21 +93,7 @@ struct BeatProcessor::Impl {
         (center % trackerRate * inputRate + trackerRate / 2) / trackerRate;
   }
 
-  void analyzeHop(const BeatSink &emit)
-  {
-    samples += hop;
-    for (int i = 0; i < windowSize; ++i)
-      windowed[i] = pcm[i] * hann[i];
-    fft.Impulse2Magnitude(windowed.data(), magnitude.data());
-    double flux = 0;
-    for (size_t bin = 0; bin < magnitude.size(); ++bin)
-      flux += std::max(0.f, magnitude[bin] - previous[bin]);
-    previous.swap(magnitude);
-    flux /= previous.size();
-
-    // Each trailing Hann window is timestamped at its center, including
-    // the initial half-window of zero padding.
-    const std::uint64_t center = samples - hop;
+  void predict(std::uint64_t center, double flux, const BeatSink &emit) {
     if (flux > 1e-5) lastActivity = center;
     tracker->processOnsetDetectionFunctionSample(flux);
     const double bpm = tracker->getCurrentTempoEstimate();
@@ -122,6 +127,46 @@ struct BeatProcessor::Impl {
     } else {
       tracked.reset();
     }
+  }
+
+  void analyzeHop(const BeatSink &emit)
+  {
+    samples += hop;
+    for (int i = 0; i < windowSize; ++i)
+      windowed[i] = pcm[i] * hann[i];
+    fft.Impulse2Magnitude(windowed.data(), magnitude.data());
+    double flux = 0;
+    for (size_t bin = 0; bin < magnitude.size(); ++bin)
+      flux += std::max(0.f, magnitude[bin] - previous[bin]);
+    previous.swap(magnitude);
+    flux /= previous.size();
+
+    // Trailing Hann window center, including the initial zero padding.
+    const auto center = samples - hop;
+    const auto old = tracked;
+    predict(center, flux, emit);
+    if (!observe) return;
+    auto &tick = held[(head + count++) % held.size()];
+    tick = {};
+    tick.frame = sourceFrame(center);
+    tick.flux = flux;
+    tick.score = tracker->getLatestCumulativeScoreValue();
+    tick.onset = flux > 1e-5 && previousFlux <= 1e-5 &&
+        (!lastOnset || center - *lastOnset >= trackerRate / 20);
+    if (tick.onset) lastOnset = center;
+    previousFlux = flux;
+    tick.tracked = tracked;
+    if (tracked && (!old || old->frame != tracked->frame)) {
+      for (size_t n = 0; n < count; ++n) {
+        auto &candidate = held[(head + n) % held.size()];
+        if (candidate.frame >= tracked->frame) {
+          candidate.beat = candidate.frame == tracked->frame;
+          candidate.tracked = tracked;
+        }
+      }
+    }
+    // Nothing earlier than an unresolved prediction can still change.
+    while (count && (!pendingCenter || held[head].frame < sourceFrame(*pendingCenter))) publish();
   }
 
   void append(std::span<const float> input, const BeatSink &emit)
@@ -172,6 +217,35 @@ bool BeatProcessor::supportsRate(unsigned rate)
 BeatProcessor::BeatProcessor(unsigned rate, std::uint64_t firstFrame)
   : impl_(std::make_unique<Impl>(rate, firstFrame)) {}
 BeatProcessor::~BeatProcessor() = default;
+
+double BeatProcessor::foldTempo(double bpm) {
+  if (!std::isfinite(bpm) || bpm <= 0) throw std::invalid_argument("tempo must be finite and positive");
+  while (bpm < 80) bpm *= 2;
+  while (bpm > 160) bpm /= 2;
+  return bpm;
+}
+
+void BeatProcessor::applyTempo(Tempo tempo) {
+  if (tempo.mode == TempoMode::Free) {
+    impl_->tracker->doNotFixTempo();
+    return;
+  }
+  const auto bpm = foldTempo(tempo.bpm);
+  if (tempo.mode == TempoMode::Fixed) {
+    impl_->tracker->fixTempo(bpm);
+  } else {
+    impl_->tracker->doNotFixTempo();
+    impl_->tracker->setTempo(bpm);
+  }
+}
+
+void BeatProcessor::observe(TickSink sink) {
+  impl_->observe = std::move(sink);
+}
+
+void BeatProcessor::finishObservations() {
+  while (impl_->count) impl_->publish();
+}
 
 void BeatProcessor::process(std::span<const float> mono, const BeatSink &emit)
 {

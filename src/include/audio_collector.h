@@ -19,6 +19,7 @@
 
 #include <audio_fft.h>
 #include <beat_processor.h>
+#include <beat_observation.h>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -58,6 +59,15 @@ public:
   bool SetBeatTracking(bool enabled);
   BeatSnapshot GetBeatState();
   std::vector<BeatEvent> DrainBeatEvents();
+  struct Observations {
+    BeatSnapshot clock;
+    std::optional<BeatObservation> latest;
+    std::uint64_t eventCount = 0, beatCount = 0;
+    std::vector<BeatObservation> events;
+  };
+  bool EnableBeatObservations();
+  Observations ReadBeatObservations(std::optional<std::uint64_t> after = {});
+  bool QueueBeatTempo(BeatProcessor::Tempo tempo);
   float *GetFFT();
   float *GetAudioBuffer() { return m_AudioBuffer.data(); }
   float GetHarmonic(int h);

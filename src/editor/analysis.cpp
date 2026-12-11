@@ -2,6 +2,7 @@
 #include "beat_control.h"
 #include <config.h>
 #ifdef WITH_AUDIO
+#include "file_beats.h"
 #include <audio_collector.h>
 #include <beat_processor.h>
 #include <samplerate.h>
@@ -105,6 +106,74 @@ std::size_t RecordedBeatIndex::after(Rational t) const {
   return std::size_t(next-events.begin());
 }
 
+#ifdef WITH_AUDIO
+namespace {
+constexpr std::size_t max_events=8192;
+void append_beat(RecordedBeatIndex &index,const BeatProcessor::Beat &event) {
+  if (index.events.size()>=max_events)
+    throw Error("unavailable_capability","/analysis","beat index exceeds 8192 events");
+  index.events.push_back({std::int64_t(event.frame),event.bpm});
+}
+void downmix(std::vector<float> &pcm,int channels) {
+  if (channels==1) return;
+  const auto frames=pcm.size()/channels;
+  for (std::size_t i=0;i<frames;++i) {
+    double sum=0;
+    for (int ch=0;ch<channels;++ch) sum+=pcm[i*channels+ch];
+    pcm[i]=float(sum/channels);
+  }
+  pcm.resize(frames);
+}
+}
+
+RecordedFileBeats index_file_beats(const std::filesystem::path &path,int stream,BeatProcessor::Tempo tempo) {
+  RecordedFileBeats index;
+  AudioStreamReader reader(path,stream);
+  AudioBlock block;
+  std::optional<BeatProcessor> processor;
+  BeatObservation latest;
+  std::string pcm_key;
+  const std::array<float,4096> silence{};
+  const auto beat=[&](const BeatProcessor::Beat &event){ append_beat(index.beats,event); };
+  while (reader.next(block)) {
+    if (!processor) {
+      index.origin=block.begin;
+      index.beats.rate=block.sample_rate;
+      processor.emplace(block.sample_rate);
+      processor->applyTempo(tempo);
+      processor->observe([&](const BeatProcessor::Tick &tick){
+        latest.update(tick);
+        index.points.push_back(latest);
+      });
+    }
+    if (block.sample_rate!=index.beats.rate)
+      bad("/audio_stream","file beat source requires a continuous sample rate");
+    const auto first=(block.begin-index.origin)*Rational(index.beats.rate);
+    if (first.den!=1 || first.num<index.frames) bad("/audio_stream","invalid file sample clock");
+    if (first.num>std::int64_t(1800)*index.beats.rate-block.count())
+      throw Error("unavailable_capability","/analysis","beat index exceeds 30 minutes");
+    // Gaps in the source timeline carry silence on the original sample grid.
+    while (index.frames<first.num) {
+      const auto count=std::min<std::int64_t>(silence.size(),first.num-index.frames);
+      processor->process(std::span(silence).first(count),beat);
+      index.frames+=count;
+    }
+    downmix(block.samples,block.channels);
+    pcm_key=hash(pcm_key+std::to_string(first.num)+":"+digest_pcm(block.samples.data(),block.samples.size()));
+    processor->process(block.samples,beat);
+    index.frames+=block.samples.size();
+  }
+  if (!processor) bad("/audio_stream","file beat source has no decoded samples");
+  processor->finishObservations();
+  Json identity=Json::Object{{"detector",recorded_beat_detector},{"script_features",1},{"origin",index.origin.json()},
+    {"stream",stream},{"rate",index.beats.rate},{"frames",index.frames},{"pcm",pcm_key},{"channel_mix","mean"},
+    {"decoder",std::int64_t(avcodec_version())},{"fftw",fftw_version},{"resampler",src_get_version()},
+    {"tempo_mode",int(tempo.mode)},{"tempo_bpm",tempo.mode==BeatProcessor::TempoMode::Free ? 0.0:BeatProcessor::foldTempo(tempo.bpm)}};
+  index.beats.cache=Json::Object{{"key",hash(identity.dump())}};
+  return index;
+}
+#endif
+
 RecordedBeatIndex index_recorded_beats(const Project &p,const std::string &tap,const std::filesystem::path &directory) {
 #ifndef WITH_AUDIO
   throw Error("unavailable_capability","/analysis","build has no beat analysis backend");
@@ -113,7 +182,6 @@ RecordedBeatIndex index_recorded_beats(const Project &p,const std::string &tap,c
     throw Error("unavailable_capability","/analysis","beat analysis requires version-2 file PCM audio");
   if (Rational(1800)<p.finish)
     throw Error("unavailable_capability","/analysis","beat index exceeds 30 minutes");
-  constexpr std::size_t max_events=8192;
   const auto frames=p.sample_at(p.finish);
   Json dependencies=Json::Object{{"detector",recorded_beat_detector},{"mix_version",1},{"channel_mix","mean"},
     {"sample_rate",p.sample_rate},{"channels",p.audio_channels},{"frames",frames},{"tap",tap},
@@ -153,19 +221,10 @@ RecordedBeatIndex index_recorded_beats(const Project &p,const std::string &tap,c
     for (std::int64_t first=0;first<frames;) {
       const auto end=std::min(first+32768,frames);
       auto pcm=mix.read(tap,first,end);
-      if (p.audio_channels>1) {
-        for (std::int64_t i=0;i<end-first;++i) {
-          double sum=0;
-          for (int ch=0;ch<p.audio_channels;++ch) sum+=pcm[i*p.audio_channels+ch];
-          pcm[i]=float(sum/p.audio_channels);
-        }
-        pcm.resize(end-first);
-      }
+      downmix(pcm,p.audio_channels);
       fingerprint=hash(fingerprint+digest_pcm(pcm.data(),pcm.size()));
       if (processor) processor->process(pcm,[&](const BeatProcessor::Beat &event) {
-        if (index.events.size()>=max_events)
-          throw Error("unavailable_capability","/analysis","beat index exceeds 8192 events");
-        index.events.push_back({std::int64_t(event.frame),event.bpm});
+        append_beat(index,event);
       });
       first=end;
     }

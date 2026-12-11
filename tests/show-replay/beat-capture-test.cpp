@@ -117,6 +117,35 @@ void submitted()
               rate, prefix, (unsigned long long)state.frame);
 }
 
+void controls()
+{
+  constexpr unsigned rate = 44100;
+  std::vector<float> pcm(24 * rate);
+  fill(pcm.data(),pcm.size(),0,rate);
+  AudioCollector audio(512,rate,nullptr);
+  require(audio.EnableBeatObservations(),"enable controlled collector");
+  BeatProcessor reference(rate);
+  using Mode = BeatProcessor::TempoMode;
+  // Compare every confirmed prediction at the same PCM boundaries, including
+  // the upstream lock against a conflicting 120 BPM input, then its release.
+  for (auto control : {BeatProcessor::Tempo{Mode::Fixed,45}, {Mode::Free,0}, {Mode::Hint,240}}) {
+    require(audio.QueueBeatTempo(control),"queue tempo on analysis thread");
+    if (control.mode != Mode::Free) control.bpm = control.mode == Mode::Fixed ? 90 : 120;
+    reference.applyTempo(control);
+    std::vector<BeatProcessor::Beat> expected;
+    reference.process(pcm,[&](auto beat){ expected.push_back(beat); });
+    audio.SubmitSamples(pcm.data(),pcm.size());
+    const auto observed = audio.DrainBeatEvents();
+    require(observed.size() == expected.size(),"tempo control changed event count");
+    for (size_t i = 0; i < expected.size(); ++i)
+      require(observed[i].beat == expected[i],"tempo control application order or folding");
+    if (control.mode == Mode::Free)
+      require(!expected.empty() && std::abs(expected.back().bpm-120) < 3,"released tempo did not reacquire");
+    if (control.mode == Mode::Fixed)
+      require(expected.empty() || expected.back().bpm < 100,"fixed tempo followed conflicting input");
+  }
+}
+
 void capture()
 {
   constexpr unsigned rate = 48000;
@@ -247,6 +276,7 @@ int main()
   try {
     stalledConsumer();
     submitted();
+    controls();
     capture();
     profile(false);
     profile(true);
