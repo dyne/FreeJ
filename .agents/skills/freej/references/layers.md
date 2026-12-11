@@ -1,5 +1,30 @@
 # Layers and frei0r controls
 
+## Present a PDF deck
+
+Native PDF-enabled builds expose `PDFLayer`; check
+`typeof PDFLayer !== "undefined"` before constructing it. The stock static
+archive and installer keep PDF disabled. The opt-in `static-pdf` archive and
+enabled compatibility builds support local, read-only decks through Poppler.
+WASI has no PDFLayer.
+
+The installed example is `examples/javascript/pdf-slides` in an extracted
+runtime, or `share/doc/freej/scripts/javascript/examples/pdf-slides` below a
+CMake prefix. Run from that directory with `freej -s 640x360 -j show.js`.
+N/PageDown advances, P/PageUp goes back, and Home/End selects either end.
+`freej -s 640x360 -j capture.js > portrait.ppm` captures the exact second page
+as RGB PPM; startup `quit()` returns status 1 after successful output.
+
+Create `new PDFLayer(width,height)` and open a local PDF. Pages are one-based;
+`pageCount` and `readyPage` are read-only. Assign `layer.page` for live
+navigation: cold requests keep the previous ready slide visible. Call
+`layer.setPageSync(page)` for deterministic capture/replay, then inspect the
+published layer with `picture_sample(layer,0)`. Keep it attached to a screen.
+Slides contain-fit their CropBox/orientation, with white paper and transparent
+letterboxing. The per-layer pixel cache starts at 64 MiB with LRU eviction;
+parsed-document and decoder memory is additional. The example's README and
+`pdf-builds.md` describe errors, portable decoder/font limits and measured cost.
+
 ## Follow a recorded soundtrack
 
 Start with the native [beat-sync sequence](../examples/beat-sync/sequence.yaml).

@@ -39,6 +39,9 @@ cp -a -- "$docs/btrack" "$docs/clay" "$docs/mini-yaml" "$runtime/licenses/"
 if [[ -d $docs/lunasvg ]]; then
     cp -a -- "$docs/lunasvg" "$runtime/licenses/"
 fi
+if [[ -d $docs/pdf ]]; then
+    cp -a -- "$docs/pdf" "$runtime/licenses/"
+fi
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
 rm -rf -- "$runtime/licenses/spidermonkey/provenance"
@@ -47,4 +50,8 @@ if [[ -d $docs/frei0r/licenses ]]; then
 fi
 rm -f -- "$runtime/licenses/spidermonkey/"{engine.lock,native-stack-static.patch,sourcestamp.txt}
 
-tar -C "$work" -czf "$packages/freej-linux-amd64-static.tar.gz" freej
+archive=freej-linux-amd64-static.tar.gz
+if grep -Eq '^capabilities=.*\bpdf\b' "$pc"; then
+    archive=freej-linux-amd64-static-pdf.tar.gz
+fi
+tar -C "$work" -czf "$packages/$archive" freej
