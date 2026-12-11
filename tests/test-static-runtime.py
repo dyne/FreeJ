@@ -49,6 +49,7 @@ def verify(archive, stage, build, evidence):
     for source_dir,destination in [('frei0r/licenses','licenses'),('clay','licenses/clay'),
                                   ('mini-yaml','licenses/mini-yaml'),('btrack','licenses/btrack'),
                                   ('lunasvg','licenses/lunasvg'),
+                                  ('pdf','licenses/pdf'),
                                   ('frei0r','provenance/frei0r'),('spidermonkey/provenance','provenance/spidermonkey'),
                                   ('scripts/javascript/lib','examples/lib'),('scripts/javascript/examples','examples/javascript'),
                                   ('editor/transitions','examples/transitions'),('editor/demo','examples/interview'),
@@ -71,6 +72,30 @@ def verify(archive, stage, build, evidence):
         for notice in ('LunaSVG-LICENSE','PlutoVG-LICENSE','FTL.TXT','NOTICE'):
             path=runtime/'licenses/lunasvg'/notice
             assert path.is_file() and path.stat().st_size>0,notice
+    if 'pdf' in capabilities:
+        assert archive.name == 'freej-linux-amd64-static-pdf.tar.gz'
+        for notice in ('poppler-COPYING', 'poppler-COPYING3', 'jpeg-LICENSE.md',
+                       'jpeg-README.ijg', 'pdf-musl.lock', 'manifest.json'):
+            path = runtime / 'licenses/pdf' / notice
+            assert path.is_file() and path.stat().st_size > 0, notice
+    else:
+        assert archive.name == 'freej-linux-amd64-static.tar.gz'
+    pdf_example = runtime / 'examples/javascript/pdf-slides'
+    pdf_command = [sys.executable, str(Path(__file__).parent / 'pdf/installed-show.py'),
+                    '--prefix', str(runtime), '--example', str(pdf_example),
+                    '--expect', 'on' if 'pdf' in capabilities else 'off',
+                    '--evidence', str(evidence / 'pdf-example')]
+    if 'pdf' not in capabilities:
+        # Stock archive validation predates optional Landlock isolation and must
+        # still run its other gates on kernels/containers without that facility.
+        pdf_command.append('--allow-unavailable-isolation')
+    pdf_result = subprocess.run(pdf_command)
+    if pdf_result.returncode != 0 and not (pdf_result.returncode == 77 and 'pdf' not in capabilities):
+        raise subprocess.CalledProcessError(pdf_result.returncode, pdf_command)
+    pdf_example_proof = json.loads((evidence / 'pdf-example/proof.json').read_text())
+    if pdf_result.returncode == 77:
+        assert pdf_example_proof['status'] == 'skipped' and not pdf_example_proof['subcheckExecuted']
+        assert pdf_example_proof['landlockProbe']['status'] == 'unavailable'
     # Engine notices include build-specific licenses and materialized source notices.
     for path in (docs/'spidermonkey').rglob('*'):
         relative=path.relative_to(docs/'spidermonkey')
@@ -181,7 +206,7 @@ echo("SAVED_RECIPES:"+JSON.stringify(saved));quit();
         sourceInstalledExtractedBytesEqual=True,elf=dict(x86_64=True,interpreter=False,needed=False),
         inventory=dict(pluginCount=len(catalog['plugins']),abiMatches=True,producerMatches=True),
         linkProof=dict(path=str(build/'musl-proof.json'),sha256=sha(build/'musl-proof.json')),
-        noticeProvenanceParity=parity,memberCount=len(members),svgExample=svg_example,
+        noticeProvenanceParity=parity,memberCount=len(members),svgExample=svg_example,pdfExample=pdf_example_proof,
         walkthrough={k:v for k,v in walkthrough.items() if k!='artifacts'},
         savedRecipes=dict(recipes=3,renderedFrames=15,swatches=3,exactDipPixels=512,commands=len(recipe_commands)))
     (evidence/'members.json').write_text(json.dumps(members,indent=2)+'\n')

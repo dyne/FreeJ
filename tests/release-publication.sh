@@ -39,6 +39,10 @@ cp "$skill"/references/*.md "$docs/skills/freej/references/"
 cp "$skill"/examples/path-reveal.yaml "$docs/skills/freej/examples/"
 cp -a "$skill/examples/beat-sync" "$docs/skills/freej/examples/"
 cp "$repo/scripts/javascript/examples/"beat-sync.{js,md} "$docs/scripts/javascript/examples/"
+cp -a "$repo/scripts/javascript/examples/pdf-slides" "$docs/scripts/javascript/examples/"
+cp "$repo/tests/pdf/content-slides.pdf" "$repo/tests/pdf/LICENSE-fixtures.txt" \
+    "$repo/tests/pdf/assets/LICENSE-DejaVu.txt" "$repo/doc/pdf-builds.md" \
+    "$docs/scripts/javascript/examples/pdf-slides/"
 # Generated BUNDLE references are install outputs, not checked-in ABI copies.
 touch "$docs/skills/freej/references/"{frei0r-index.md,frei0r-inventory.json,frei0r-reference.md}
 touch stage/lib/libfreej.a stage/include/freej.h stage/bin/build-helper \
@@ -99,6 +103,13 @@ freej/examples/interview/interview.py
 freej/examples/javascript/beat-sync.js
 freej/examples/javascript/beat-sync.md
 freej/examples/javascript/modern-show.js
+freej/examples/javascript/pdf-slides/LICENSE-DejaVu.txt
+freej/examples/javascript/pdf-slides/LICENSE-fixtures.txt
+freej/examples/javascript/pdf-slides/README.md
+freej/examples/javascript/pdf-slides/capture.js
+freej/examples/javascript/pdf-slides/content-slides.pdf
+freej/examples/javascript/pdf-slides/pdf-builds.md
+freej/examples/javascript/pdf-slides/show.js
 freej/examples/layouts/DejaVuSans.ttf
 freej/examples/layouts/layout-show.js
 freej/examples/layouts/layouts.js
@@ -140,6 +151,19 @@ mkdir extracted
 tar -xzf "$archive" -C extracted
 test "$(cat extracted/freej/VERSION)" = 2.0.1
 extracted/freej/bin/freej -v
+
+# The opt-in PDF artifact has its own identity and retains renderer notices.
+stock_sha=$(sha256sum "$archive")
+mkdir -p "$docs/pdf"
+printf 'PDF license fixture\n' > "$docs/pdf/poppler-COPYING"
+printf 'profile=static\nVersion: 2.0.1\ncapabilities=sdl pdf\n' > stage/lib/pkgconfig/freej.pc
+bash "$scripts/package-static-runtime.sh" 2.0.1 stage packages
+test -s packages/freej-linux-amd64-static-pdf.tar.gz
+tar -xOf packages/freej-linux-amd64-static-pdf.tar.gz freej/licenses/pdf/poppler-COPYING | grep -Fxq 'PDF license fixture'
+test "$(sha256sum "$archive")" = "$stock_sha"
+rm -r "$docs/pdf"
+rm packages/freej-linux-amd64-static-pdf.tar.gz
+printf 'profile=static\nVersion: 2.0.1\n' > stage/lib/pkgconfig/freej.pc
 
 # Exercise installation from the exact published tree, including a repeat and a failed download check.
 cat > bin/curl <<'STUB'

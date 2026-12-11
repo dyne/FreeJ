@@ -73,10 +73,21 @@ if '#define WITH_LUNASVG 1' in (build / 'config.h').read_text().splitlines():
         assert f'{path.relative_to(build)}(' in text, f'No linked member from {path}'
 target_archives = sorted({str((build / value).resolve())
                           for value in re.findall(r'(?m)^LOAD (.+\.a)$', text)})
+pdf_archives = set()
+if '#define WITH_PDF 1' in (build / 'config.h').read_text().splitlines():
+    cache = dict(line.split('=', 1) for line in (build / 'CMakeCache.txt').read_text().splitlines()
+                 if '=' in line and not line.startswith(('#', '//')))
+    pdf_stage = Path(cache['FREEJ_PDF_SDK:PATH']).resolve()
+    pdf_proof = json.loads((pdf_stage / 'manifest.json').read_text())
+    for name in ('poppler-cpp', 'poppler', 'jpeg'):
+        path = pdf_stage / f'lib/lib{name}.a'
+        assert sha(path) == pdf_proof['files'][f'lib/lib{name}.a'], name
+        assert str(path) in target_archives and f'{path}(' in text, f'No PDF archive origin: {name}'
+        pdf_archives.add(path)
 for value in target_archives:
     path = Path(value).resolve()
     assert (path.is_relative_to(sdk) or path.is_relative_to(engine / 'stage')
-            or path.is_relative_to(build) or path == bundle_archive), value
+            or path.is_relative_to(build) or path == bundle_archive or path in pdf_archives), value
 elf = {}
 for option in ['-hW', '-lW', '-dW']:
     elf[option] = subprocess.check_output(['readelf', option, str(binary)], text=True)

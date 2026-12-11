@@ -45,6 +45,11 @@ include("''' + str(repo / 'cmake/PdfBackend.cmake') + '''")
     assert status != 0 and 'requires poppler-cpp: install libpoppler-cpp-dev' in output, output
     status, output = configure('static', '-DFREEJ_WITH_PDF=ON', '-DFREEJ_STRICT_STATIC=ON')
     assert status != 0 and 'verified static Poppler archive closure' in output, output
+    marker.unlink(missing_ok=True)
+    status, output = configure('foreign-static', '-DFREEJ_WITH_PDF=ON', '-DFREEJ_STRICT_STATIC=ON',
+                               '-DFREEJ_MOZJS_STAGE=' + str(root / 'missing-engine'),
+                               '-DFREEJ_PDF_SDK=' + str(root / 'foreign-pdf'))
+    assert status != 0 and 'PDF target archive qualification failed' in output and not marker.exists(), output
     status, output = configure('wasi', '-DFREEJ_WITH_PDF=ON', '-DCMAKE_SYSTEM_NAME=WASI')
     assert status != 0 and 'FREEJ_WITH_PDF is supported only by native builds' in output, output
 # The WASI reactor has its own scene bindings and explicit renderer source list.
@@ -53,5 +58,5 @@ wasm_build = (repo / 'src/wasm/CMakeLists.txt').read_text()
 wasm_bindings = (repo / 'src/wasm/scene.cpp').read_text()
 assert not any(name in wasm_build for name in ('pdf_layer', 'pdf_document', 'pdf_page_controller', 'poppler'))
 assert 'PDFLayer' not in wasm_bindings
-print('PDF configuration: 8 checks passed (macro, capability, private headers, OFF, missing module, '
-      'static guard, WASI guard, separate WASI source/binding assembly)')
+print('PDF configuration: 9 checks passed (macro, capability, private headers, OFF, missing module, '
+      'static guard, foreign overlay rejection without host lookup, WASI guard, separate WASI source/binding assembly)')

@@ -1,0 +1,14 @@
+{
+  "poppler": {
+    "version": "25.03.0",
+    "url": "https://poppler.freedesktop.org/poppler-25.03.0.tar.xz",
+    "sha256": "97da4ff88517a6bbd729529f195f85c8d7a0c3bb4a3d57cb0c685cbb052fe837",
+    "verification": "https://deb.debian.org/debian/pool/main/p/poppler/poppler_25.03.0-5+deb13u4.dsc"
+  },
+  "jpeg": {
+    "version": "3.1.1",
+    "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.1/libjpeg-turbo-3.1.1.tar.gz",
+    "sha256": "aadc97ea91f6ef078b0ae3a62bba69e008d9a7db19b34e4ac973b19b71b4217c",
+    "verification": "https://api.github.com/repos/libjpeg-turbo/libjpeg-turbo/releases/tags/3.1.1"
+  }
+}

@@ -1,7 +1,7 @@
 install(FILES freej.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
 install(FILES legacy-reference.md capabilities.md native-dependencies.md native-profiles.md
     native-ci.md scripting-contracts.md scripting-picture.md scripting-recipes.md spidermonkey-port.md wasm-portability.md
-    editor.md editing-guide.md
+    editor.md editing-guide.md pdf-builds.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES editor-project.schema.json editor-example.json editor-sequence.schema.json editor-sequence-example.json
     editor-patch.schema.json editor-title.schema.json editor-control.schema.json
@@ -11,6 +11,11 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     editor-vector-cue.schema.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
+set(freej_pdf_example "${CMAKE_INSTALL_DOCDIR}/scripts/javascript/examples/pdf-slides")
+install(FILES "${PROJECT_SOURCE_DIR}/tests/pdf/content-slides.pdf"
+    "${PROJECT_SOURCE_DIR}/tests/pdf/LICENSE-fixtures.txt"
+    "${PROJECT_SOURCE_DIR}/tests/pdf/assets/LICENSE-DejaVu.txt"
+    pdf-builds.md DESTINATION "${freej_pdf_example}")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/clay/LICENSE.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/clay")
 install(FILES "${PROJECT_SOURCE_DIR}/lib/mini-yaml/LICENSE" DESTINATION "${CMAKE_INSTALL_DOCDIR}/mini-yaml")
 if(FREEJ_MOZJS_STAGE)

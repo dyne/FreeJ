@@ -44,9 +44,11 @@ with -DFREEJ_WITH_PDF=ON. It uses only Poppler's public C++ API and requires its
 Splash raster backend. The enabled build advertises pdf in the installed
 freej.pc capabilities and defines WITH_PDF in config.h; Poppler headers remain
 private to the backend. The initial compatibility checks use Poppler 25.03.0.
-PDF-off builds do not query or link Poppler. PDF-enabled strict-static builds
-are rejected until a target Poppler archive closure is qualified; the default
-static release stays PDF-off.
+PDF-off builds do not query or link Poppler. The default static release stays
+PDF-off. The qualified optional musl build requires FREEJ_PDF_SDK from
+tests/pdf-musl-sdk.py; it verifies the pinned sources, compiler and archive
+closure without using host Poppler libraries. See doc/pdf-builds.md for the
+build route, measured cost and rendering limits.
 
 Maintaining the Linux native build
 -----------------------------------
