@@ -502,6 +502,12 @@ if(NOT FREEJ_STRICT_STATIC)
         "${PIPEWIRE_LIBDIR}" "$<TARGET_FILE:beat-click-source>" "$<TARGET_FILE:freej>"
         "$<TARGET_FILE:beat-timing-observer>")
     set_tests_properties(freej-script-beat-live PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
+    add_test(NAME freej-example-beat-sync COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/audio/beat-sync.py" "${PIPEWIRE_PREFIX}/bin/pipewire"
+        "${PIPEWIRE_LIBDIR}" "$<TARGET_FILE:beat-click-source>" "$<TARGET_FILE:freej>"
+        "$<TARGET_FILE:beat-timing-observer>"
+        "${PROJECT_SOURCE_DIR}/scripts/javascript/examples/beat-sync.js")
+    set_tests_properties(freej-example-beat-sync PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 25)
 endif()
 
 if(FREEJ_FREI0R_BUNDLED)

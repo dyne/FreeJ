@@ -17,6 +17,7 @@ static void *audio_argument = nullptr;
 static bool pulse_source = false;
 static bool visible_audio = false;
 static bool trace_beat_input = false;
+static bool trace_beat_phase = false;
 static const float *source_output = nullptr;
 static uint64_t sample_position, previous_xrun;
 
@@ -31,6 +32,7 @@ __attribute__((constructor)) static void open_trace()
     pulse_source = std::getenv("FREEJ_TIMING_PULSE_SOURCE") != nullptr;
     visible_audio = std::getenv("FREEJ_TIMING_VISIBLE_AUDIO") != nullptr;
     trace_beat_input = std::getenv("FREEJ_TIMING_BEAT_INPUT") != nullptr;
+    trace_beat_phase = std::getenv("FREEJ_TIMING_BEAT_PHASE") != nullptr;
 }
 
 template<class Function>
@@ -65,17 +67,30 @@ extern "C" bool SDLCALL SDL_UpdateWindowSurface(SDL_Window *window)
 {
     static const auto update = next_symbol<decltype(&SDL_UpdateWindowSurface)>("SDL_UpdateWindowSurface");
     int marker = -1;
-    if (visible_audio) {
+    int phase_x = -1;
+    if (visible_audio || trace_beat_phase) {
         auto *surface = SDL_GetWindowSurface(window);
         Uint8 r, g, b;
         if (!surface || surface->w != 80 || surface->h != 60 ||
             !SDL_ReadSurfacePixel(surface, 20, 16, &r, &g, &b, nullptr))
             std::abort();
         marker = (r << 16) | (g << 8) | b;
+        if (trace_beat_phase) {
+            for (int x = 0; x < surface->w; ++x) {
+                if (!SDL_ReadSurfacePixel(surface, x, 46, &r, &g, &b, nullptr))
+                    std::abort();
+                if (r == 0x38 && g == 0xef && b == 0xd0) {
+                    phase_x = x;
+                    break;
+                }
+            }
+        }
     }
     const auto submitted = monotonic_ns();
     const bool result = update(window);
     event("present", result ? 0 : -1, visible_audio ? marker : 0, submitted);
+    if (trace_beat_phase)
+        event("phase-pixel", phase_x, 0, submitted);
     return result;
 }
 

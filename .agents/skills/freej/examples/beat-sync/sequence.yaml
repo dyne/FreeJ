@@ -1,0 +1,162 @@
+format: freej-edit
+version: 2
+id: beat-sync
+revision: 1
+canvas:
+  width: 192
+  height: 120
+cadence:
+  num: 25
+  den: 1
+audio:
+  sample_rate: 48000
+  channels: 1
+assets:
+  - id: cards
+    path: colors.mkv
+  - id: clicks
+    path: clicks.wav
+tracks:
+  - id: pulse-card
+    kind: video
+  - id: phase-card
+    kind: video
+  - id: rhythm
+    kind: audio
+clips:
+  - id: pulse
+    asset: cards
+    track: pulse-card
+    stream: 0
+    at:
+      num: 0
+      den: 1
+    range:
+      unit: time
+      start:
+        num: 0
+        den: 1
+      end:
+        num: 8
+        den: 1
+    fade_in:
+      num: 0
+      den: 1
+    fade_out:
+      num: 0
+      den: 1
+    transform:
+      fit: fit
+      rotation: 0
+      crop: null
+      controls:
+        scale:
+          value: 0.4
+          interpolation: hold
+          keys: []
+        x:
+          value: -58
+          interpolation: hold
+          keys: []
+        y:
+          value: -24
+          interpolation: hold
+          keys: []
+  - id: sweep
+    asset: cards
+    track: phase-card
+    stream: 1
+    at:
+      num: 0
+      den: 1
+    range:
+      unit: time
+      start:
+        num: 0
+        den: 1
+      end:
+        num: 8
+        den: 1
+    fade_in:
+      num: 0
+      den: 1
+    fade_out:
+      num: 0
+      den: 1
+    transform:
+      fit: fit
+      rotation: 0
+      crop: null
+      controls:
+        scale:
+          value: 0.2
+          interpolation: hold
+          keys: []
+        y:
+          value: 30
+          interpolation: hold
+          keys: []
+  - id: click-track
+    asset: clicks
+    track: rhythm
+    stream: 0
+    at:
+      num: 1
+      den: 1
+    range:
+      unit: time
+      start:
+        num: 1
+        den: 2
+      end:
+        num: 15
+        den: 2
+    fade_in:
+      num: 0
+      den: 1
+    fade_out:
+      num: 0
+      den: 1
+    transform: null
+audio_reactions:
+  - id: flash-on-beat
+    tap: pre:rhythm
+    feature: beat_pulse
+    analysis:
+      detector: btrack-v1
+    target:
+      kind: clip
+      id: pulse
+      parameter: opacity
+    pulse_duration:
+      num: 1
+      den: 8
+    gain: 0.8
+    bias: 0.2
+    min: 0.2
+    max: 1
+    attack:
+      num: 0
+      den: 1
+    release:
+      num: 0
+      den: 1
+  - id: sweep-between-beats
+    tap: pre:rhythm
+    feature: beat_phase
+    analysis:
+      detector: btrack-v1
+    target:
+      kind: clip
+      id: sweep
+      parameter: x
+    gain: 100
+    bias: -58
+    min: -58
+    max: 42
+    attack:
+      num: 0
+      den: 1
+    release:
+      num: 0
+      den: 1

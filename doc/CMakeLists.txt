@@ -60,6 +60,7 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/skills"
     FILES_MATCHING PATTERN "*.md" PATTERN "*.py" PATTERN "*.js"
     PATTERN "*.json" PATTERN "*.yaml"
+    PATTERN "clicks.wav" PATTERN "colors.mkv"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
 install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_skill}/guide")
 install(DIRECTORY editor-demo/keynote DESTINATION "${freej_skill}/guide/editor-demo"
