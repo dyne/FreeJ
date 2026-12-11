@@ -172,10 +172,12 @@ The [capability ledger](capabilities.md) records the historical reference.
 Both profiles also run the installed modern JavaScript example and compile
 an external C++20 consumer against the staged package. The normal and
 `--static` pkg-config queries are logged and checked against each other.
-The shared loader must resolve `libfreej.so.1` and the staged SpiderMonkey
-and FFmpeg libraries from the package. The loader audit checks the movie
-libraries against the pinned SDK binaries. The selected compatibility SDK
-and system supply the remaining shared libraries.
+The CLI and C++ consumer must both require `libfreej.so.2` and resolve it
+from the staged package, which reports ABI `2` through pkg-config. The
+shared loader also resolves the staged SpiderMonkey and FFmpeg libraries
+from the package. The loader audit checks the movie libraries against the
+pinned SDK binaries. The selected compatibility SDK and system supply the
+remaining shared libraries.
 
 The `edit-verify` CTest installs into a private prefix and runs the CLI with
 a fresh home and no display or audio server. On Debian 13 it uses the

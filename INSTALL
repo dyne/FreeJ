@@ -24,6 +24,11 @@ the selected profile and capabilities. CMake uses ccache if available and
 respects explicitly selected compiler launchers. Disable automatic ccache
 detection with -DFREEJ_USE_CCACHE=OFF.
 
+The compatibility profile installs libfreej.so.2. Rebuild C++ consumers
+against the installed ABI 2 headers and relink them. Keep older binaries
+with their matching shared libraries. Query the installed ABI with
+`pkg-config --variable=abi_version freej`.
+
 Use -DFREEJ_NATIVE_PROFILE=static with -DFREEJ_NATIVE_SDK and
 -DFREEJ_FREI0R_BUNDLE pointing to the locked SDKs described in the profile
 guide. The static package includes the archives needed by installed consumers.

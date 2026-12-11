@@ -63,18 +63,19 @@ the built-in effects.
 
 ### Native SDK transition
 
-The shared package uses the SONAME `libfreej.so.1`. Rebuild C++ clients
-against the new headers and relink them. The old `libfreej.so.0` ABI used
-different `Context` and script object layouts and exported the legacy
-SpiderMonkey API. Keep binaries linked to `libfreej.so.0` with their
-original library and SDK. Rebuild consumers of the static archive too.
+The shared package uses the SONAME `libfreej.so.2`. Beat tracking changed
+the layouts of `AudioCollector` and the script contexts. Rebuild C++ clients
+against the ABI 2 headers and relink them. Keep binaries linked to
+`libfreej.so.1` or `libfreej.so.0` with their matching libraries and SDKs.
+Rebuild consumers of the static archive too.
 The installed `freej.h` and `freej_plugin.h` C headers and the frei0r
 plugin interface retain their existing definitions.
 
 Use C++20 with the system C++ runtime from Debian 13 amd64. The tested
 compiler is GCC/G++ 12.4.0 from the native SDK. The installed `freej.pc`
 includes the pinned JSAPI headers and `XP_UNIX`, exposes the ABI generation
-as `abi_version`, and reports the engine release as `spidermonkey_version`.
+as `abi_version` (currently `2`), and reports the engine release as
+`spidermonkey_version`.
 Use the native dependency development SDKs from the corresponding profile
 when compiling against FreeJ. The staged static SDK supplies its link archives
 and emits the full grouped link with both `pkg-config --cflags --libs freej`
@@ -193,15 +194,15 @@ ctest --test-dir "$build" --output-on-failure --no-tests=error \
 cmake --install "$build"
 ```
 
-The install includes `libfreej.so.1` and the pinned SpiderMonkey shared
+The install includes `libfreej.so.2` and the pinned SpiderMonkey shared
 library. Its loader path includes the local SDL SDK. Keep the SDL prefix
 in place while using this install. Check the dependencies on the installed
 engine, where FFmpeg and PipeWire are linked:
 
 ```bash
 "$prefix/bin/freej" -v
-ldd "$prefix/lib/libfreej.so.1"
-readelf -d "$prefix/lib/libfreej.so.1" | grep -E 'NEEDED|RUNPATH'
+ldd "$prefix/lib/libfreej.so.2"
+readelf -d "$prefix/lib/libfreej.so.2" | grep -E 'SONAME|NEEDED|RUNPATH'
 ```
 
 The FFmpeg and PipeWire entries should resolve to Debian's system library
@@ -247,7 +248,7 @@ Python 3, m4, LLVM objdump and zlib development headers. Set
 reuse them by checksum. The build uses ccache when available.
 
 The compatibility package installs `libmozjs-161.so` beside
-`libfreej.so.1`. FreeJ uses relative loader paths within the package
+`libfreej.so.2`. FreeJ uses relative loader paths within the package
 and the compatibility profile's external SDL, PipeWire and other runtime
 libraries from the SDK or system. The static package includes the engine, Rust and pure-virtual
 support archives with the profile's link group. The Mozilla license texts,

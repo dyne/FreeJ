@@ -223,7 +223,8 @@ and local mozglue environment symbols. The executable then uses glibc's
 `getenv`, `setenv` and related functions directly. Mozilla's shared-library
 interposers look up the next dynamic definition, which a static link cannot
 supply. The public C++ headers and replay observer use the installed SDK's
-JS headers and `XP_UNIX` flags. Rebuild C++ clients for the ABI 1 library.
+JS headers and `XP_UNIX` flags. Rebuild C++ clients for the ABI 2 library,
+which includes changes to the script context layouts for BeatSource.
 
 The process uses a persistent script owner thread. Live parsers share one
 physical JSContext and each console, loaded show and native compatibility

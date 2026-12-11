@@ -232,7 +232,6 @@ PY
         grep -q '(NEEDED)' "$out/freej.elf.txt"
         LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" ldd "$stage/bin/freej" > "$out/freej.ldd.txt"
         readelf -dW "$stage/lib/libfreej.so" "$stage/lib/libmozjs-"*.so > "$out/shared-sdk.elf.txt"
-        grep -Eq 'SONAME.*\[libfreej\.so\.1\]' "$out/shared-sdk.elf.txt"
         mozjs_loaded=$(awk '$1 ~ /^libmozjs-[0-9]+\.so$/ && $2 == "=>" { print $3 }' "$out/freej.ldd.txt")
         test "$(realpath -- "$mozjs_loaded")" = "$(realpath -- "$stage/lib/libmozjs-"*.so)"
         for library in avcodec avformat avutil swscale swresample avfilter; do
@@ -269,6 +268,7 @@ PY
         fi
         static_show 2>&1 | tee "$out/show.log"
     else
+        bash tests/check-native-shared-abi.sh "$stage" "$build_work/factory" "$out"
         LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" SDL_VIDEODRIVER=dummy \
             "$build_work/factory" | tee "$out/factory.log"
         compatibility_show 2>&1 | tee "$out/show.log"
