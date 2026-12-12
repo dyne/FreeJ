@@ -42,6 +42,6 @@ function(freej_add_blender_playback)
     target_link_libraries(freej_blender_playback PRIVATE PkgConfig::SDL PkgConfig::SDL_IMAGE Threads::Threads ${CMAKE_DL_LIBS})
     install(FILES "${source}/LICENSE" DESTINATION "${CMAKE_INSTALL_DOCDIR}/threepp" RENAME threepp-LICENSE)
     install(DIRECTORY "${source}/notices/" DESTINATION "${CMAKE_INSTALL_DOCDIR}/threepp")
-    install(FILES "${vendor}/NOTICE" "${vendor}/manifest.json" "${vendor}/playback.patch"
+    install(FILES "${vendor}/NOTICE" "${vendor}/manifest.json"
         DESTINATION "${CMAKE_INSTALL_DOCDIR}/threepp")
 endfunction()

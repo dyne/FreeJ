@@ -40,6 +40,10 @@ cp "$skill"/examples/path-reveal.yaml "$docs/skills/freej/examples/"
 cp -a "$skill/examples/beat-sync" "$docs/skills/freej/examples/"
 cp "$repo/scripts/javascript/examples/"beat-sync.{js,md} "$docs/scripts/javascript/examples/"
 cp -a "$repo/scripts/javascript/examples/pdf-slides" "$docs/scripts/javascript/examples/"
+cp -a "$repo/scripts/javascript/examples/blender-playback" "$docs/scripts/javascript/examples/"
+cp "$repo/tests/blender/fixtures/baked-linear.glb" "$docs/scripts/javascript/examples/blender-playback/scene.glb"
+cp "$skill/examples/beat-sync/clicks.wav" "$repo/doc/blender-javascript.md" "$repo/doc/blender-export.md" \
+    "$docs/scripts/javascript/examples/blender-playback/"
 cp "$repo/tests/pdf/content-slides.pdf" "$repo/tests/pdf/LICENSE-fixtures.txt" \
     "$repo/tests/pdf/assets/LICENSE-DejaVu.txt" "$repo/doc/pdf-builds.md" \
     "$docs/scripts/javascript/examples/pdf-slides/"
@@ -102,6 +106,14 @@ freej/examples/interview/design_study.py
 freej/examples/interview/interview.py
 freej/examples/javascript/beat-sync.js
 freej/examples/javascript/beat-sync.md
+freej/examples/javascript/blender-playback/LICENSE-media.txt
+freej/examples/javascript/blender-playback/README.md
+freej/examples/javascript/blender-playback/blender-export.md
+freej/examples/javascript/blender-playback/blender-javascript.md
+freej/examples/javascript/blender-playback/clicks.wav
+freej/examples/javascript/blender-playback/moving.mkv
+freej/examples/javascript/blender-playback/scene.glb
+freej/examples/javascript/blender-playback/show.js
 freej/examples/javascript/modern-show.js
 freej/examples/javascript/pdf-slides/LICENSE-DejaVu.txt
 freej/examples/javascript/pdf-slides/LICENSE-fixtures.txt

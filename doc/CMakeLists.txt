@@ -1,7 +1,7 @@
 install(FILES freej.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
 install(FILES legacy-reference.md capabilities.md native-dependencies.md native-profiles.md
     native-ci.md scripting-contracts.md scripting-picture.md scripting-recipes.md spidermonkey-port.md wasm-portability.md
-    editor.md editing-guide.md pdf-builds.md
+    editor.md editing-guide.md pdf-builds.md blender-javascript.md blender-export.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES editor-project.schema.json editor-example.json editor-sequence.schema.json editor-sequence-example.json
     editor-patch.schema.json editor-title.schema.json editor-control.schema.json
@@ -12,6 +12,11 @@ install(FILES editor-project.schema.json editor-example.json editor-sequence.sch
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/editor")
 set(freej_editor_demo "${CMAKE_INSTALL_DOCDIR}/editor/demo")
 set(freej_pdf_example "${CMAKE_INSTALL_DOCDIR}/scripts/javascript/examples/pdf-slides")
+set(freej_blender_example "${CMAKE_INSTALL_DOCDIR}/scripts/javascript/examples/blender-playback")
+install(FILES "${PROJECT_SOURCE_DIR}/tests/blender/fixtures/baked-linear.glb"
+    DESTINATION "${freej_blender_example}" RENAME scene.glb)
+install(FILES "${PROJECT_SOURCE_DIR}/.agents/skills/freej/examples/beat-sync/clicks.wav"
+    blender-javascript.md blender-export.md DESTINATION "${freej_blender_example}")
 install(FILES "${PROJECT_SOURCE_DIR}/tests/pdf/content-slides.pdf"
     "${PROJECT_SOURCE_DIR}/tests/pdf/LICENSE-fixtures.txt"
     "${PROJECT_SOURCE_DIR}/tests/pdf/assets/LICENSE-DejaVu.txt"

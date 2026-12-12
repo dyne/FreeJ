@@ -1,4 +1,15 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(FREEJ_WITH_BLENDER)
+    set(blender_installed_expect on)
+else()
+    set(blender_installed_expect off)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME blender-installed-show COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/installed-show.py"
+        --build "${PROJECT_BINARY_DIR}" --expect "${blender_installed_expect}" --allow-unavailable-isolation)
+    set_tests_properties(blender-installed-show PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+endif()
 add_test(NAME blender-vendor-manifest COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/lib/threepp/extract.py")
 if(FREEJ_WITH_BLENDER)
@@ -473,6 +484,21 @@ endif()
 freej_engine_test(movie-replay-test show-replay/movie-replay-test.cpp)
 freej_engine_test(freej-script-test script.cpp)
 target_sources(freej-script-test PRIVATE pdf/js-show.cpp)
+target_sources(freej-script-test PRIVATE blender/js-show.cpp)
+if(FREEJ_WITH_BLENDER)
+    add_test(NAME blender-js-show COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
+        "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/blender" blender-js-show)
+    set_tests_properties(blender-js-show PROPERTIES TIMEOUT 60
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_SHADER_CACHE_DISABLE=true;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=")
+    add_test(NAME blender-js-no-context COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
+        "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/blender" blender-js-show)
+    set_tests_properties(blender-js-no-context PROPERTIES TIMEOUT 30
+        ENVIRONMENT "FREEJ_BLENDER_JS_NO_CONTEXT=1;SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=;__EGL_VENDOR_LIBRARY_FILENAMES=/freej-missing-egl-vendor.json")
+else()
+    add_test(NAME blender-js-absent COMMAND freej-script-test blender-js-show . .)
+endif()
 if(FREEJ_WITH_PDF)
     add_test(NAME pdf-js-show COMMAND freej-script-test pdf-js-show)
     set_tests_properties(pdf-js-show PROPERTIES TIMEOUT 45
