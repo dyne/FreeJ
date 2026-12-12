@@ -364,6 +364,7 @@ struct Preflight {
                 require(targets.emplace(ni,path).second,"duplicate animation channel target");
                 const auto& output=acc(samplers[si].at("output")); require(output.width==(path=="rotation"?4:3),"animation output width mismatch");
                 charge(output.count,output.width*8+8); // copied track values/times per channel
+                charge(output.count,5*sizeof(double)); // immutable transport samples
                 if(path=="rotation") for(std::size_t i=0;i<output.count;++i) {
                     double norm=0; for(std::size_t k=0;k<4;++k) norm+=value(output,i,k)*value(output,i,k);
                     require(std::abs(norm-1)<0.001,"animation rotation quaternion is not normalized");
@@ -382,7 +383,9 @@ Lookup lookup(const auto& items,const std::string& name) {
 }
 } // namespace
 
-Scene::Scene():state_(std::make_unique<SceneRuntime>()) {}
+Scene::Scene(Now now):now_(std::move(now)),state_(std::make_unique<SceneRuntime>()) {
+    if(!now_) throw std::invalid_argument("Blender transport requires a monotonic clock");
+}
 Scene::~Scene()=default;
 bool Scene::open(const std::filesystem::path& path,std::string& error,const ImportLimits& limits) {
     try {
@@ -407,6 +410,11 @@ bool Scene::open_bytes(const Bytes& bytes,std::string& error,const ImportLimits&
             std::optional<std::uint32_t> parent;
             if(checked.parents.count(index)) parent=checked.parents.at(index);
             candidate->parts.push_back({{0,static_cast<std::uint32_t>(index)},nodes[index].value("name",""),parent});
+            const auto& object=*candidate->model.nodes.at(static_cast<int>(index));
+            candidate->rest.emplace(index,SceneRuntime::Transform{
+                {object.position.x,object.position.y,object.position.z},
+                {object.scale.x,object.scale.y,object.scale.z},
+                {object.quaternion.x,object.quaternion.y,object.quaternion.z,object.quaternion.w},object.visible});
             const auto& n=nodes[index];
             if(n.contains("camera")) {
                 const auto& camera=checked.doc["cameras"][natural(n["camera"])];
@@ -430,7 +438,34 @@ bool Scene::open_bytes(const Bytes& bytes,std::string& error,const ImportLimits&
         }
         const auto& animations=list(checked.doc,"animations");
         require(candidate->model.animations.size()==animations.size(),"loader omitted animation clip");
-        for(std::size_t i=0;i<animations.size();++i) candidate->clips.push_back({{0,static_cast<std::uint32_t>(i),Handle::Kind::clip},animations[i].value("name",""),candidate->model.animations[i]->getDuration()});
+        for(std::size_t i=0;i<animations.size();++i) {
+            const auto& animation=animations[i];
+            std::vector<SceneRuntime::Channel> channels;
+            double duration=0;
+            for(const auto& source:list(animation,"channels")) {
+                const auto& sampler=animation["samplers"][natural(source["sampler"])];
+                const auto& times=checked.acc(sampler["input"]);
+                const auto& values=checked.acc(sampler["output"]);
+                SceneRuntime::Channel channel;
+                channel.node=natural(source["target"]["node"]);
+                const auto path=source["target"]["path"].get<std::string>();
+                channel.path=path=="translation" ? SceneRuntime::Channel::Path::position :
+                    path=="rotation" ? SceneRuntime::Channel::Path::rotation : SceneRuntime::Channel::Path::scale;
+                channel.step=sampler.value("interpolation","LINEAR")=="STEP";
+                channel.times.reserve(times.count);
+                channel.values.reserve(times.count);
+                for(std::size_t key=0;key<times.count;++key) {
+                    channel.times.push_back(checked.value(times,key,0));
+                    std::array<double,4> value{};
+                    for(std::size_t axis=0;axis<values.width;++axis) value[axis]=checked.value(values,key,axis);
+                    channel.values.push_back(value);
+                }
+                duration=std::max(duration,channel.times.back());
+                channels.push_back(std::move(channel));
+            }
+            candidate->clips.push_back({{0,static_cast<std::uint32_t>(i),Handle::Kind::clip},animation.value("name",""),duration});
+            candidate->channels.push_back(std::move(channels));
+        }
         candidate->model.scene->updateMatrixWorld(true);
         // Allocate identity only after every fallible construction/validation step.
         candidate->generation=next_generation.fetch_add(1);
@@ -456,6 +491,11 @@ std::optional<Pose> Scene::pose(Handle h) const {
     p.position={o.position.x,o.position.y,o.position.z}; p.scale={o.scale.x,o.scale.y,o.scale.z};
     p.quaternion={o.quaternion.x,o.quaternion.y,o.quaternion.z,o.quaternion.w};
     std::copy(o.matrixWorld->elements.begin(),o.matrixWorld->elements.end(),p.world.begin());
+    p.visible=o.visible;
+    p.effective_visible=true;
+    for(auto* ancestor=&o;ancestor;ancestor=ancestor->parent) {
+        if(!ancestor->visible) { p.effective_visible=false; break; }
+    }
     return p;
 }
 SceneRuntime& Scene::runtime() { return *state_; }
