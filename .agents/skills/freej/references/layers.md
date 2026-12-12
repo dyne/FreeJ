@@ -10,8 +10,12 @@ directory with `freej -s 128x96 -j show.js`. It ships the original sampled
 Blender model, moving FFV1 footage and a decoded-file click cue; no Blender or
 external command is needed to play it. OFF builds explain the missing feature.
 
-Open embedded-resource GLB, list `parts()`, `clips()` and `cameras()`, select a
-clip, and keep fresh inventory IDs. For beats use
+Create `new BlenderLayer(width, height)` and call `open(path)` with a
+self-contained GLB. Use `parts()`, `clips()` and `cameras()` to list named
+objects, authored animations and cameras before calling `selectClip(id)`
+or `selectCamera(id)`. Keep fresh inventory IDs. Attach the layer with
+`add_layer(scene)` and use `set_blit('SRCALPHA')` to place 3D objects,
+logos or animated titles over footage. For beats use
 `scene.setPart(id, {scale:[1.4,1.4,1.4]})`; use `clearPart(id)` to restore the
 current authored sample. Controls use local glTF meters/+Y-up and intrinsic
 XYZ Euler radians. Successful reopen invalidates old IDs; duplicate names and
@@ -20,10 +24,11 @@ its frozen time. Use `pause(); sample(seconds)` for exact publication before
 capture; live controls otherwise queue the next redraw. This is JavaScript
 playback, with no new saved-edit YAML syntax.
 
-Follow the example's `blender-export.md` for named objects/actions, embedded
-resources and Blender 4.5.9's verified Always Sample Animations/frame-step-1
-settings. CUBICSPLINE requires baking to LINEAR/STEP. The same directory's
-`blender-javascript.md` documents camera/light defaults and all methods.
+Use the [Blender export guide](../guide/blender-export.md) for named
+objects and actions, embedded resources and sampled animation. Bake
+CUBICSPLINE animation to LINEAR or STEP. The
+[BlenderLayer JavaScript API](../guide/blender-javascript.md) documents the
+supported scene data, camera and light defaults, and layer methods.
 
 ## Present a PDF deck
 

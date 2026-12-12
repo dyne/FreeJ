@@ -1,6 +1,6 @@
 ---
 name: freej
-description: Use whenever FreeJ is mentioned for live video mixing, effects, captions and subtitles, footage editing, file rendering, sync to the beat, cut on the beat, pulse this value, or pulse this parameter.
+description: Use whenever FreeJ, Blender, or 3D is mentioned, including 3D rendering, 3D objects and scenes, loading Blender objects or .blend, .glb, or .gltf assets, live video mixing, effects, captions and subtitles, footage editing, file rendering, sync to the beat, cut on the beat, pulse this value, or pulse this parameter.
 ---
 
 # FreeJ
@@ -11,6 +11,16 @@ Use `freej edit capabilities` for that build’s effects, controls, and delivery
 presets. The generated frei0r index and reference live beside this skill.
 For “sync to the beat”, “pulse this value”, or “pulse this parameter”, [choose a signal and bind the control](references/automation.md#sync-to-the-beat-or-pulse-a-control).
 Use the [FreeJ guide](guide/editing-guide.md) to choose a live show or saved sequence.
+
+## Work with 3D scenes
+
+For Blender, loading a 3D object, or rendering a 3D scene, start with
+[BlenderLayer](references/layers.md#play-blender-parts-over-video).
+Inspect the source format. Open a supported self-contained GLB with
+`BlenderLayer`. For a `.blend` project or loose `.gltf`, follow the
+[Blender GLB export guide](guide/blender-export.md).
+Use the [JavaScript API](guide/blender-javascript.md) to inspect named objects,
+select an authored camera or animation, composite over video, and capture exact frames.
 
 When a user asks for a cue, score, timeline, or scenes assembled in YAML, deliver a
 native FreeJ sequence that opens directly with `freej edit play`. Use documented

@@ -22,6 +22,16 @@ See INSTALL for the profile build, adapter rebuild and installed client.
   when linking archives. movie-replay-test checks decoding, end-of-stream
   drain, seek, reopen and resampling against tests/show-replay/movie-av.mov.
 
+* Blender layer. BlenderLayer(width, height) loads a self-contained GLB
+  for 3D rendering, authored animation playback, named object controls,
+  camera selection and transparent compositing. Start at
+  src/blender_layer_js.cpp for the JS binding, src/blender_layer.cpp for
+  layer lifecycle and frame publication, and src/media/blender_raster.cpp
+  for scene evaluation and rendering. The Linux static build uses Ray
+  on the CPU. The Linux compatibility profile uses EGL when enabled.
+  See doc/blender-javascript.md for the JavaScript API and
+  doc/blender-export.md for supported Blender export settings.
+
 * OSC controller. src/osc_ctrl.cpp registers OscController/core with
   FACTORY_REGISTER_INSTANTIATOR. The JS class is registered in
   src/jsparser.cpp. The liblo receiver copies its borrowed route and

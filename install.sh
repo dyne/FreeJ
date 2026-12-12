@@ -57,7 +57,7 @@ if [[ ! -f freej/$skill/SKILL.md ]]; then
             # Materialize the guide and templates reached through the checkout's doc link.
             rm -- "freej/$skill/guide"
             mkdir -p "freej/$skill/guide/editor-demo"
-            cp -- "$checkout/$skill/guide/"{editor,editing-guide,scripting-picture,scripting-recipes}.md "freej/$skill/guide/"
+            cp -- "$checkout/$skill/guide/"{blender-export,blender-javascript,editor,editing-guide,scripting-picture,scripting-recipes}.md "freej/$skill/guide/"
             cp -R -- "$checkout/$skill/guide/editor-demo/keynote" "freej/$skill/guide/editor-demo/"
         fi
     elif [[ -f freej/$legacy_skill/SKILL.md ]]; then

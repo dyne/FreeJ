@@ -147,6 +147,7 @@ For shared typography and palette roles, see [Design an edit with Impeccable](de
 | Generate picture or text | Use `GeneratorLayer` for installed frei0r sources, `TextLayer` for text and captions, and `VectorLayer` or `GeometryLayer` for drawn art. See [layers and controls](layers.md). |
 | React to keys or an external controller | Register a `KeyboardController`, `MidiController`, or `OscController` supported by the build with `register_controller()`. Rehearse on the intended device or port. The installed JavaScript examples include `keyboard.js`, `midi.js`, and `osc_test.js`. |
 | React to live audio | Choose a PipeWire port and use the [live audio controls](layers.md#follow-live-sound) to map audio measurements to a filter or mix. Check the input and gain on the host. |
+| Load or animate a 3D object or Blender scene | Open a self-contained GLB with [BlenderLayer](layers.md#play-blender-parts-over-video). Select a named object, clip or camera and composite the rendered scene over other layers. See the [JavaScript API](../guide/blender-javascript.md). |
 | Animate parts of an SVG | Load once with `SVGLayer` or `LunaSvgLayer`, find parts by XML ID, and compose their poses each frame. See the [SVG reference and example](svg.md). |
 
 ## Record a live performance
