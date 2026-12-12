@@ -37,6 +37,9 @@
 #ifdef WITH_PDF
 #include "pdf_layer_js.h"
 #endif
+#ifdef FREEJ_WITH_BLENDER
+#include "blender_layer_js.h"
+#endif
 #ifdef WITH_LUNASVG
 #include "lunasvg_layer_js.h"
 #endif
@@ -191,6 +194,9 @@ void *js_get_native(JSContext *, JS::Value value, const JSClass *base) {
 #endif
 #ifdef WITH_PDF
     {&pdf_layer_class, &layer_class},
+#endif
+#ifdef FREEJ_WITH_BLENDER
+    {&blender_layer_class, &layer_class},
 #endif
     {&js_kbd_ctrl_class, &js_ctrl_class},
     {&js_mouse_ctrl_class, &js_ctrl_class},

@@ -6,7 +6,7 @@ import sys
 import tempfile
 from fixture_glb import read, write
 
-exe, source = sys.argv[1:]
+exe, source, *arguments = sys.argv[1:]
 source = Path(source)
 with tempfile.TemporaryDirectory(prefix='freej-blender-pixels-') as name:
     out = Path(name)
@@ -62,9 +62,17 @@ with tempfile.TemporaryDirectory(prefix='freej-blender-pixels-') as name:
     doc['nodes'].append({'camera':0,'translation':[3,1,6]})
     doc['scenes'][0]['nodes'].append(len(doc['nodes'])-1)
     write(out/'native.glb',doc,binary)
+    typed = copy.deepcopy(doc)
+    # This is a valid author name, but a reserved typed token cannot be used
+    # as a name by JS. Fresh inventory IDs still address it unambiguously.
+    # The fresh JS-show process first opens generation 1. Its stale IDs must
+    # remain invalid even when these author names match them exactly.
+    typed['nodes'][0]['name'] = '@1:0:part'
+    typed['animations'][0]['name'] = '@1:0:clip'
+    write(out/'typed-names.glb',typed,binary)
     for i in range(200):
         doc['scenes'][0]['nodes'].append(len(doc['nodes']))
         doc['nodes'].append({'name':f'SnapshotPart{i}'})
     write(out/'native-many.glb',doc,binary)
-    result = subprocess.run([exe, str(source), str(out)])
+    result = subprocess.run([exe, *arguments, str(source), str(out)])
     sys.exit(result.returncode)

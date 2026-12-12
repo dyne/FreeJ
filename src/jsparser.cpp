@@ -57,6 +57,9 @@
 #ifdef WITH_PDF
 #include "pdf_layer_js.h"
 #endif
+#ifdef FREEJ_WITH_BLENDER
+#include "blender_layer_js.h"
+#endif
 #ifdef WITH_LUNASVG
 #include "lunasvg_layer_js.h"
 #endif
@@ -236,6 +239,10 @@ bool JsExecutionContext::init_class() {
 
 #ifdef WITH_PDF
   if (!register_pdf_layer_js(cx, obj, object_proto))
+    return false;
+#endif
+#ifdef FREEJ_WITH_BLENDER
+  if (!register_blender_layer_js(cx, obj, object_proto))
     return false;
 #endif
 #ifdef WITH_LUNASVG

@@ -45,6 +45,7 @@
 
 int osc_command_handler(const char *, const char *, lo_arg **, int, lo_message, void *);
 void pdf_js_show();
+void blender_js_show(const char*,const char*);
 
 namespace freej_engine {
 struct WorkerAccess {
@@ -2557,6 +2558,10 @@ int scroller(const char *filename) {
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 4 && std::string(argv[1]) == "blender-js-show") {
+            blender_js_show(argv[2],argv[3]);
+            return EXIT_SUCCESS;
+        }
         if (argc == 2 && std::string(argv[1]) == "pdf-js-show") {
             pdf_js_show();
             return EXIT_SUCCESS;

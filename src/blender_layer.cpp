@@ -3,6 +3,7 @@
 #include "media/blender_raster.hpp"
 #include "media/blender_transport_clock.hpp"
 #include "blender_layer_test.h"
+#include "blender_layer_js.h"
 #include <factory.h>
 #include <condition_variable>
 #include <thread>
@@ -136,6 +137,7 @@ struct BlenderLayer::State {
 BlenderLayer::BlenderLayer(Now now,bool software):state_(std::make_unique<State>(*this,std::move(now),software)) {
     if(!state_->now) throw std::invalid_argument("BlenderLayer requires a monotonic clock");
     set_name("Blender"); type=UNKNOWN;
+    jsclass=&blender_layer_class;
     state_->dispatcher=std::thread([this]{state_->run();});
 }
 BlenderLayer::~BlenderLayer() {

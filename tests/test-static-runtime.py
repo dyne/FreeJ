@@ -96,6 +96,19 @@ def verify(archive, stage, build, evidence):
     if pdf_result.returncode == 77:
         assert pdf_example_proof['status'] == 'skipped' and not pdf_example_proof['subcheckExecuted']
         assert pdf_example_proof['landlockProbe']['status'] == 'unavailable'
+    assert 'blender' not in capabilities, 'GPU Blender backend must stay outside the static package'
+    blender_example=runtime/'examples/javascript/blender-playback'
+    blender_invocations=[]
+    detect=evidence/'blender-detect.js'
+    detect.write_text("if(typeof BlenderLayer!=='undefined') throw Error('Blender leaked into static');echo('BLENDER_STATIC_OFF');quit();\n")
+    for label,script,marker in [('example',blender_example/'show.js',b'BlenderLayer unavailable:'),
+                                ('capability',detect,b'BLENDER_STATIC_OFF')]:
+        command=[str(binary),'-s','128x96','-j',str(script)]
+        output=subprocess.run(command,cwd=blender_example,env=os.environ|{'SDL_VIDEODRIVER':'dummy'},capture_output=True,timeout=10)
+        for stream in ['stdout','stderr']:(evidence/('blender-'+label+'.'+stream)).write_bytes(getattr(output,stream))
+        assert output.returncode==1 and marker in output.stdout,(command,output.returncode,output.stdout,output.stderr)
+        blender_invocations.append(dict(command=command,cwd=str(blender_example),exit=output.returncode,expectedExit=1,
+            stdoutSha256=sha(evidence/('blender-'+label+'.stdout'))))
     # Engine notices include build-specific licenses and materialized source notices.
     for path in (docs/'spidermonkey').rglob('*'):
         relative=path.relative_to(docs/'spidermonkey')
@@ -207,6 +220,7 @@ echo("SAVED_RECIPES:"+JSON.stringify(saved));quit();
         inventory=dict(pluginCount=len(catalog['plugins']),abiMatches=True,producerMatches=True),
         linkProof=dict(path=str(build/'musl-proof.json'),sha256=sha(build/'musl-proof.json')),
         noticeProvenanceParity=parity,memberCount=len(members),svgExample=svg_example,pdfExample=pdf_example_proof,
+        blenderExample=dict(constructorAbsent=True,explanation=True,invocations=blender_invocations),
         walkthrough={k:v for k,v in walkthrough.items() if k!='artifacts'},
         savedRecipes=dict(recipes=3,renderedFrames=15,swatches=3,exactDipPixels=512,commands=len(recipe_commands)))
     (evidence/'members.json').write_text(json.dumps(members,indent=2)+'\n')
