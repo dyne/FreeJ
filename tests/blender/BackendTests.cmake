@@ -7,6 +7,18 @@ target_include_directories(blender-scene-load PRIVATE
     "$<TARGET_PROPERTY:freej_blender_playback,FREEJ_BLENDER_SOURCE>/src/external/nlohmann")
 add_test(NAME blender-scene-load COMMAND blender-scene-load "${CMAKE_CURRENT_LIST_DIR}")
 set_tests_properties(blender-scene-load PROPERTIES TIMEOUT 30)
+add_executable(blender-transport "${CMAKE_CURRENT_LIST_DIR}/transport.cpp")
+target_link_libraries(blender-transport PRIVATE freej_blender_backend)
+target_include_directories(blender-transport PRIVATE
+    "$<TARGET_PROPERTY:freej_blender_playback,FREEJ_BLENDER_SOURCE>/src/external/nlohmann")
+add_test(NAME blender-transport COMMAND blender-transport "${CMAKE_CURRENT_LIST_DIR}/fixtures")
+set_tests_properties(blender-transport PROPERTIES TIMEOUT 30)
+add_executable(blender-part-controls "${CMAKE_CURRENT_LIST_DIR}/part-controls.cpp")
+target_link_libraries(blender-part-controls PRIVATE freej_blender_backend)
+target_include_directories(blender-part-controls PRIVATE
+    "$<TARGET_PROPERTY:freej_blender_playback,FREEJ_BLENDER_SOURCE>/src/external/nlohmann")
+add_test(NAME blender-part-controls COMMAND blender-part-controls "${CMAKE_CURRENT_LIST_DIR}/fixtures")
+set_tests_properties(blender-part-controls PROPERTIES TIMEOUT 30)
 add_executable(blender-vendor-link "${CMAKE_CURRENT_LIST_DIR}/vendor-link.cpp")
 target_link_libraries(blender-vendor-link PRIVATE freej_blender_playback)
 target_link_options(blender-vendor-link PRIVATE "LINKER:-Map=${CMAKE_CURRENT_BINARY_DIR}/blender-vendor-link.map")
