@@ -2,30 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace freej::blender {
 namespace {
-double clip_position(const SceneRuntime& state, double seconds) {
-    if(!state.selected_clip) return 0;
-    const double duration=state.clips[*state.selected_clip].duration;
-    if(duration==0) return 0;
-    if(state.loop) return std::fmod(seconds,duration);
-    return std::min(seconds,duration);
+double duration(const SceneRuntime& state) {
+    return state.selected_clip ? state.clips[*state.selected_clip].duration : 0;
 }
 } // namespace
 
 double Scene::position_at(Clock::time_point now) const {
-    double seconds=state_->anchor_seconds;
-    if(state_->playing) {
-        const double elapsed=std::chrono::duration<double>(now-state_->anchor_time).count();
-        seconds+=std::max(0.0,elapsed);
-    }
-    return clip_position(*state_,seconds);
+    return state_->clock.position(now,duration(*state_));
 }
 
 double Scene::playhead() const { return position_at(now_()); }
-bool Scene::playing() const { return state_->playing; }
-bool Scene::looping() const { return state_->loop; }
+bool Scene::playing() const { return state_->clock.playing; }
+std::optional<Handle> Scene::selected_clip() const {
+    return state_->selected_clip ? std::optional<Handle>(state_->clips[*state_->selected_clip].id) : std::nullopt;
+}
+bool Scene::looping() const { return state_->clock.loop; }
 
 bool Scene::select_clip(Handle handle, std::string& error) {
     if(!valid_clip(handle)) {
@@ -34,9 +29,8 @@ bool Scene::select_clip(Handle handle, std::string& error) {
     }
     const auto now=now_();
     state_->selected_clip=handle.index;
-    state_->playing=false;
-    state_->anchor_seconds=0;
-    state_->anchor_time=now;
+    state_->clock.playing=false;
+    state_->clock.seek(0,now,duration(*state_));
     evaluate(0);
     error.clear();
     return true;
@@ -44,8 +38,8 @@ bool Scene::select_clip(Handle handle, std::string& error) {
 
 bool Scene::select_clip(const std::string& name, std::string& error) {
     const auto lookup=find_clip(name);
-    if(lookup.status!=Lookup::Status::found) {
-        error=lookup.status==Lookup::Status::ambiguous ?
+    if(lookup.status!=Lookup::Result::found) {
+        error=lookup.status==Lookup::Result::ambiguous ?
             "Blender transport: ambiguous clip name; select a candidate ID" :
             "Blender transport: clip name not found";
         return false;
@@ -54,28 +48,21 @@ bool Scene::select_clip(const std::string& name, std::string& error) {
 }
 
 void Scene::play() {
-    if(state_->playing) return;
-    state_->anchor_time=now_();
-    state_->playing=true;
+    state_->clock.play(now_());
 }
 
 void Scene::pause() {
     const auto now=now_();
-    state_->anchor_seconds=position_at(now);
-    state_->anchor_time=now;
-    state_->playing=false;
-    evaluate(state_->anchor_seconds);
+    state_->clock.pause(now,duration(*state_));
+    evaluate(state_->clock.anchor);
 }
 
 void Scene::set_loop(bool loop) {
     // Freeze under the old mapping before changing it, so toggling looping
     // does not resurrect elapsed time accumulated past a clamped end.
     const auto now=now_();
-    state_->anchor_seconds=position_at(now);
-    state_->anchor_time=now;
-    state_->loop=loop;
-    state_->anchor_seconds=clip_position(*state_,state_->anchor_seconds);
-    evaluate(state_->anchor_seconds);
+    state_->clock.looping(loop,now,duration(*state_));
+    evaluate(state_->clock.anchor);
 }
 
 bool Scene::seek(double seconds, std::string& error) {
@@ -84,16 +71,21 @@ bool Scene::seek(double seconds, std::string& error) {
         return false;
     }
     const auto now=now_();
-    state_->anchor_seconds=clip_position(*state_,seconds);
-    state_->anchor_time=now;
-    evaluate(state_->anchor_seconds);
+    state_->clock.seek(seconds,now,duration(*state_));
+    evaluate(state_->clock.anchor);
     error.clear();
     return true;
 }
 
 void Scene::update() { evaluate(position_at(now_())); }
+double Scene::sample(double seconds) {
+    if (!std::isfinite(seconds) || seconds<0) throw std::invalid_argument("invalid Blender sample time");
+    seconds=state_->clock.map(seconds,duration(*state_));
+    evaluate(seconds); return seconds;
+}
 
 void Scene::evaluate(double seconds) {
+    ++state_->pose_evaluations;
     // Rebuild every pose from immutable authored transforms. Evaluation never
     // integrates a previous pose or retains channels from a previous clip.
     for(const auto& [index,rest]:state_->rest) {

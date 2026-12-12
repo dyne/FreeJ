@@ -159,6 +159,11 @@ void Layer::thread_loop() {
 }
 
 void Layer::publish_frame(void *source) {
+  publish_frame_if(source, [] { return true; });
+}
+
+bool Layer::publish_frame_if(void *source, const std::function<bool()>& current,
+                             const std::function<void()>& committed) {
   freej_engine::FrameLayout layout{};
   {
     std::lock_guard<Layer> lock(*this);
@@ -173,9 +178,12 @@ void Layer::publish_frame(void *source) {
   }
   {
     std::lock_guard<Layer> lock(*this);
+    if (!current()) return false;
     buffer = frame ? frame->pixels.data() : nullptr;
     frames_->publish(std::move(frame));
+    if (committed) committed();
   }
+  return true;
 }
 
 void Layer::clear_frame() {

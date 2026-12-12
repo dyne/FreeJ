@@ -8,6 +8,10 @@ target_include_directories(blender-scene-load PRIVATE
 add_test(NAME blender-scene-load COMMAND blender-scene-load "${CMAKE_CURRENT_LIST_DIR}")
 set_tests_properties(blender-scene-load PROPERTIES TIMEOUT 30)
 add_executable(blender-transport "${CMAKE_CURRENT_LIST_DIR}/transport.cpp")
+add_executable(blender-snapshot "${CMAKE_CURRENT_LIST_DIR}/snapshot.cpp")
+target_link_libraries(blender-snapshot PRIVATE freej_blender_backend)
+add_test(NAME blender-snapshot COMMAND blender-snapshot "${CMAKE_CURRENT_LIST_DIR}/fixtures/baked-linear.glb")
+set_tests_properties(blender-snapshot PROPERTIES TIMEOUT 30)
 target_link_libraries(blender-transport PRIVATE freej_blender_backend)
 target_include_directories(blender-transport PRIVATE
     "$<TARGET_PROPERTY:freej_blender_playback,FREEJ_BLENDER_SOURCE>/src/external/nlohmann")

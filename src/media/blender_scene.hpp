@@ -10,44 +10,11 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <map>
+#include "../include/blender_types.h"
 
 namespace freej::blender {
 
-struct Handle {
-    std::uint64_t generation{};
-    std::uint32_t index{};
-    enum class Kind { part, clip } kind{Kind::part};
-    bool operator==(const Handle&) const = default;
-};
-struct Part { Handle id; std::string name; std::optional<std::uint32_t> parent; };
-struct Clip { Handle id; std::string name; double duration{}; };
-struct Lookup {
-    enum class Status { missing, found, ambiguous } status{Status::missing};
-    std::vector<Handle> candidates;
-};
-struct Pose {
-    std::array<double,3> position, scale;
-    std::array<double,4> quaternion; // glTF XYZW
-    std::array<double,16> world;     // column-major
-    bool visible{}, effective_visible{}; // local flag, then all ancestor flags
-};
-struct PartControls {
-    std::array<std::optional<double>,3> position, rotation, scale;
-    std::optional<bool> visible;
-};
-struct CameraDefinition {
-    Handle node;
-    bool perspective{};
-    double near{}, far{}; // infinity when perspective zfar is absent
-    double yfov{}, aspect{}; // aspect zero means use the output aspect
-    double xmag{}, ymag{};
-};
-struct LightDefinition {
-    Handle node;
-    enum class Kind { directional, point, spot } kind{};
-    std::array<double,3> color{1,1,1};
-    double intensity{1}, range{}, inner_cone{}, outer_cone{};
-};
 struct ImportLimits {
     std::size_t encoded_bytes{64*1024*1024};
     std::size_t json_bytes{4*1024*1024};
@@ -91,11 +58,20 @@ public:
     void set_loop(bool);
     bool looping() const;
     bool playing() const;
+    std::optional<Handle> selected_clip() const;
     double playhead() const;
     // Explicit deterministic sample/seek; preserves play/pause, resets anchor.
     // Negative or nonfinite seconds fail without changing transport or pose.
     bool seek(double seconds, std::string& error);
     void update(); // evaluate current host-clock time; cadence never advances it
+    // Sample a captured time without changing live transport anchors. Returns
+    // the exact mapped time used for this pose (and the frame's source stamp).
+    double sample(double seconds);
+    // Internal complete request snapshot. Validate every field first, replace
+    // sparse controls (missing entries clear), then evaluate exactly once.
+    double sample_snapshot(std::uint64_t generation, std::optional<Handle> clip,
+        const std::map<std::uint32_t,PartControls>& controls, double seconds);
+    std::uint64_t pose_evaluations() const;
     // Atomically replace one part's overrides; absent axes/visibility restore
     // the current sampled values. Position/scale use glTF local coordinates.
     // Rotation overrides Euler angles in radians, intrinsic XYZ (R=Rx*Ry*Rz),

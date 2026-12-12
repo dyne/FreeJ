@@ -3,6 +3,30 @@ add_test(NAME blender-vendor-manifest COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/lib/threepp/extract.py")
 if(FREEJ_WITH_BLENDER)
     include(blender/BackendTests.cmake)
+    add_executable(blender-layer-pixels blender/layer-pixels.cpp)
+    target_include_directories(blender-layer-pixels PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(blender-layer-pixels PRIVATE libfreej freej_blender_backend)
+    add_test(NAME blender-layer-pixels COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
+        "$<TARGET_FILE:blender-layer-pixels>" "${CMAKE_CURRENT_SOURCE_DIR}/blender")
+    set_tests_properties(blender-layer-pixels PROPERTIES TIMEOUT 60
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_SHADER_CACHE_DISABLE=true;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=")
+    if(NOT FREEJ_FREI0R_BUNDLED AND EXISTS "${FREEJ_FREI0R_BUNDLE}/modules/invert0r.so")
+        set_property(TEST blender-layer-pixels APPEND PROPERTY ENVIRONMENT
+            "FREEJ_BLENDER_TEST_INVERT=${FREEJ_FREI0R_BUNDLE}/modules/invert0r.so")
+    endif()
+    add_executable(blender-layer-native blender/layer-native.cpp)
+    target_include_directories(blender-layer-native PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(blender-layer-native PRIVATE libfreej)
+    add_test(NAME blender-layer-native COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
+        "$<TARGET_FILE:blender-layer-native>" "${CMAKE_CURRENT_SOURCE_DIR}/blender")
+    set_tests_properties(blender-layer-native PROPERTIES TIMEOUT 90
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_SHADER_CACHE_DISABLE=true;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=")
+    add_test(NAME blender-layer-native-no-context COMMAND blender-layer-native --expect-no-context
+        "${CMAKE_CURRENT_SOURCE_DIR}/blender/fixtures/static.glb")
+    set_tests_properties(blender-layer-native-no-context PROPERTIES TIMEOUT 30
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_SHADER_CACHE_DISABLE=true;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=;__EGL_VENDOR_LIBRARY_FILENAMES=/freej-missing-egl-vendor.json")
 endif()
 add_test(NAME pdf-config COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/pdf/test-config.py" "${PROJECT_BINARY_DIR}")
