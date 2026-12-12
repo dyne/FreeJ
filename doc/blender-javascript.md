@@ -4,9 +4,15 @@ Native Linux builds configured with `FREEJ_WITH_BLENDER=ON` register
 `BlenderLayer(width, height)`, a normal `Layer` owned by its show realm. Dimensions
 are integer pixels in 1..8192. OFF builds expose no constructor or factory;
 check `typeof BlenderLayer === 'function'` before using it. Enabled `freej.pc`
-capability metadata also lists `blender`; OFF omits it. EGL and a working host
-graphics driver are required. For headless software rendering select Mesa
-explicitly with `LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
+capability metadata also lists `blender`. The Linux static release enables it
+by default with the Ray CPU renderer. Compatibility builds use host EGL and a
+graphics driver. For headless Mesa use
+`LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
+
+Ray maps the glTF mesh, materials, transforms, cameras and punctual lights to
+its path tracer. It samples edges and translucent surfaces. Lighting, texture
+sampling and frame times can differ from EGL. The CPU adapter does not transfer
+per-vertex colors or custom texture sampler settings.
 
 `open(path)` loads an embedded-resource GLB atomically and publishes its first
 frame. A failed open throws its cause and preserves the previous scene and

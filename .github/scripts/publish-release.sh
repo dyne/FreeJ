@@ -46,6 +46,7 @@ notes=$(mktemp)
     git log --no-merges --reverse --format='- %s (%h)' "$previous..$GITHUB_SHA"
     printf '\n</details>\n\n## Downloads\n\n'
     echo "The Linux amd64 static musl package uses built-in frei0r effects and extracts into freej/, with the release version in freej/VERSION."
+    echo "BlenderLayer uses the Ray CPU renderer in this package. The Blender playback example is in freej/examples/javascript/blender-playback/."
     echo "GitHub provides the source archives. Verify the binary package with \`sha256sum -c SHA256SUMS\`."
     printf "\n[Build and test results](%s/%s/actions/runs/%s) for commit \`%s\`.\n" \
         "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA"

@@ -43,6 +43,10 @@ def inspect_map(text):
     raise AssertionError('missing staged archive attribution for JS_NewContext')
 
 text = link_map.read_text()
+if '#define FREEJ_WITH_BLENDER 1' in (build / 'config.h').read_text().splitlines():
+    assert re.search(r'libRay[.]a\(Ray[.]cpp[.]o\)', text), 'missing Ray renderer from musl binary'
+    assert not re.search(r'(EglContext|GLRenderer|Renderer(?:VK|DX|Mtl))[.]cpp[.]o', text), (
+        'graphics backend objects leaked into the CPU Blender binary')
 origin = inspect_map(text)
 bundle_origin = inspect_bundle_map(text, bundle_archive, sdk_bundle)
 for control in ['', text.replace(str(archive), str(sdk_archive))]:
