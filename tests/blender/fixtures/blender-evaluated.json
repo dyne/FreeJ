@@ -1,0 +1,89 @@
+{
+  "blender": "4.5.9 LTS",
+  "fps": 24,
+  "poses": [
+    {
+      "seconds": 0.0,
+      "local_x": [
+        0.0,
+        0.0
+      ],
+      "world_x": [
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "seconds": 0.25,
+      "local_x": [
+        0.0625,
+        -0.03125
+      ],
+      "world_x": [
+        1.0625,
+        0.96875
+      ]
+    },
+    {
+      "seconds": 0.5,
+      "local_x": [
+        0.5,
+        -0.25
+      ],
+      "world_x": [
+        1.5,
+        0.75
+      ]
+    },
+    {
+      "seconds": 0.75,
+      "local_x": [
+        1.6875,
+        -0.84375
+      ],
+      "world_x": [
+        2.6875,
+        0.15625
+      ]
+    },
+    {
+      "seconds": 1.0,
+      "local_x": [
+        4.0,
+        -2.0
+      ],
+      "world_x": [
+        5.0,
+        -1.0
+      ]
+    }
+  ],
+  "formula": "local x = endpoint * seconds^3; world x = 1 + local x",
+  "tolerance": 2e-05,
+  "texture_rgba_bottom_row_first": [
+    [
+      255,
+      0,
+      0,
+      255
+    ],
+    [
+      0,
+      255,
+      0,
+      255
+    ],
+    [
+      0,
+      0,
+      255,
+      255
+    ],
+    [
+      255,
+      255,
+      0,
+      255
+    ]
+  ]
+}

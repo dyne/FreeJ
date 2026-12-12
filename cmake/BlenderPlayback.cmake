@@ -34,6 +34,7 @@ function(freej_add_blender_playback)
     add_library(freej_blender_playback STATIC ${FREEJ_BLENDER_SOURCES}
         "${shader_source}" "${vendor}/image-loader-sdl.cpp")
     set_target_properties(freej_blender_playback PROPERTIES POSITION_INDEPENDENT_CODE ON
+        FREEJ_BLENDER_SOURCE "${source}"
         C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     target_compile_features(freej_blender_playback PUBLIC cxx_std_20)
     target_include_directories(freej_blender_playback PUBLIC "${source}/include" PRIVATE

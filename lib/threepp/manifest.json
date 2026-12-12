@@ -6,8 +6,8 @@
     "archive_url": "https://codeload.github.com/markaren/threepp/tar.gz/a03dfd57b94ea25e46f4c853dda41755e9c8906c",
     "archive_sha256": "c8802baf3f4120096a894a0a38e0e46de8fd98260ad9021e19843c1afefade9e"
   },
-  "archive_sha256": "b1efa0e8654f5a4fe688ef84e2ed0a871547db18c8733693cbf8a7d921d30677",
-  "patch_sha256": "706fdf0c33126186f0720d22761f3dfeefc327692ad5a500e529038a543e6f52",
+  "archive_sha256": "165fd3613fdb1ee5adec686d2b3eac5be7ebefb65f817f3355a336bff69975a2",
+  "patch_sha256": "65c2f59933bfb50783aa85ccdb97702d2ef5f7c697c30e02caa8f4a333353c31",
   "sources": [
     "src/external/glad/glad.c",
     "src/threepp/animation/AnimationAction.cpp",
@@ -1710,9 +1710,10 @@
       "consumers": [
         "src/threepp/loaders/gltf/GLTFMaterials.cpp",
         "src/threepp/loaders/gltf/GLTFMeshes.cpp",
-        "src/threepp/loaders/GLTFLoader.cpp"
+        "src/threepp/loaders/GLTFLoader.cpp",
+        "FreeJ scene source-index inventory and UUID animation binding"
       ],
-      "sha256": "8a1087ff38d598898f47a2f06126c1f2a0bca474c1f41e688e49e0d054b88315",
+      "sha256": "f5170192a9fe225a3c668c690bdd0ccddb28363401e9ee6392cfe7c731c1266e",
       "upstream_sha256": "98f1908dd2b9621ef3672aaa45b945df6d97c09b7dc1d59a195d786c8a91fce6",
       "upstream_path": "include/threepp/loaders/GLTFLoader.hpp",
       "component": "threepp"
@@ -4226,7 +4227,8 @@
       "consumers": [
         "src/threepp/loaders/gltf/GLTFMaterials.cpp",
         "src/threepp/loaders/gltf/GLTFMeshes.cpp",
-        "src/threepp/loaders/GLTFLoader.cpp"
+        "src/threepp/loaders/GLTFLoader.cpp",
+        "src/media/blender_scene.cpp bounded GLB preflight"
       ],
       "sha256": "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6",
       "upstream_sha256": "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6",
@@ -5992,9 +5994,10 @@
       "kind": "source",
       "consumers": [
         "loader/mixer/renderer clean-link probe",
-        "src/threepp/loaders/GLTFLoader.cpp"
+        "src/threepp/loaders/GLTFLoader.cpp",
+        "FreeJ scene source-index inventory and UUID animation binding"
       ],
-      "sha256": "06c87a7663a193fab802fed55ccb7ca4f7feeec080e31acdd89f4171f30ace92",
+      "sha256": "1614eddf10835edd1d82e0c685cda10fd7564c1414a3564edf818211ff2fde64",
       "upstream_sha256": "a91d724374280f1adba2806ada489e733feda8eda0e5317afc7eefd15d5fe2bd",
       "upstream_path": "src/threepp/loaders/GLTFLoader.cpp",
       "component": "threepp"

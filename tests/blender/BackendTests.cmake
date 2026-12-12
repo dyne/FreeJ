@@ -1,3 +1,12 @@
+add_test(NAME blender-export-fixture COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/test-export-fixture.py" "${CMAKE_CURRENT_LIST_DIR}/fixtures")
+set_tests_properties(blender-export-fixture PROPERTIES TIMEOUT 15)
+add_executable(blender-scene-load "${CMAKE_CURRENT_LIST_DIR}/scene-load.cpp")
+target_link_libraries(blender-scene-load PRIVATE freej_blender_backend)
+target_include_directories(blender-scene-load PRIVATE
+    "$<TARGET_PROPERTY:freej_blender_playback,FREEJ_BLENDER_SOURCE>/src/external/nlohmann")
+add_test(NAME blender-scene-load COMMAND blender-scene-load "${CMAKE_CURRENT_LIST_DIR}")
+set_tests_properties(blender-scene-load PROPERTIES TIMEOUT 30)
 add_executable(blender-vendor-link "${CMAKE_CURRENT_LIST_DIR}/vendor-link.cpp")
 target_link_libraries(blender-vendor-link PRIVATE freej_blender_playback)
 target_link_options(blender-vendor-link PRIVATE "LINKER:-Map=${CMAKE_CURRENT_BINARY_DIR}/blender-vendor-link.map")

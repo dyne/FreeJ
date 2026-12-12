@@ -1,36 +1,34 @@
 --- a/include/threepp/loaders/GLTFLoader.hpp
 +++ b/include/threepp/loaders/GLTFLoader.hpp
-@@ -3,7 +3,7 @@
- 
+@@ -3,12 +3,13 @@
+
  #include "threepp/animation/AnimationClip.hpp"
  #include "threepp/loaders/MaterialVariants.hpp"
 -#include "threepp/threepp.hpp"
 +#include "threepp/objects/Group.hpp"
- 
+
  #include <cstdint>
  #include <filesystem>
---- a/src/threepp/loaders/gltf/GLTFParser.hpp
-+++ b/src/threepp/loaders/gltf/GLTFParser.hpp
-@@ -34,7 +34,6 @@
- #include <threepp/lights/DirectionalLight.hpp>
- #include <threepp/lights/PointLight.hpp>
- #include <threepp/lights/SpotLight.hpp>
--#include <threepp/loaders/DDSLoader.hpp>
- #include <threepp/loaders/ImageLoader.hpp>
- #include <threepp/materials/MeshBasicMaterial.hpp>
- #include <threepp/materials/MeshPhysicalMaterial.hpp>
-@@ -48,7 +47,6 @@
- 
- #include <unordered_set>
- 
--#include "meshoptimizer.h"
- 
- namespace threepp::gltf {
- 
+ #include <memory>
+ #include <optional>
++#include <unordered_map>
+ #include <vector>
+
+ namespace threepp {
+@@ -17,6 +18,9 @@
+         std::shared_ptr<Group> scene;                          ///< Root node of the loaded model
+         std::vector<std::shared_ptr<Group>> scenes;            ///< All scenes in the file
+         std::vector<std::shared_ptr<AnimationClip>> animations;///< All animations in the file
++        // FreeJ: actual transform owners for reachable source nodes in scene.
++        // Captured after mesh-wrapper collapse; names are not identity.
++        std::unordered_map<int, std::shared_ptr<Object3D>> nodes;
+         MaterialVariants variants;                             ///< Named material variants (empty if none)
+     };
+
 --- a/src/threepp/loaders/GLTFLoader.cpp
 +++ b/src/threepp/loaders/GLTFLoader.cpp
 @@ -65,73 +65,7 @@
- 
+
      // Decode a meshopt-compressed bufferView on first access and cache it.
      const std::vector<uint8_t>& GLTFParser::decodeMeshoptBV(int bvIdx) {
 -        auto it = meshoptCache.find(bvIdx);
@@ -102,12 +100,120 @@
 -        return decoded;
 +        throw std::runtime_error("Blender playback: meshopt compressed geometry is unsupported (bufferView " + std::to_string(bvIdx) + ")");
      }
- 
+
      GLTFParser::AccessorData GLTFParser::getAccessor(int accessorIdx) {
+@@ -545,6 +479,7 @@
+         GLTFResult result;
+         int defaultScene = gltf.value("scene", 0);
+         int numScenes = gltf.contains("scenes") ? static_cast<int>(gltf["scenes"].size()) : 0;
++        const int selectedScene = (defaultScene >= 0 && defaultScene < numScenes) ? defaultScene : 0;
+
+         for (int i = 0; i < numScenes; ++i) {
+             // Independent scenes: re-instantiate node objects for each
+@@ -554,6 +489,11 @@
+             // therefore never resets and is byte-identical to before.
+             if (numScenes > 1 && i > 0) resetSceneBuildState();
+             result.scenes.push_back(loadScene(i));
++            if (i == selectedScene) {
++                for (int node : collectReachable(gltf["scenes"][i])) {
++                    result.nodes.emplace(node, nodeObjects.at(node));
++                }
++            }
+         }
+
+         if (!result.scenes.empty()) {
+@@ -563,6 +503,8 @@
+             result.scene = Group::create();
+         }
+
++        // Other scenes have independent objects; bind the selected scene only.
++        nodeObjects = result.nodes;
+         result.animations = loadAnimations();
+         for (auto& [_, proxy] : matAnimProxies) {
+             if (proxy && result.scene) result.scene->add(proxy);
+@@ -660,32 +602,8 @@
+             const auto& channels = animDef["channels"];
+             const auto& samplers = animDef["samplers"];
+
+-            // Blender's glTF exporter (export_force_sampling) samples
+-            // starting at frame 1, not frame 0, so every track's first
+-            // keyframe lands at 1/fps instead of 0 - a small dead zone
+-            // where AnimationAction::_updateTime's local clip time is
+-            // still "before the first keyframe". Interpolant::evaluate
+-            // correctly clamps there, but it can return the SAME clamped
+-            // sample for 2+ consecutive frames right after a Loop::Repeat
+-            // wrap (local time briefly revisits that zone), which makes
+-            // PropertyMixer::apply's change-detection (comparing the two
+-            // ping-ponged accumulator buffers) see "no change" and skip
+-            // writing the property that frame - visible as a pose glitch
+-            // whenever other code (e.g. a root-motion pin, an aim-tilt
+-            // premultiply) mutates that same bone between mixer updates.
+-            // Normalizing every track to start at t=0 removes the dead
+-            // zone entirely.
+-            float clipMinStart = std::numeric_limits<float>::infinity();
+-            for (const auto& channel : channels) {
+-                if (!channel.contains("sampler") || !channel.contains("target")) continue;
+-                int samplerIdx = channel.value("sampler", -1);
+-                if (samplerIdx < 0 || samplerIdx >= static_cast<int>(samplers.size())) continue;
+-                int inputAccIdx = samplers[samplerIdx].value("input", -1);
+-                if (inputAccIdx < 0) continue;
+-                const auto& t = cachedAccessor(inputAccIdx);
+-                if (!t.empty()) clipMinStart = std::min(clipMinStart, t[0]);
+-            }
+-            if (!std::isfinite(clipMinStart)) clipMinStart = 0.f;
++            // FreeJ preserves authored sampler times and duration, including
++            // delayed first keys. Transport/evaluation must not rewrite them.
+
+             std::vector<std::shared_ptr<KeyframeTrack>> tracks;
+
+@@ -721,17 +639,14 @@
+
+                 // Values are copied because CUBICSPLINE stripping and the
+                 // weights split below mutate them. Times are copied (off
+-                // the cache) too, so the clipMinStart shift below never
+-                // mutates the shared accessor cache.
++                // the cache) too; the shared accessor cache stays immutable.
+                 const std::vector<float>& rawTimes = cachedAccessor(inputAccIdx);
+                 std::vector<float> values = cachedAccessor(outputAccIdx);
+
+                 if (rawTimes.empty()) continue;
+
+                 std::vector<float> times = rawTimes;
+-                if (clipMinStart > 0.f) {
+-                    for (auto& tt : times) tt -= clipMinStart;
+-                }
++                // FreeJ: preserve authored timestamps, including delayed keys.
+
+                 // CUBICSPLINE: strip in/out tangents, keep only the spline vertex (middle value)
+                 if (interpolation == "CUBICSPLINE") {
+@@ -757,10 +672,10 @@
+                 std::string nodeName;
+                 auto nit = nodeObjects.find(nodeIdx);
+                 if (nit != nodeObjects.end()) {
+-                    nodeName = nit->second->name;
+-                    if (nodeName.empty()) nodeName = "node_" + std::to_string(nodeIdx);
++                    nodeName = nit->second->uuid;
+                 } else {
+-                    nodeName = "node_" + std::to_string(nodeIdx);
++                    // A channel outside the selected scene cannot bind to it.
++                    if (ptr.empty()) continue;
+                 }
+
+                 std::shared_ptr<KeyframeTrack> track;
+@@ -884,7 +799,8 @@
+                 if (track) tracks.push_back(track);
+             }
+
+-            if (tracks.empty()) continue;
++            // FreeJ preserves source clip indices even when all of a clip's
++            // channels target nodes outside the selected scene.
+
+             auto clip = std::make_shared<AnimationClip>(animName, -1.f, tracks);
+             clip->resetDuration();
 --- a/src/threepp/loaders/gltf/GLTFMaterials.cpp
 +++ b/src/threepp/loaders/gltf/GLTFMaterials.cpp
 @@ -110,14 +110,7 @@
- 
+
          std::shared_ptr<Texture> tex;
          if (dds) {
 -            bool isEmbedded = true;
@@ -122,30 +228,48 @@
          } else {
              std::vector<uint8_t> encoded;
              auto image = loadImageData(imageIdx, &encoded);
+--- a/src/threepp/loaders/gltf/GLTFParser.hpp
++++ b/src/threepp/loaders/gltf/GLTFParser.hpp
+@@ -34,7 +34,6 @@
+ #include <threepp/lights/DirectionalLight.hpp>
+ #include <threepp/lights/PointLight.hpp>
+ #include <threepp/lights/SpotLight.hpp>
+-#include <threepp/loaders/DDSLoader.hpp>
+ #include <threepp/loaders/ImageLoader.hpp>
+ #include <threepp/materials/MeshBasicMaterial.hpp>
+ #include <threepp/materials/MeshPhysicalMaterial.hpp>
+@@ -48,7 +47,6 @@
+
+ #include <unordered_set>
+
+-#include "meshoptimizer.h"
+
+ namespace threepp::gltf {
+
 --- a/src/threepp/renderers/GLRenderer.cpp
 +++ b/src/threepp/renderers/GLRenderer.cpp
 @@ -29,8 +29,6 @@
  #include "threepp/lights/DirectionalLight.hpp"
- 
+
  #include "threepp/cameras/OrthographicCamera.hpp"
 -#include "threepp/canvas/Canvas.hpp"
 -#include "threepp/canvas/Monitor.hpp"
  #include "threepp/lights/RectAreaLightUniformsLib.hpp"
  #include "threepp/materials/RawShaderMaterial.hpp"
- 
+
 @@ -54,8 +52,7 @@
  #include <GLES3/gl32.h>
  #endif
- 
+
 -// stb_image_write - implementation is compiled in utils/StbImageWrite.cpp.
 -#include "stb_image_write.h"
 +// FreeJ handles image export through its existing capture path.
- 
+
  #include <cmath>
- 
+
 @@ -1878,37 +1875,7 @@
      }
- 
+
      void writeFramebuffer(const std::filesystem::path& filename) {
 -        auto ext = filename.extension().string();
 -        std::ranges::transform(ext, ext.begin(), ::tolower);
@@ -180,11 +304,11 @@
 -        }
 +        throw std::runtime_error("Blender playback: framebuffer file export is unavailable; use FreeJ capture");
      }
- 
+
      void dispose() {
 @@ -1949,14 +1916,7 @@
  };
- 
+
  GLRenderer::GLRenderer(Canvas& canvas, const Parameters& parameters) {
 -
 -    canvas.initWindow(GraphicsAPI::OpenGL);
@@ -196,5 +320,5 @@
 -    pimpl_ = std::make_unique<Impl>(*this, canvas.size(), parameters);
 +    throw std::runtime_error("Blender playback: Canvas is unavailable; use EglContext and the size-only constructor");
  }
- 
+
  GLRenderer::GLRenderer(std::pair<int, int> size, const Parameters& parameters) {
