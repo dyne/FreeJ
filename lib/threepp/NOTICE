@@ -26,6 +26,12 @@ header with its actual Group dependency; reject meshopt compressed geometry
 and DDS textures; make the unused Canvas constructor fail explicitly; and
 make framebuffer file export fail explicitly in favor of FreeJ capture.
 These are playback-only removals, not changes to the upstream public library.
+The L2 importer patch also retains the selected scene's source-node map after
+mesh-wrapper collapse and binds animation tracks to those objects by UUID.
+It restores that map before animation assembly in multi-scene files, avoiding
+bindings into the last unrelated scene. Author-facing names remain separate.
+Sampler timestamps are preserved rather than shifted to zero, so delayed first
+keys retain their authored clip duration and time coordinates.
 The meshopt decoder/header alternative adds 230245 source bytes before its
 license; a throwing guard needs no decoder library and matches v1's scope.
 
