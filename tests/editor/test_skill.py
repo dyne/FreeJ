@@ -26,7 +26,9 @@ def check_skill_tree(skill, allowed_root):
     assert fields["name"] == skill.name == "freej"
     triggers = fields["description"]
     assert triggers.startswith("Use whenever FreeJ is mentioned") and len(triggers) < 200
-    assert all(topic in triggers for topic in ("live video mixing", "captions", "subtitles", "footage editing", "file rendering"))
+    for topic in ("live video mixing", "captions", "subtitles", "footage editing", "file rendering",
+                  "Blender", "3D rendering", "3D objects", ".blend", "GLB", "glTF"):
+        assert topic in triggers, topic
     assert (body.index("guide/editing-guide.md") < body.index("## Render a video")
             < body.index("## Run FreeJ live") < body.index("## Start from the media"))
     assert "references/edit-cli.md" in body.split("## Run FreeJ live", 1)[0]
