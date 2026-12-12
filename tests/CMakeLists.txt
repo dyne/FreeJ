@@ -1,4 +1,9 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME blender-vendor-manifest COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/lib/threepp/extract.py")
+if(FREEJ_WITH_BLENDER)
+    include(blender/BackendTests.cmake)
+endif()
 add_test(NAME pdf-config COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/pdf/test-config.py" "${PROJECT_BINARY_DIR}")
 set_tests_properties(pdf-config PROPERTIES TIMEOUT 60)

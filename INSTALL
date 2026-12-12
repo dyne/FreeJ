@@ -50,6 +50,15 @@ tests/pdf-musl-sdk.py; it verifies the pinned sources, compiler and archive
 closure without using host Poppler libraries. See doc/pdf-builds.md for the
 build route, measured cost and rendering limits.
 
+The optional Blender playback backend also defaults to OFF. On Linux, select
+the compatibility profile and -DFREEJ_WITH_BLENDER=ON with libegl-dev (or an
+equivalent EGL development package). It uses the host's EGL/OpenGL driver
+independently of FreeJ's experimental OpenGL output. Headless checks require
+Mesa software rendering and explicitly select it in blender-backend-smoke.
+OFF builds neither query EGL nor compile the vendored playback sources;
+static-musl and WebAssembly builds keep this feature disabled. Vendored source
+pins, notices, extraction instructions and checksums are in lib/threepp/.
+
 Maintaining the Linux native build
 -----------------------------------
 

@@ -1,0 +1,200 @@
+--- a/include/threepp/loaders/GLTFLoader.hpp
++++ b/include/threepp/loaders/GLTFLoader.hpp
+@@ -3,7 +3,7 @@
+ 
+ #include "threepp/animation/AnimationClip.hpp"
+ #include "threepp/loaders/MaterialVariants.hpp"
+-#include "threepp/threepp.hpp"
++#include "threepp/objects/Group.hpp"
+ 
+ #include <cstdint>
+ #include <filesystem>
+--- a/src/threepp/loaders/gltf/GLTFParser.hpp
++++ b/src/threepp/loaders/gltf/GLTFParser.hpp
+@@ -34,7 +34,6 @@
+ #include <threepp/lights/DirectionalLight.hpp>
+ #include <threepp/lights/PointLight.hpp>
+ #include <threepp/lights/SpotLight.hpp>
+-#include <threepp/loaders/DDSLoader.hpp>
+ #include <threepp/loaders/ImageLoader.hpp>
+ #include <threepp/materials/MeshBasicMaterial.hpp>
+ #include <threepp/materials/MeshPhysicalMaterial.hpp>
+@@ -48,7 +47,6 @@
+ 
+ #include <unordered_set>
+ 
+-#include "meshoptimizer.h"
+ 
+ namespace threepp::gltf {
+ 
+--- a/src/threepp/loaders/GLTFLoader.cpp
++++ b/src/threepp/loaders/GLTFLoader.cpp
+@@ -65,73 +65,7 @@
+ 
+     // Decode a meshopt-compressed bufferView on first access and cache it.
+     const std::vector<uint8_t>& GLTFParser::decodeMeshoptBV(int bvIdx) {
+-        auto it = meshoptCache.find(bvIdx);
+-        if (it != meshoptCache.end()) return it->second;
+-
+-        const auto& ext = *meshoptExtension(bufferViewDef(bvIdx));
+-        int bufIdx        = ext.at("buffer").get<int>();
+-        size_t byteOffset = sizeField(ext, "byteOffset", 0);
+-        size_t byteLength = requiredSizeField(ext, "byteLength");
+-        size_t byteStride = requiredSizeField(ext, "byteStride");
+-        size_t count      = requiredSizeField(ext, "count");
+-        std::string mode  = ext.at("mode").get<std::string>();
+-        std::string filter = ext.value("filter", "NONE");
+-
+-        auto fail = [&](const std::string& why) {
+-            throw std::runtime_error("EXT_meshopt_compression: " + why + " (bufferView " +
+-                                     std::to_string(bvIdx) + ")");
+-        };
+-
+-        const auto& compressed = resolveBuffer(bufIdx);
+-        if (byteOffset > compressed.size() || byteLength > compressed.size() - byteOffset)
+-            fail("source range out of bounds");
+-        const uint8_t* src = compressed.data() + byteOffset;
+-
+-        // The decoders take these on trust (their own checks are asserts, gone
+-        // from a release build) and write count * byteStride bytes, so the
+-        // extension's size rules are enforced here.
+-        if (mode == "ATTRIBUTES") {
+-            if (byteStride == 0 || byteStride > 256 || byteStride % 4 != 0)
+-                fail("ATTRIBUTES needs a byteStride that is a multiple of 4, at most 256");
+-        } else if (mode == "TRIANGLES" || mode == "INDICES") {
+-            if (byteStride != 2 && byteStride != 4) fail(mode + " needs a byteStride of 2 or 4");
+-            if (mode == "TRIANGLES" && count % 3 != 0) fail("TRIANGLES needs a count that is a multiple of 3");
+-        } else {
+-            fail("unknown mode '" + mode + "'");
+-        }
+-        if (filter == "OCTAHEDRAL" || filter == "COLOR") {
+-            if (byteStride != 4 && byteStride != 8) fail(filter + " filter needs a byteStride of 4 or 8");
+-        } else if (filter == "QUATERNION") {
+-            if (byteStride != 8) fail("QUATERNION filter needs a byteStride of 8");
+-        } else if (filter == "EXPONENTIAL") {
+-            if (byteStride % 4 != 0) fail("EXPONENTIAL filter needs a byteStride that is a multiple of 4");
+-        }
+-        if (count > (std::numeric_limits<size_t>::max)() / byteStride) fail("count out of range");
+-
+-        auto& decoded = meshoptCache[bvIdx];
+-        decoded.resize(count * byteStride);
+-
+-        int rc = 0;
+-        if (mode == "ATTRIBUTES")
+-            rc = meshopt_decodeVertexBuffer(decoded.data(), count, byteStride, src, byteLength);
+-        else if (mode == "TRIANGLES")
+-            rc = meshopt_decodeIndexBuffer(decoded.data(), count, byteStride, src, byteLength);
+-        else
+-            rc = meshopt_decodeIndexSequence(decoded.data(), count, byteStride, src, byteLength);
+-
+-        if (rc != 0)
+-            throw std::runtime_error("EXT_meshopt_compression: decode failed (bufferView " + std::to_string(bvIdx) + ")");
+-
+-        if (filter == "OCTAHEDRAL")
+-            meshopt_decodeFilterOct(decoded.data(), count, byteStride);
+-        else if (filter == "QUATERNION")
+-            meshopt_decodeFilterQuat(decoded.data(), count, byteStride);
+-        else if (filter == "EXPONENTIAL")
+-            meshopt_decodeFilterExp(decoded.data(), count, byteStride);
+-        else if (filter == "COLOR")
+-            meshopt_decodeFilterColor(decoded.data(), count, byteStride);
+-
+-        return decoded;
++        throw std::runtime_error("Blender playback: meshopt compressed geometry is unsupported (bufferView " + std::to_string(bvIdx) + ")");
+     }
+ 
+     GLTFParser::AccessorData GLTFParser::getAccessor(int accessorIdx) {
+--- a/src/threepp/loaders/gltf/GLTFMaterials.cpp
++++ b/src/threepp/loaders/gltf/GLTFMaterials.cpp
+@@ -110,14 +110,7 @@
+ 
+         std::shared_ptr<Texture> tex;
+         if (dds) {
+-            bool isEmbedded = true;
+-            const auto raw = loadImageBytes(imageIdx, isEmbedded);
+-            if (raw.empty()) return nullptr;
+-            // flipY false, as for every glTF image: rows stay in the
+-            // top-down order the DDS stores them.
+-            tex = DDSLoader().loadFromMemory(raw, false);
+-            if (!tex) return nullptr;
+-            tex->colorSpace = cs;
++            throw std::runtime_error("Blender playback: DDS textures are unsupported; embed PNG or JPEG");
+         } else {
+             std::vector<uint8_t> encoded;
+             auto image = loadImageData(imageIdx, &encoded);
+--- a/src/threepp/renderers/GLRenderer.cpp
++++ b/src/threepp/renderers/GLRenderer.cpp
+@@ -29,8 +29,6 @@
+ #include "threepp/lights/DirectionalLight.hpp"
+ 
+ #include "threepp/cameras/OrthographicCamera.hpp"
+-#include "threepp/canvas/Canvas.hpp"
+-#include "threepp/canvas/Monitor.hpp"
+ #include "threepp/lights/RectAreaLightUniformsLib.hpp"
+ #include "threepp/materials/RawShaderMaterial.hpp"
+ 
+@@ -54,8 +52,7 @@
+ #include <GLES3/gl32.h>
+ #endif
+ 
+-// stb_image_write - implementation is compiled in utils/StbImageWrite.cpp.
+-#include "stb_image_write.h"
++// FreeJ handles image export through its existing capture path.
+ 
+ #include <cmath>
+ 
+@@ -1878,37 +1875,7 @@
+     }
+ 
+     void writeFramebuffer(const std::filesystem::path& filename) {
+-        auto ext = filename.extension().string();
+-        std::ranges::transform(ext, ext.begin(), ::tolower);
+-        std::vector<unsigned char> data;
+-        const int width  = _currentRenderTarget ? static_cast<int>(_currentRenderTarget->width) : _size.width();
+-        const int height = _currentRenderTarget ? static_cast<int>(_currentRenderTarget->height) : _size.height();
+-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") {
+-            data = readRGBPixels();
+-            flipImage(data, 3, width, height);
+-        } else {
+-            throw std::runtime_error("Unsupported file format");
+-        }
+-        if (filename.has_parent_path() && !exists(filename.parent_path())) {
+-            std::error_code ec;
+-            create_directories(filename.parent_path(), ec);
+-            if (ec) {
+-                THREEPP_LOG(gl::kLogRenderer, Error) << "Cannot create the folder " << filename.parent_path().string() << ": " << ec.message();
+-            }
+-        }
+-        bool sucess = false;
+-        if (ext == ".png") {
+-            sucess = stbi_write_png(filename.string().c_str(), width, height, 3, data.data(), width * 3);
+-        }
+-        if (ext == ".jpg" || ext == ".jpeg") {
+-            sucess = stbi_write_jpg(filename.string().c_str(), width, height, 3, data.data(), 100);
+-        }
+-        if (ext == ".bmp") {
+-            sucess = stbi_write_bmp(filename.string().c_str(), width, height, 3, data.data());
+-        }
+-        if (!sucess) {
+-            throw std::runtime_error("GLRenderer: failed to write framebuffer to " + filename.string());
+-        }
++        throw std::runtime_error("Blender playback: framebuffer file export is unavailable; use FreeJ capture");
+     }
+ 
+     void dispose() {
+@@ -1949,14 +1916,7 @@
+ };
+ 
+ GLRenderer::GLRenderer(Canvas& canvas, const Parameters& parameters) {
+-
+-    canvas.initWindow(GraphicsAPI::OpenGL);
+-
+-#ifndef __EMSCRIPTEN__
+-    loadGlad();
+-#endif
+-
+-    pimpl_ = std::make_unique<Impl>(*this, canvas.size(), parameters);
++    throw std::runtime_error("Blender playback: Canvas is unavailable; use EglContext and the size-only constructor");
+ }
+ 
+ GLRenderer::GLRenderer(std::pair<int, int> size, const Parameters& parameters) {
