@@ -1,0 +1,18 @@
+Ray CPU source distribution
+
+Upstream: https://github.com/sergcpp/Ray
+Commit: 791c093746ebda1bb2edcf103563c5c4915dc0bb
+License: see LICENSE.md
+
+The archive retains the Ray CPU renderer, its data files, reference and SIMD
+implementations, generated denoiser kernels, and headers required by the public
+API. FreeJ's integration patch excludes upstream samples and tests from the
+embedded build and adds CPU orthographic and explicit-aspect camera projection
+and transparent camera misses.
+
+To regenerate source.tar.xz from the pinned upstream checkout with GNU tools:
+
+git archive --format=tar --prefix=Ray/ HEAD -- '*.h' Ray.cpp RendererBase.cpp CMakeLists.txt Config.h.in LICENSE.md internal third-party/vulkan third-party/blender_colormanagement/filmic third-party/renderdoc ':!internal/shaders/output' ':!internal/Vk' ':!internal/Dx' ':!internal/Mtl' ':!third-party/dxc' ':!third-party/spirv' ':!third-party/metal-cpp' ':!tests' ':!samples' ':!first-party' | xz -T 3 -5 > source.tar.xz
+
+Apply integration.patch separately. Build inputs are unpacked and patched in the
+FreeJ build tree.

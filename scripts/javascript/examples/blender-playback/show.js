@@ -2,7 +2,7 @@
 var blenderShow = null;
 function openBlenderShow() {
     if (typeof BlenderLayer !== 'function') {
-        echo('BlenderLayer unavailable: use a Linux compatibility build with FREEJ_WITH_BLENDER=ON and host EGL.');
+        echo('BlenderLayer unavailable: build FreeJ on Linux with FREEJ_WITH_BLENDER=ON.');
         quit(); return null;
     }
     const silent = typeof BLENDER_SHOW_SILENT !== 'undefined' && BLENDER_SHOW_SILENT;

@@ -1,0 +1,266 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 25129bf..a85c3c7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -450,11 +450,8 @@ if(RAY_ENABLE_VK_IMPL)
+     source_group("src\\internal\\Vk" FILES ${VK_SOURCE_FILES})
+ endif(RAY_ENABLE_VK_IMPL)
+ 
+-list(APPEND ALL_SOURCE_FILES ${MTL_SOURCE_FILES})
+-source_group("src\\internal\\Mtl" FILES ${MTL_SOURCE_FILES})
+-if(NOT RAY_ENABLE_MTL_IMPL)
+-    # keep the Metal sources visible in IDE solutions on non-Mac hosts, out of compilation only
+-    set_source_files_properties(${MTL_SOURCE_FILES} PROPERTIES HEADER_FILE_ONLY TRUE)
++if(RAY_ENABLE_MTL_IMPL)
++    list(APPEND ALL_SOURCE_FILES ${MTL_SOURCE_FILES})
+ endif()
+ 
+ if(RAY_ENABLE_DX_IMPL AND WIN32)
+@@ -668,13 +665,22 @@ elseif(_ray_conv_mode STREQUAL "gas")
+     endforeach()
+     _ray_conv_probe_missing(_ray_conv_gas_master _ray_conv_gas_srcs)
+     if(NOT _ray_conv_missing)
+-        enable_language(ASM)
+-        # .include names resolve via -I (GAS does not look next to the including file)
+-        set_source_files_properties(${_ray_conv_gas_master} PROPERTIES COMPILE_OPTIONS
+-            "-I${CMAKE_CURRENT_SOURCE_DIR}/internal/generated")
+-        target_sources(Ray PRIVATE ${_ray_conv_gas_master} ${_ray_conv_gas_srcs})
++        # Use the target C driver. Some toolchains set CMAKE_ASM_COMPILER
++        # to bare GNU as, which cannot consume CMake's --sysroot argument.
++        set(_ray_conv_gas_object "${CMAKE_CURRENT_BINARY_DIR}/conv_all_${_ray_conv_gas_sfx}_${_ray_conv_gas_arch}.o")
++        set(_ray_conv_target_flag "")
++        if(CMAKE_C_COMPILER_TARGET)
++            set(_ray_conv_target_flag "--target=${CMAKE_C_COMPILER_TARGET}")
++        endif()
++        add_custom_command(OUTPUT "${_ray_conv_gas_object}"
++            COMMAND "${CMAKE_C_COMPILER}" ${_ray_conv_target_flag}
++                "-I${CMAKE_CURRENT_SOURCE_DIR}/internal/generated" -c
++                "${CMAKE_CURRENT_SOURCE_DIR}/${_ray_conv_gas_master}" -o "${_ray_conv_gas_object}"
++            DEPENDS "${_ray_conv_gas_master}" ${_ray_conv_gas_srcs}
++            VERBATIM)
++        target_sources(Ray PRIVATE "${_ray_conv_gas_object}" ${_ray_conv_gas_master} ${_ray_conv_gas_srcs})
+         # per-kernel sources are browse-only (assembled through the master TU)
+-        set_source_files_properties(${_ray_conv_gas_srcs} PROPERTIES HEADER_FILE_ONLY TRUE)
++        set_source_files_properties(${_ray_conv_gas_master} ${_ray_conv_gas_srcs} PROPERTIES HEADER_FILE_ONLY TRUE)
+         source_group("src\\internal\\generated" FILES ${_ray_conv_gas_master} ${_ray_conv_gas_srcs})
+     endif()
+ elseif(_ray_conv_mode STREQUAL "gas_universal")
+@@ -789,5 +795,7 @@ set_source_files_properties(${MTL_SOURCE_FILES}
+                             PROPERTIES UNITY_GROUP "mtl"
+                             )
+ 
+-add_subdirectory(samples)
+-add_subdirectory(tests)
++if(PROJECT_IS_TOP_LEVEL)
++    add_subdirectory(samples)
++    add_subdirectory(tests)
++endif()
+diff --git a/SceneBase.h b/SceneBase.h
+index 02c39fe..60679ed 100644
+--- a/SceneBase.h
++++ b/SceneBase.h
+@@ -307,6 +307,8 @@ struct camera_desc_t {
+     float shift[2] = {};                                      ///< Camera shift
+     float exposure = 0.0f;               ///< Camera exposure in stops (output = value * (2 ^ exposure))
+     float fov = 45.0f, gamma = 1.0f;     ///< Field of view in degrees, gamma
++    float projection_aspect = 0.0f; ///< Override framebuffer aspect when positive
++    float ortho_height = 1.0f;       ///< Orthographic vertical span in scene units
+     float sensor_height = 0.036f;        ///< Camera sensor height
+     float focus_distance = 1.0f;         ///< Distance to focus point
+     float focal_length = 0.0f;           ///< Focal length
+diff --git a/Types.h b/Types.h
+index 0af134e..ced0b5d 100644
+--- a/Types.h
++++ b/Types.h
+@@ -110,6 +110,7 @@ struct camera_t {
+     float focus_distance, focal_length, fstop, lens_rotation, lens_ratio;
+     int lens_blades;
+     float clip_start, clip_end;
++    float projection_aspect, ortho_height;
+     float origin[3], fwd[3], side[3], up[3], shift[2];
+     uint32_t mi_index, uv_index;
+     pass_settings_t pass_settings;
+diff --git a/internal/Core.cpp b/internal/Core.cpp
+index 929f078..715500f 100644
+--- a/internal/Core.cpp
++++ b/internal/Core.cpp
+@@ -1727,7 +1727,7 @@ void Ray::ConstructCamera(const eCamType type, const ePixelFilter filter, const
+                           const float exposure, const float gamma, const float focus_distance, const float fstop,
+                           const float lens_rotation, const float lens_ratio, const int lens_blades,
+                           const float clip_start, const float clip_end, camera_t *cam) {
+-    if (type == eCamType::Persp) {
++    if (type == eCamType::Persp || type == eCamType::Ortho) {
+         auto o = Ref::fvec3{origin}, f = Ref::fvec3{fwd}, u = Ref::fvec3{up};
+ 
+         if (u.length2() < FLT_EPS) {
+@@ -1763,8 +1763,6 @@ void Ray::ConstructCamera(const eCamType type, const ePixelFilter filter, const
+         s.store_to(cam->side);
+         u.store_to(cam->up);
+         memcpy(&cam->shift[0], shift, 2 * sizeof(float));
+-    } else if (type == eCamType::Ortho) {
+-        // TODO!
+     }
+ }
+ 
+diff --git a/internal/CoreRef.cpp b/internal/CoreRef.cpp
+index 0392e1a..a5ff5ed 100644
+--- a/internal/CoreRef.cpp
++++ b/internal/CoreRef.cpp
+@@ -1802,7 +1802,8 @@ void Ray::Ref::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, cons
+                 up = make_fvec3(cam.up);
+     const float focus_distance = cam.focus_distance;
+ 
+-    const float k = float(w) / float(h);
++    const float k = cam.projection_aspect > 0 ? cam.projection_aspect : float(w) / float(h);
++    const bool ortho = cam.type == eCamType::Ortho;
+     const float temp = tanf(0.5f * cam.fov * PI / 180.0f);
+     const float fov_k = temp * focus_distance;
+     const float spread_angle = atanf(2.0f * temp / float(h));
+@@ -1889,8 +1890,15 @@ void Ray::Ref::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, cons
+ 
+             ray_data_t &out_r = out_rays[i];
+ 
+-            const fvec4 _origin = cam_origin + side * offset.get<0>() + up * offset.get<1>();
+-            const fvec4 _d = get_pix_dir(fx, fy, _origin);
++            fvec4 _origin = cam_origin + side * offset.get<0>() + up * offset.get<1>();
++            fvec4 _d = fwd;
++            if (ortho) {
++                _origin = cam_origin + cam.ortho_height *
++                    (side * (k * (fx / float(w) - 0.5f) + cam.shift[0]) +
++                     up * (0.5f - fy / float(h) + cam.shift[1]));
++            } else {
++                _d = get_pix_dir(fx, fy, _origin);
++            }
+             const float clip_start = cam.clip_start / dot(_d, fwd);
+ 
+             for (int j = 0; j < 3; j++) {
+@@ -1903,8 +1911,8 @@ void Ray::Ref::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, cons
+             // air ior is implicit
+             out_r.ior[0] = out_r.ior[1] = out_r.ior[2] = out_r.ior[3] = -1.0f;
+ 
+-            out_r.cone_width = 0.0f;
+-            out_r.cone_spread = spread_angle;
++            out_r.cone_width = ortho ? cam.ortho_height / float(h) : 0.0f;
++            out_r.cone_spread = ortho ? 0.0f : spread_angle;
+ 
+             out_r.pdf = 1e6f;
+             out_r.xy = (x << 16) | y;
+diff --git a/internal/CoreSIMD.h b/internal/CoreSIMD.h
+index b6e6f24..b50b4b9 100644
+--- a/internal/CoreSIMD.h
++++ b/internal/CoreSIMD.h
+@@ -3889,7 +3889,8 @@ void Ray::NS::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, int w
+     const int S = DimX * DimY;
+     static_assert(S <= 16, "!");
+ 
+-    const float k = float(w) / float(h);
++    const float k = cam.projection_aspect > 0 ? cam.projection_aspect : float(w) / float(h);
++    const bool ortho = cam.type == eCamType::Ortho;
+ 
+     const float temp = tanf(0.5f * cam.fov * PI / 180.0f);
+     const float fov_k = temp * cam.focus_distance;
+@@ -3982,14 +3983,21 @@ void Ray::NS::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, int w
+                 offset[1] *= coc * cam.sensor_height;
+             }
+ 
+-            const fvec<S> _origin[3] = {{cam.origin[0] + cam.side[0] * offset[0] + cam.up[0] * offset[1]},
++            fvec<S> _origin[3] = {{cam.origin[0] + cam.side[0] * offset[0] + cam.up[0] * offset[1]},
+                                         {cam.origin[1] + cam.side[1] * offset[0] + cam.up[1] * offset[1]},
+                                         {cam.origin[2] + cam.side[2] * offset[0] + cam.up[2] * offset[1]}};
+ 
+-            fvec<S> _d[3], _dx[3], _dy[3];
+-            get_pix_dirs(float(w), float(h), cam, k, fov_k, fxx, fyy, _origin, _d);
+-            get_pix_dirs(float(w), float(h), cam, k, fov_k, fxx + 1.0f, fyy, _origin, _dx);
+-            get_pix_dirs(float(w), float(h), cam, k, fov_k, fxx, fyy + 1.0f, _origin, _dy);
++            fvec<S> _d[3];
++            if (ortho) {
++                const fvec<S> px = k * (fxx / float(w) - 0.5f) + cam.shift[0];
++                const fvec<S> py = 0.5f - fyy / float(h) + cam.shift[1];
++                for (int j = 0; j < 3; ++j) {
++                    _origin[j] = cam.origin[j] + cam.ortho_height * (cam.side[j] * px + cam.up[j] * py);
++                    _d[j] = cam.fwd[j];
++                }
++            } else {
++                get_pix_dirs(float(w), float(h), cam, k, fov_k, fxx, fyy, _origin, _d);
++            }
+ 
+             const fvec<S> clip_start = cam.clip_start / dot3(_d, cam.fwd);
+ 
+@@ -4003,8 +4011,8 @@ void Ray::NS::GeneratePrimaryRays(const camera_t &cam, const rect_t &rect, int w
+             // air ior is implicit
+             out_r.ior[0] = out_r.ior[1] = out_r.ior[2] = out_r.ior[3] = -1.0f;
+ 
+-            out_r.cone_width = 0.0f;
+-            out_r.cone_spread = spread_angle;
++            out_r.cone_width = ortho ? cam.ortho_height / float(h) : 0.0f;
++            out_r.cone_spread = ortho ? 0.0f : spread_angle;
+ 
+             out_r.pdf = {1e6f};
+             out_r.xy = uvec<S>((ixx << 16) | iyy);
+@@ -9748,8 +9756,12 @@ void Ray::NS::ShadePrimarySamples(const pass_settings_t &ps, Span<const hit_data
+         if constexpr (Bucket == BUCKET_VOID || Bucket == BUCKET_SKY_DEFERRED) {
+             ShadeZeroSample<S>(col);
+         } else if constexpr (Bucket == BUCKET_SKY_SIMPLE) {
+-            ShadeSkySimpleSample<S>(ps, limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures,
+-                                    col);
++            if (ps.flags & ePassFlags::NoBackground) {
++                ShadeZeroSample<S>(col);
++            } else {
++                ShadeSkySimpleSample<S>(ps, limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures,
++                                        col);
++            }
+         } else if constexpr (Bucket == BUCKET_AREA_LIGHT) {
+             ShadeAreaLightSample<S>(limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures, col);
+         } else {
+diff --git a/internal/RendererCPU.h b/internal/RendererCPU.h
+index 457a9f7..43ea859 100644
+--- a/internal/RendererCPU.h
++++ b/internal/RendererCPU.h
+@@ -827,7 +827,7 @@ void Ray::Cpu::Renderer<SIMDPolicy>::RenderScene(const SceneBase &scene, RegionC
+                                  rand_seed, region.iteration, cache_mode, sc_data, s.tex_storages_,
+                                  &p.secondary_rays[0], &secondary_rays_count, &p.shadow_rays[0], &shadow_rays_count, w_,
+                                  mix_factor, temp_buf_.data(), base_color_buf_.data(), depth_normals_buf_.data());
+-        if (bi == BUCKET_SKY_DEFERRED) {
++        if (bi == BUCKET_SKY_DEFERRED && !(cam.pass_settings.flags & ePassFlags::NoBackground)) {
+             // sky is just a bucket: its deferred pass runs in-place over the contiguous range
+             SIMDPolicy::ShadeSkyPrimary(cam.pass_settings, prim_shade_inters.subspan(b0, b1 - b0),
+                                         prim_shade_rays.subspan(b0, b1 - b0), sc_data, region.iteration, w_,
+diff --git a/internal/SceneCommon.cpp b/internal/SceneCommon.cpp
+index 8819031..d0523a1 100644
+--- a/internal/SceneCommon.cpp
++++ b/internal/SceneCommon.cpp
+@@ -84,6 +84,8 @@ void Ray::SceneCommon::GetCamera(const CameraHandle i, camera_desc_t &c) const {
+         c.lens_rotation = cam.lens_rotation;
+         c.lens_ratio = cam.lens_ratio;
+         c.lens_blades = cam.lens_blades;
++        c.projection_aspect = cam.projection_aspect;
++        c.ortho_height = cam.ortho_height;
+         c.clip_start = cam.clip_start;
+         c.clip_end = cam.clip_end;
+     } else {
+@@ -136,6 +138,8 @@ void Ray::SceneCommon::SetCamera_nolock(const CameraHandle i, const camera_desc_
+         cam.uv_index = c.uv_index;
+     }
+ 
++    cam.projection_aspect = c.projection_aspect;
++    cam.ortho_height = c.ortho_height;
+     cam.pass_settings.flags = {};
+     if (c.lighting_only) {
+         cam.pass_settings.flags |= ePassFlags::LightingOnly;
+diff --git a/internal/ShadeRef.cpp b/internal/ShadeRef.cpp
+index ea00aae..8c8c983 100644
+--- a/internal/ShadeRef.cpp
++++ b/internal/ShadeRef.cpp
+@@ -2329,7 +2329,11 @@ static void ShadePrimarySamples(const pass_settings_t &ps, const float limits[2]
+         if constexpr (Bucket == BUCKET_VOID || Bucket == BUCKET_SKY_DEFERRED) {
+             col = ShadeZeroSample();
+         } else if constexpr (Bucket == BUCKET_SKY_SIMPLE) {
+-            col = ShadeSkySimpleSample(ps, limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures);
++            if (ps.flags & ePassFlags::NoBackground) {
++                col = ShadeZeroSample();
++            } else {
++                col = ShadeSkySimpleSample(ps, limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures);
++            }
+         } else if constexpr (Bucket == BUCKET_AREA_LIGHT) {
+             col = ShadeAreaLightSample(limits, cache_mode, inter, r, rand_seq, rand_seed, iteration, sc, textures);
+         } else {

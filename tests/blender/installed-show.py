@@ -66,24 +66,32 @@ quit();
 
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def verify(prefix, enabled, evidence, capability):
+def verify(prefix, enabled, evidence, capability, static=False, package=False):
     evidence.mkdir(parents=True)
-    example=prefix/'share/doc/freej/scripts/javascript/examples/blender-playback'
+    docs = prefix/'share/doc/freej'
+    example = (prefix/'examples/javascript' if package else docs/'scripts/javascript/examples')/'blender-playback'
     names=['show.js','README.md','scene.glb','moving.mkv','clicks.wav','LICENSE-media.txt','blender-export.md','blender-javascript.md']
     assert all((example/n).is_file() and not (example/n).is_symlink() for n in names)
     assert sha(example/'scene.glb')=='4db197bcdfc31a278d972207955a356ec4d990d5ab2280eb16880673dff0af0e'
-    metadata=(prefix/'lib/pkgconfig/freej.pc').read_text()
-    capabilities=next(line.split('=',1)[1].split() for line in metadata.splitlines() if line.startswith('capabilities='))
-    assert ('blender' in capabilities)==enabled,'installed capability metadata disagrees'
+    if not package:
+        metadata=(prefix/'lib/pkgconfig/freej.pc').read_text()
+        static = 'profile=static' in metadata.splitlines()
+        capabilities=next(line.split('=',1)[1].split() for line in metadata.splitlines() if line.startswith('capabilities='))
+        assert ('blender' in capabilities)==enabled,'installed capability metadata disagrees'
     if enabled:
-        notices=prefix/'share/doc/freej/threepp'
-        assert (notices/'threepp-LICENSE').is_file() and (notices/'NOTICE').is_file()
-        assert not list(prefix.rglob('*.glsl')), 'shaders should be embedded'
+        notices = prefix/'licenses' if package else docs
+        assert (notices/'threepp/threepp-LICENSE').is_file() and (notices/'threepp/NOTICE').is_file()
+        if static:
+            assert (notices/'ray/LICENSE.md').is_file() and (notices/'ray/NOTICE').is_file()
+        assert not list(prefix.rglob('*.glsl')), 'runtime shaders must not be loose files'
     env=dict(PATH='/no-external-tools',HOME=str(evidence),LANG='C',SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',
-        FREI0R_PATH='/no-external-modules',LIBGL_ALWAYS_SOFTWARE='1',EGL_PLATFORM='surfaceless',MESA_SHADER_CACHE_DISABLE='true')
-    env['LD_LIBRARY_PATH']=str(prefix/'lib')+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else '')
-    allowed=[prefix,evidence,*(Path(p) for p in env['LD_LIBRARY_PATH'].split(':')),
-        *(Path(p) for p in ['/usr','/lib','/lib64','/etc','/dev','/proc'])]
+        FREI0R_PATH='/no-external-modules')
+    allowed = [prefix, evidence, Path('/dev'), Path('/proc')]
+    if not static:
+        env.update(LIBGL_ALWAYS_SOFTWARE='1', EGL_PLATFORM='surfaceless', MESA_SHADER_CACHE_DISABLE='true')
+        env['LD_LIBRARY_PATH']=str(prefix/'lib')+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else '')
+        allowed.extend(Path(p) for p in env['LD_LIBRARY_PATH'].split(':'))
+        allowed.extend(Path(p) for p in ['/usr','/lib','/lib64','/etc'])
     invocations=[]
     def run(label,script,missing_context=False):
         path=evidence/(label+'.js');path.write_text(script)
@@ -103,12 +111,14 @@ def verify(prefix, enabled, evidence, capability):
         marker=re.search(rb'BLENDER_INSTALLED=(\{[^\n]+\})',output)
         assert marker,output[-2048:]
         replay=json.loads(marker[1]);assert replay['resting']['scale']==1 and replay['pulsing']['scale']==1.4
-        output=run('no-context',"try { new BlenderLayer(128,96).open('scene.glb'); } catch(error) { if(!/EGL/.test(String(error))) throw error;echo('BLENDER_EGL_ERROR_CONFIRMED'); } quit();",True)
-        assert b'BLENDER_EGL_ERROR_CONFIRMED' in output,output[-2048:]
-        outcome=dict(enabled=True,replay=replay,missingContextScriptVisible=True)
+        outcome=dict(enabled=True, replay=replay)
+        if not static:
+            output=run('no-context',"try { new BlenderLayer(128,96).open('scene.glb'); } catch(error) { if(!/EGL/.test(String(error))) throw error;echo('BLENDER_EGL_ERROR_CONFIRMED'); } quit();",True)
+            assert b'BLENDER_EGL_ERROR_CONFIRMED' in output,output[-2048:]
+            outcome['missingContextScriptVisible'] = True
     else:
         output=run('disabled',"include('show.js');")
-        assert b'BlenderLayer unavailable: use a Linux compatibility build' in output,output[-2048:]
+        assert b'BlenderLayer unavailable: build FreeJ on Linux' in output,output[-2048:]
         output=run('capability',"if(typeof BlenderLayer!=='undefined') throw Error('OFF constructor leaked');echo('BLENDER_OFF_CONFIRMED');quit();")
         assert b'BLENDER_OFF_CONFIRMED' in output
         outcome=dict(enabled=False,constructorAbsent=True,explanation=True)
@@ -117,13 +127,14 @@ def verify(prefix, enabled, evidence, capability):
         binary=dict(path=str(prefix/'bin/freej'),sha256=sha(prefix/'bin/freej')),files={n:sha(example/n) for n in names},
         environment=env,allowed=[str(p) for p in allowed],invocations=invocations)
     (evidence/'proof.json').write_text(json.dumps(outcome,indent=2)+'\n')
-    print('PASS blender-installed-show: '+('rest/on-beat native composition, moving video, file beat scale and EGL error' if enabled else 'OFF installed explanation and constructor absence')+'; checkout inaccessible')
+    print('PASS blender-installed-show (' + ('static Ray' if static and enabled else 'EGL' if enabled else 'disabled') + ')')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build',type=Path);parser.add_argument('--prefix',type=Path)
     parser.add_argument('--expect',choices=['on','off'],required=True);parser.add_argument('--evidence',type=Path)
     parser.add_argument('--allow-unavailable-isolation',action='store_true')
+    parser.add_argument('--static-package',action='store_true')
     args=parser.parse_args();capability=isolation.probe_landlock()
     if capability['status']!='available':
         outcome=dict(status='skipped' if args.allow_unavailable_isolation else 'failed',subcheckExecuted=False,
@@ -138,7 +149,7 @@ def main():
             assert args.build,'--build or --prefix is required'
             installed=subprocess.run(['cmake','--install',str(args.build.resolve()),'--prefix',str(prefix)],capture_output=True,timeout=120)
             assert installed.returncode==0,installed.stderr[-2048:]
-        verify(prefix,args.expect=='on',args.evidence.resolve() if args.evidence else temporary/'evidence',capability)
+        verify(prefix,args.expect=='on',args.evidence.resolve() if args.evidence else temporary/'evidence',capability, static=args.static_package, package=args.static_package)
     return 0
 
 if __name__=='__main__':raise SystemExit(main())

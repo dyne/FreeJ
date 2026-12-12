@@ -1,15 +1,23 @@
 # Blender over moving footage
 
-Run from this directory with an installed Linux compatibility build:
+Run from this directory with the Linux static release or a Blender-enabled
+compatibility build:
 
 ```sh
 freej -s 128x96 -j show.js
 ```
 
-Enable `FREEJ_WITH_BLENDER=ON` when building. The host supplies EGL and its graphics
-driver. Headless Mesa: `SDL_VIDEODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
-EGL_PLATFORM=surfaceless freej -s 128x96 -j show.js`. OFF builds print the missing
-capability and exit. EGL failures identify the context error in the script.
+The static Linux build enables `FREEJ_WITH_BLENDER` by default and renders on
+the CPU with Ray. `RAY_ENABLE_REF_IMPL` and `RAY_ENABLE_SIMD_IMPL` control the
+compiled CPU implementations. `RAY_ENABLE_ASM_CONV` optionally enables generated
+denoiser kernels. Vulkan, DirectX, Metal, GPU debug and PIX are disabled in this
+profile. Ray uses path tracing, so lighting and frame times can differ from the
+EGL renderer.
+
+On compatibility builds, enable `FREEJ_WITH_BLENDER=ON` and provide host EGL
+and a graphics driver. Headless Mesa can use `SDL_VIDEODRIVER=dummy`,
+`LIBGL_ALWAYS_SOFTWARE=1`, and `EGL_PLATFORM=surfaceless`.
+
 Press Esc to close. Use FreeJ's existing recording/output controls to capture a show.
 
 `scene.glb` is the unchanged original Blender 4.5.9 sampled export: named

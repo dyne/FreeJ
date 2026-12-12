@@ -3,9 +3,9 @@
 ## Play Blender parts over video
 
 For a live Blender GLB show, first check `typeof BlenderLayer === 'function'`.
-It requires the Linux compatibility build with `FREEJ_WITH_BLENDER=ON`, host EGL
-and a graphics driver. Static-musl and WASI keep it disabled. Run the installed
-`share/doc/freej/scripts/javascript/examples/blender-playback/show.js` from its
+The Linux static release uses Ray on the CPU. Linux compatibility builds
+require `FREEJ_WITH_BLENDER=ON`, host EGL and a graphics driver. In the static
+release, run `examples/javascript/blender-playback/show.js` from its
 directory with `freej -s 128x96 -j show.js`. It ships the original sampled
 Blender model, moving FFV1 footage and a decoded-file click cue; no Blender or
 external command is needed to play it. OFF builds explain the missing feature.

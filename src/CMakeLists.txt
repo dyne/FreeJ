@@ -67,12 +67,14 @@ target_compile_definitions(libfreej PUBLIC
 add_dependencies(libfreej freej_mozjs)
 if(FREEJ_WITH_BLENDER)
     target_sources(libfreej PRIVATE blender_layer.cpp blender_layer_js.cpp)
-    target_link_libraries(libfreej PRIVATE freej_blender_backend)
-    # libstdc++ marks some instantiated templates default-visible even with
-    # hidden source visibility. Keep the private vendor archive out of our ABI.
-    target_link_options(libfreej PRIVATE
-        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_playback>"
-        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_backend>")
+    if(NOT FREEJ_STRICT_STATIC)
+        target_link_libraries(libfreej PRIVATE freej_blender_backend)
+        # libstdc++ marks some instantiated templates default-visible even with
+        # hidden source visibility. Keep the private vendor archive out of our ABI.
+        target_link_options(libfreej PRIVATE
+            "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_playback>"
+            "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_backend>")
+    endif()
 endif()
 target_link_libraries(libfreej
     PUBLIC freej_dependencies
@@ -150,6 +152,10 @@ if(FREEJ_STRICT_STATIC)
         RENAME "${FREEJ_MOZJS_STATIC_NAME}")
     install(FILES ${FREEJ_MOZJS_SUPPORT} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
     install(FILES ${FREEJ_STATIC_ARCHIVES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
+    if(FREEJ_WITH_BLENDER)
+        install(TARGETS freej_blender_backend freej_blender_playback Ray
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/freej-sdk")
+    endif()
 else()
     install(FILES "$<TARGET_FILE:freej_mozjs>" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     set_target_properties(libfreej PROPERTIES INSTALL_RPATH "$ORIGIN")

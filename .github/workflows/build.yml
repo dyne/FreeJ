@@ -176,6 +176,8 @@ jobs:
           python3 tests/test-frei0r-musl.py /tmp/freej-musl-frei0r/stage /tmp/freej-musl-engine /tmp/freej-musl/target-inputs.json
           python3 tests/freej-musl-smoke.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
           python3 tests/test-frei0r-musl-link.py /tmp/freej-musl /tmp/freej-musl-engine "$sdk" "$FREEJ_FREI0R_BUNDLE"
+          python3 tests/blender/installed-show.py --prefix /tmp/freej-musl/sdk-proof/install \
+            --expect on --evidence /tmp/freej-musl/blender-installed-proof
           python3 tests/editor/test_authoring.py /tmp/freej-musl/src/freej
           ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
       - name: Package the tested musl runtime
@@ -205,6 +207,7 @@ jobs:
             /tmp/freej-musl/*.json
             /tmp/freej-musl/freej.readelf*.txt
             /tmp/freej-musl/smoke/
+            /tmp/freej-musl/blender-installed-proof/
             /tmp/freej-musl/sdk-proof/*.json
             /tmp/freej-musl/sdk-proof/*.map
             /tmp/freej-musl/sdk-proof/*.txt

@@ -12,7 +12,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME blender-vendor-manifest COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/lib/threepp/extract.py")
-if(FREEJ_WITH_BLENDER)
+if(FREEJ_BLENDER_RAY)
+    add_executable(blender-ray-smoke blender/ray-smoke.cpp)
+    target_include_directories(blender-ray-smoke PRIVATE "${PROJECT_SOURCE_DIR}/src"
+        "$<TARGET_PROPERTY:freej_blender_playback,INTERFACE_INCLUDE_DIRECTORIES>")
+    freej_link_static_profile(blender-ray-smoke)
+    add_test(NAME blender-ray-smoke COMMAND blender-ray-smoke "${CMAKE_CURRENT_SOURCE_DIR}/blender/triangle.glb")
+    set_tests_properties(blender-ray-smoke PROPERTIES TIMEOUT 30 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+elseif(FREEJ_WITH_BLENDER)
     include(blender/BackendTests.cmake)
     add_executable(blender-layer-pixels blender/layer-pixels.cpp)
     target_include_directories(blender-layer-pixels PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -491,11 +498,13 @@ if(FREEJ_WITH_BLENDER)
         "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/blender" blender-js-show)
     set_tests_properties(blender-js-show PROPERTIES TIMEOUT 60
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_SHADER_CACHE_DISABLE=true;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=")
-    add_test(NAME blender-js-no-context COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
-        "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/blender" blender-js-show)
-    set_tests_properties(blender-js-no-context PROPERTIES TIMEOUT 30
-        ENVIRONMENT "FREEJ_BLENDER_JS_NO_CONTEXT=1;SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=;__EGL_VENDOR_LIBRARY_FILENAMES=/freej-missing-egl-vendor.json")
+    if(NOT FREEJ_BLENDER_RAY)
+        add_test(NAME blender-js-no-context COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/blender/layer-pixels.py"
+            "$<TARGET_FILE:freej-script-test>" "${CMAKE_CURRENT_SOURCE_DIR}/blender" blender-js-show)
+        set_tests_properties(blender-js-no-context PROPERTIES TIMEOUT 30
+            ENVIRONMENT "FREEJ_BLENDER_JS_NO_CONTEXT=1;SDL_VIDEODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;DISPLAY=;WAYLAND_DISPLAY=;__EGL_VENDOR_LIBRARY_FILENAMES=/freej-missing-egl-vendor.json")
+    endif()
 else()
     add_test(NAME blender-js-absent COMMAND freej-script-test blender-js-show . .)
 endif()

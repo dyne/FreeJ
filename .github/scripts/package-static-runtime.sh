@@ -39,9 +39,11 @@ cp -a -- "$docs/btrack" "$docs/clay" "$docs/mini-yaml" "$runtime/licenses/"
 if [[ -d $docs/lunasvg ]]; then
     cp -a -- "$docs/lunasvg" "$runtime/licenses/"
 fi
-if [[ -d $docs/pdf ]]; then
-    cp -a -- "$docs/pdf" "$runtime/licenses/"
-fi
+for notice in pdf ray threepp; do
+    if [[ -d $docs/$notice ]]; then
+        cp -a -- "$docs/$notice" "$runtime/licenses/"
+    fi
+done
 cp -- "$docs/COPYING" "$runtime/licenses/"
 cp -a -- "$docs/spidermonkey/." "$runtime/licenses/spidermonkey/"
 rm -rf -- "$runtime/licenses/spidermonkey/provenance"
