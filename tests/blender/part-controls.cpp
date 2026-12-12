@@ -92,7 +92,7 @@ int main(int argc,char** argv) {
         });
         check(scene.open_bytes(bytes,error),error);
         const auto matches=scene.find_part("Accent");
-        check(matches.status==Lookup::Status::ambiguous && matches.candidates.size()==2,"duplicate names must retain IDs");
+        check(matches.status==Lookup::Result::ambiguous && matches.candidates.size()==2,"duplicate names must retain IDs");
         const auto left=matches.candidates[0],right=matches.candidates[1],parent=part(scene,2),child=part(scene,3);
         check(left.index==0 && right.index==1,"source indices changed");
         check(scene.select_clip("Animation",error),error);

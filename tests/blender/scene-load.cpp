@@ -69,8 +69,8 @@ int main(int argc,char** argv) {
         check(!scene.open(dir/"absent.glb",error) && error.find("cannot open")!=std::string::npos,"missing file diagnostic");
         check(scene.open(dir/"fixtures/static.glb",error),error);
         check(scene.parts().size()==3 && scene.clips().empty(),"static inventory");
-        check(scene.find_part("AccentLeft").status==Lookup::Status::found,"named lookup");
-        check(scene.find_part("no-such-part").status==Lookup::Status::missing,"missing lookup");
+        check(scene.find_part("AccentLeft").status==Lookup::Result::found,"named lookup");
+        check(scene.find_part("no-such-part").status==Lookup::Result::missing,"missing lookup");
         check(scene.parts()[0].id.index==0 && scene.parts()[0].parent==2,"source hierarchy");
         close(scene.pose(part(scene,0))->world[12],1);
         for(auto name:{"triangle.glb","png.glb","jpeg.glb"}) check(scene.open(dir/name,error),error);
@@ -79,13 +79,13 @@ int main(int argc,char** argv) {
             check(scene.open(dir/"fixtures"/name,error),error); sample_binding(scene);
             if(std::string(name)=="duplicate-names.glb") {
                 auto result=scene.find_part("Accent");
-                check(result.status==Lookup::Status::ambiguous && result.candidates.size()==2 && result.candidates[0].index==0 && result.candidates[1].index==1,"ambiguous names must expose candidate IDs");
+                check(result.status==Lookup::Result::ambiguous && result.candidates.size()==2 && result.candidates[0].index==0 && result.candidates[1].index==1,"ambiguous names must expose candidate IDs");
             }
             if(std::string(name)=="empty-names.glb") {
                 auto result=scene.find_part("");
-                check(result.status==Lookup::Status::ambiguous && result.candidates.size()==2,"empty author names lost");
+                check(result.status==Lookup::Result::ambiguous && result.candidates.size()==2,"empty author names lost");
             }
-            check(scene.find_clip("Animation").status==Lookup::Status::found,"clip inventory");
+            check(scene.find_clip("Animation").status==Lookup::Result::found,"clip inventory");
         }
         check(!scene.valid_part(old) && !scene.pose(old),"old scene handle accepted");
         Fixture original(read(dir/"fixtures/baked-linear.glb"));
@@ -119,7 +119,7 @@ int main(int argc,char** argv) {
         duplicated_clip.doc["animations"].push_back(duplicated_clip.doc["animations"][0]);
         check(scene.open_bytes(duplicated_clip.bytes(),error),error);
         auto clips=scene.find_clip("Animation");
-        check(clips.status==Lookup::Status::ambiguous && clips.candidates.size()==2 && clips.candidates[0].index!=clips.candidates[1].index,"clip identity collapsed by name");
+        check(clips.status==Lookup::Result::ambiguous && clips.candidates.size()==2 && clips.candidates[0].index!=clips.candidates[1].index,"clip identity collapsed by name");
         auto sparse=original;
         auto primitive=sparse.doc["meshes"][0]["primitives"][0];
         auto pi=primitive["attributes"]["POSITION"].get<unsigned>();
@@ -140,7 +140,7 @@ int main(int argc,char** argv) {
         multiple.doc["nodes"].push_back({{"name","Unselected"}});
         multiple.doc["scenes"][1]["nodes"]=Json::array({3});
         check(scene.open_bytes(multiple.bytes(),error),error);
-        check(scene.parts().size()==3 && scene.find_part("Unselected").status==Lookup::Status::missing,"unreachable node exposed");
+        check(scene.parts().size()==3 && scene.find_part("Unselected").status==Lookup::Result::missing,"unreachable node exposed");
         sample_binding(scene);
         multiple.doc["scene"]=1;
         check(scene.open_bytes(multiple.bytes(),error),error);

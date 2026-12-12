@@ -27,6 +27,7 @@
 
 #include <inttypes.h>
 #include <memory>
+#include <functional>
 #include <geometry.h>
 #include <filter.h>
 #include <screen.h>
@@ -237,6 +238,11 @@ class Layer: public Entry, public JSyncThread {
   // The producer must be quiescent or calling from its own thread. Copies the
   // filtered input into the ordinary immutable published generation.
   void publish_frame(void *source);
+  // Predicate runs under the final Layer lock after filters/copy complete.
+  // Sources with timelines invalidate under that same lock, fencing work that
+  // was already inside feed/filter/prepare when a source change occurred.
+  bool publish_frame_if(void *source, const std::function<bool()>& current,
+                        const std::function<void()>& committed = {});
 
  private:
 

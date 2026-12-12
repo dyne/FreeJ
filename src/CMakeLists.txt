@@ -66,11 +66,13 @@ target_compile_definitions(libfreej PUBLIC
     PRIVATE HAVE_CONFIG_H _REENTRANT)
 add_dependencies(libfreej freej_mozjs)
 if(FREEJ_WITH_BLENDER)
+    target_sources(libfreej PRIVATE blender_layer.cpp)
     target_link_libraries(libfreej PRIVATE freej_blender_backend)
     # libstdc++ marks some instantiated templates default-visible even with
     # hidden source visibility. Keep the private vendor archive out of our ABI.
     target_link_options(libfreej PRIVATE
-        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_playback>")
+        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_playback>"
+        "LINKER:--exclude-libs,$<TARGET_FILE_NAME:freej_blender_backend>")
 endif()
 target_link_libraries(libfreej
     PUBLIC freej_dependencies

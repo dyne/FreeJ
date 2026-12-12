@@ -57,6 +57,9 @@
 #include "engine/frame_step.h"
 #include "engine/frame_storage.h"
 #include "media/movie_registration.h"
+#ifdef FREEJ_WITH_BLENDER
+#include <blender_layer.h>
+#endif
 #ifdef WITH_PDF
 #include <pdf_layer.h>
 #endif
@@ -81,6 +84,10 @@ static void init_factory() {
     freej_media::register_movie_layer();
     Factory<Layer>::set_default_classtype("GeneratorLayer","ff_f0r");
     Factory<Layer>::set_default_classtype("ImageLayer","sdl");
+#ifdef FREEJ_WITH_BLENDER
+    register_blender_layer();
+    Factory<Layer>::set_default_classtype("BlenderLayer","egl");
+#endif
 #ifdef WITH_PDF
     register_pdf_layer();
     Factory<Layer>::set_default_classtype("PDFLayer", "poppler");
@@ -766,6 +773,15 @@ Layer *Context::open(char *file, int w, int h) {
   }
 
   const char *extension = strrchr(file, '.');
+  if (extension && strcasecmp(extension, ".glb") == 0) {
+#ifdef FREEJ_WITH_BLENDER
+    use_viewport_size();
+    return open_layer(std::unique_ptr<Layer>(Factory<Layer>::new_instance("BlenderLayer")),w,h,32);
+#else
+    error("Blender layer support not compiled");
+    return nullptr;
+#endif
+  }
   if (extension && strcasecmp(extension, ".pdf") == 0) {
 #ifdef WITH_PDF
     use_viewport_size();

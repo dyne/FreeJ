@@ -20,7 +20,11 @@ public:
 
     // Top row first, straight alpha, numeric 0xAARRGGBB as used by FreeJ.
     std::vector<std::uint32_t> render(threepp::Object3D& scene, threepp::Camera& camera);
+    // Reallocate only the targets; retain this owner's single EGL context.
+    void resize(unsigned width, unsigned height);
     std::string renderer_name() const;
+    std::uintptr_t context_id() const;
+    double readback_ms() const;
 
 private:
     struct Impl;

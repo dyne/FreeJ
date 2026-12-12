@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cctype>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -378,7 +379,7 @@ std::atomic<std::uint64_t> next_generation{1};
 Lookup lookup(const auto& items,const std::string& name) {
     Lookup result;
     for(const auto& item:items) if(item.name==name) result.candidates.push_back(item.id);
-    if(!result.candidates.empty()) result.status=result.candidates.size()==1?Lookup::Status::found:Lookup::Status::ambiguous;
+    if(!result.candidates.empty()) result.status=result.candidates.size()==1?Lookup::Result::found:Lookup::Result::ambiguous;
     return result;
 }
 } // namespace
@@ -389,7 +390,9 @@ Scene::Scene(Now now):now_(std::move(now)),state_(std::make_unique<SceneRuntime>
 Scene::~Scene()=default;
 bool Scene::open(const std::filesystem::path& path,std::string& error,const ImportLimits& limits) {
     try {
-        require(path.extension()==".glb","expected a local .glb file");
+        auto extension=path.extension().string();
+        std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
+        require(extension==".glb","expected a local .glb file");
         std::ifstream input(path,std::ios::binary|std::ios::ate); require(bool(input),"cannot open "+path.string());
         const auto size=input.tellg(); require(size>=0 && std::uint64_t(size)<=limits.encoded_bytes,"encoded byte limit exceeded");
         Bytes bytes(static_cast<std::size_t>(size)); input.seekg(0);

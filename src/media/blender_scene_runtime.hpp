@@ -1,6 +1,7 @@
 #pragma once
 
 #include "blender_scene.hpp"
+#include "blender_transport_clock.hpp"
 #include <map>
 #include <threepp/loaders/GLTFLoader.hpp>
 
@@ -30,8 +31,7 @@ struct SceneRuntime {
     std::vector<std::vector<Channel>> channels;
     std::map<std::uint32_t,PartControls> controls;
     std::optional<std::uint32_t> selected_clip;
-    bool playing{}, loop{};
-    double anchor_seconds{};
-    Scene::Clock::time_point anchor_time{};
+    TransportClock clock;
+    std::uint64_t pose_evaluations{};
 };
 } // namespace freej::blender
