@@ -72,7 +72,8 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/.agents/skills/freej"
     PATTERN "*.json" PATTERN "*.yaml"
     PATTERN "clicks.wav" PATTERN "colors.mkv"
     PATTERN "__pycache__" EXCLUDE PATTERN "guide" EXCLUDE)
-install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md DESTINATION "${freej_skill}/guide")
+install(FILES editor.md editing-guide.md scripting-picture.md scripting-recipes.md
+    blender-export.md blender-javascript.md DESTINATION "${freej_skill}/guide")
 install(DIRECTORY editor-demo/keynote DESTINATION "${freej_skill}/guide/editor-demo"
     FILES_MATCHING PATTERN "*.json")
 

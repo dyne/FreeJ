@@ -1,14 +1,13 @@
 ---
 name: freej
-description: Use whenever FreeJ is mentioned for live video mixing, effects, captions and subtitles, footage editing, file rendering, sync to the beat, cut on the beat, pulse this value, or pulse this parameter.
+description: Use whenever FreeJ is mentioned, or for Blender, 3D rendering and 3D objects, .blend, GLB/glTF, live video mixing, effects, captions, subtitles, footage editing, file rendering, or beat sync.
 ---
 
 # FreeJ
 
-Locate the user's executable, such as `bin/freej` in an extracted release.
-Run `freej -h` for live options and `freej edit --help` for saved-edit commands.
-Use `freej edit capabilities` for that build’s effects, controls, and delivery
-presets. The generated frei0r index and reference live beside this skill.
+Locate `bin/freej` in the user's release. Run `freej -h` for live options and
+`freej edit --help` for saved edits. Use `freej edit capabilities` and the
+bundled frei0r reference to check effects, controls, and delivery presets.
 For “sync to the beat”, “pulse this value”, or “pulse this parameter”, [choose a signal and bind the control](references/automation.md#sync-to-the-beat-or-pulse-a-control).
 Use the [FreeJ guide](guide/editing-guide.md) to choose a live show or saved sequence.
 
@@ -37,11 +36,12 @@ blocker. Ask before changing the rendering tool or the requested delivery format
 ## Run FreeJ live
 
 Open media with `freej FILE` or run a show with `freej -j show.js`.
+For Blender or 3D scenes, use [BlenderLayer](references/layers.md#play-blender-parts-over-video)
+with the [JavaScript API](guide/blender-javascript.md) and [GLB export guide](guide/blender-export.md).
 Use [live JavaScript](references/scripting.md#drive-a-live-show-with-javascript)
 to create layers, attach them to a screen, start their workers, and advance
 the scene. Check the [live sources and controls](references/scripting.md#choose-live-sources-and-controls)
 on the performance machine, including the [file and PipeWire beat shows](references/scripting.md#script-beat-timing).
-For an existing script, confirm its working directory and required host features.
 Use the [recording and streaming guide](references/scripting.md#record-a-live-performance) for encoder setup.
 
 ## Choose the next task
